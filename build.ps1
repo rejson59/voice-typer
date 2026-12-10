@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("all", "prepare", "exe", "installer")]
+    [ValidateSet("all", "prepare", "dependencies", "model", "exe", "installer")]
     [string]$Stage = "all"
 )
 
@@ -34,7 +34,7 @@ if ($Stage -in @("all", "installer")) {
     }
 }
 
-if ($Stage -in @("all", "prepare")) {
+if ($Stage -in @("all", "prepare", "dependencies")) {
     if (-not (Test-Path $Python)) {
         Write-Host "Tworzenie środowiska kompilacyjnego Python..." -ForegroundColor Cyan
         $PythonLauncher = Get-Command "py.exe" -ErrorAction SilentlyContinue
@@ -53,6 +53,12 @@ if ($Stage -in @("all", "prepare")) {
     if ($LASTEXITCODE -ne 0) { throw "Aktualizacja pip nie powiodła się." }
     & $Python -m pip install -r (Join-Path $Project "build-requirements.txt")
     if ($LASTEXITCODE -ne 0) { throw "Instalacja zależności kompilacyjnych nie powiodła się." }
+}
+
+if ($Stage -in @("all", "prepare", "model")) {
+    if (-not (Test-Path $Python)) {
+        throw "Brak środowiska kompilacyjnego. Uruchom najpierw: .\build.ps1 -Stage dependencies"
+    }
     & $Python (Join-Path $Project "tools\create_icon.py")
     if ($LASTEXITCODE -ne 0) { throw "Nie udało się wygenerować ikony aplikacji." }
 
@@ -78,10 +84,10 @@ if ($Stage -in @("all", "prepare")) {
         }
     }
     Remove-Item -Recurse -Force (Join-Path $ModelDir ".cache") -ErrorAction SilentlyContinue
-    Write-Host "Zależności, ikona i model tiny są gotowe." -ForegroundColor Green
+    Write-Host "Ikona i model tiny są gotowe." -ForegroundColor Green
 }
 
-if ($Stage -eq "prepare") { return }
+if ($Stage -in @("prepare", "dependencies", "model")) { return }
 
 if ($Stage -in @("all", "exe")) {
     if (-not (Test-Path $Python)) {

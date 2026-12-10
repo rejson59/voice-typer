@@ -29,9 +29,13 @@ jobs:
         shell: pwsh
         run: choco install innosetup --yes --no-progress
 
-      - name: Prepare dependencies, icon and bundled model
+      - name: Install build dependencies
         shell: pwsh
-        run: .\build.ps1 -Stage prepare
+        run: .\build.ps1 -Stage dependencies
+
+      - name: Generate icon and download bundled model
+        shell: pwsh
+        run: .\build.ps1 -Stage model
 
       - name: Package standalone VoiceTyper.exe
         shell: pwsh
