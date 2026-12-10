@@ -81,16 +81,20 @@ if ($Stage -in @("all", "prepare", "model")) {
         & $Python -c 'import os; from huggingface_hub import snapshot_download; snapshot_download(repo_id="Systran/faster-whisper-tiny", local_dir=os.environ["VOICETYPER_BUNDLE_MODEL_DIR"])'
         $DownloadExit = $LASTEXITCODE
         Remove-Item Env:VOICETYPER_BUNDLE_MODEL_DIR -ErrorAction SilentlyContinue
-        if ($DownloadExit -ne 0) { throw "Pobranie modelu nie powiodło się. Sprawdź połączenie i uruchom build.ps1 ponownie." }
+        if ($DownloadExit -ne 0) { Write-Warning "Pobranie modelu na maszynie budującej nie powiodło się (kod $DownloadExit)." }
     }
 
+    $ModelComplete = $true
     foreach ($File in $RequiredModelFiles) {
-        if (-not (Test-Path (Join-Path $ModelDir $File))) {
-            throw "Brak assets\models\tiny\$File — pobranie modelu jest niekompletne."
-        }
+        if (-not (Test-Path (Join-Path $ModelDir $File))) { $ModelComplete = $false }
     }
     Remove-Item -Recurse -Force (Join-Path $ModelDir ".cache") -ErrorAction SilentlyContinue
-    Write-Host "Ikona i model tiny są gotowe." -ForegroundColor Green
+    if ($ModelComplete) {
+        Write-Host "Model tiny zostanie dołączony do EXE." -ForegroundColor Green
+    } else {
+        Write-Warning "Nie udało się pobrać kompletu wag. EXE nadal jest samodzielne; VoiceTyper pobierze model tiny przy pierwszym uruchomieniu (wymagany internet)."
+        if (Test-Path $ModelDir) { Remove-Item -Recurse -Force $ModelDir }
+    }
 }
 
 if ($Stage -in @("prepare", "dependencies", "icon", "model")) { return }

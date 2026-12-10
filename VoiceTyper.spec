@@ -59,12 +59,13 @@ if sounddevice_spec and sounddevice_spec.origin:
 model_dir = project / "assets" / "models" / "tiny"
 required_model_files = ("config.json", "model.bin", "tokenizer.json", "vocabulary.json")
 missing_model_files = [name for name in required_model_files if not (model_dir / name).is_file()]
-if missing_model_files:
-    raise SystemExit(
-        "Incomplete bundled model (missing " + ", ".join(missing_model_files) + "). "
-        "Run build.ps1 first to download assets/models/tiny."
+if not missing_model_files:
+    datas.append((str(model_dir), "assets/models/tiny"))
+else:
+    print(
+        "Model weights are not bundled (missing " + ", ".join(missing_model_files) + "). "
+        "VoiceTyper will download tiny on first launch."
     )
-datas.append((str(model_dir), "assets/models/tiny"))
 
 # Remove duplicates while keeping order, which keeps the spec reproducible.
 hiddenimports = list(dict.fromkeys(hiddenimports))
