@@ -1,2 +1,56 @@
-# voice-typer
-Type with your voice!
+# VoiceTyper
+
+Lekka, działająca w zasobniku Windows aplikacja do dyktowania po polsku lub angielsku. Rozpoznawanie odbywa się lokalnie przez Faster-Whisper na CPU (`tiny`, `int8`); dźwięk nie jest wysyłany do usługi sieciowej ani zapisywany na dysku. Po pierwszym pobraniu wag nie ma limitu czasu ani liczby dyktowań. Projekt nie identyfikuje ani nie blokuje się na konkretnym sprzęcie.
+
+## Uruchomienie (Windows 10/11)
+
+Wymagany Python 3.10–3.12, najlepiej 64-bitowy. W PowerShell, z katalogu projektu:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+python main.py
+```
+
+Przy uruchamianiu z Pythona pierwszy start pobiera mały model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Samodzielny EXE z sekcji poniżej zawiera model `tiny` i działa offline. Model można zmienić w `config.json` (`tiny`, `base` lub inny model Faster-Whisper obsługiwany przez bibliotekę); domyślne `tiny` jest najszybsze na słabszym CPU.
+
+Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby otworzyć ustawienia. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie. W trybie „Przełącz” naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć w dowolne miejsce; pozycja zapisywana jest w konfiguracji.
+
+## Samodzielny plik EXE
+
+Kompilację wykonuj na 64-bitowym Windows z Pythonem 3.11, launcherem `py` i Inno Setup 6. W katalogu projektu uruchom w PowerShell:
+
+```powershell
+.\build.ps1
+```
+
+albo kliknij/uruchom `build.bat`. Skrypt tworzy osobne środowisko `.build-venv`, instaluje zależności kompilacyjne, pobiera publiczne wagi Faster-Whisper `tiny` i buduje EXE przez PyInstaller, a następnie instalator przez Inno Setup. Wynikiem są **`dist\VoiceTyper-Setup.exe`** (zalecany — instalacja, wpis w menu Start i opcjonalny skrót pulpitu) oraz **`dist\VoiceTyper.exe`** (wersja przenośna, bez wpisu w menu Start). Instalator działa per-user, bez uprawnień administratora. Oba pliki zawierają zależności i model `tiny`, więc na komputerze docelowym nie trzeba instalować Pythona ani pakietów; aplikacja działa offline. Komputer budujący potrzebuje internetu przy instalacji pakietów i pobraniu wag. EXE jest duży, bo zawiera bibliotekę Qt, natywne biblioteki CPU i model.
+
+`VoiceTyper.spec` zbiera dynamiczne moduły Faster-Whisper/CTranslate2, PyAV, PortAudio i backendy klawiatury Windows; hooki PyInstallera dołączają pluginy Qt. Inno tworzy skrót **VoiceTyper** w menu Start; po instalacji możesz uruchomić aplikację także z tego skrótu, a właściwy proces działa dyskretnie w zasobniku. Model, ikona i pozostałe artefakty budowania są generowane lokalnie i pomijane przez Git. `build.ps1` generuje również `dist\SHA256SUMS.txt`. Można uruchomić go ponownie, aby przebudować oba pliki. Pierwsze uruchomienie aplikacji tworzy konfigurację obok EXE; wybór innego modelu niż dołączone `tiny` może wymagać pobrania dodatkowych wag.
+
+Workflow `.github/workflows/build-windows.yml` automatycznie buduje paczkę na Windows po aktualizacji tej gałęzi. Pliki `VoiceTyper-Setup.exe`, `VoiceTyper.exe` i sumy SHA-256 są publikowane jako artefakt **VoiceTyper-Windows-x64** na karcie Actions repozytorium przez 30 dni.
+
+## Konfiguracja
+
+`config.json` powstaje automatycznie obok `main.py` (lub obok pliku EXE w kompilacji przenośnej); jeśli katalog programu jest tylko do odczytu, zapis trafia do `%LOCALAPPDATA%\VoiceTyper\config.json`. Zawiera skrót, tryb, język, nazwę mikrofonu, rozmiar modelu, przełącznik autostartu i ostatnie 20 rozpoznań. Ustawienia z interfejsu zapisują się natychmiast. Można skasować ten plik, aby wrócić do wartości domyślnych.
+
+Wybór „Domyślny” korzysta z bieżącego wejściowego urządzenia Windows. Inny mikrofon jest zapisywany po nazwie, a nie po indeksie urządzenia. Autostart działa tylko dla bieżącego konta Windows (klucz `HKCU`, bez uprawnień administratora). Aplikacja jest bezgłośna.
+
+## Wstawianie tekstu
+
+Tekst jest wklejany przez systemowy schowek Unicode oraz `Ctrl+V`, więc działają polskie znaki i nowe linie. Poprzednia tekstowa zawartość schowka jest przywracana po krótkiej chwili, o ile użytkownik nie zmienił jej w międzyczasie. Jak w innych aplikacjach desktopowych, Windows może ograniczyć wklejanie między procesami o wyższym poziomie uprawnień (np. do aplikacji uruchomionej jako administrator); w takim przypadku uruchom VoiceTyper na tym samym poziomie uprawnień.
+
+## Pliki
+
+- `main.py` — punkt startowy, proces aplikacji działa bez okna głównego.
+- `build.ps1` / `build.bat` / `VoiceTyper.spec` — kompilacja EXE i instalatora.
+- `installer/VoiceTyper.iss` — instalator per-user z wpisem w menu Start.
+- `tools/create_icon.py` — generowanie ikon zasobnika, EXE i instalatora.
+- `build-requirements.txt` — narzędzia kompilacyjne, w tym PyInstaller i Pillow.
+- `voicetyper/stt.py` — niezależny lokalny silnik Faster-Whisper CPU/int8.
+- `voicetyper/audio.py` — przechwytywanie mikrofonu i poziom sygnału.
+- `voicetyper/hotkeys.py` — globalny skrót i Escape.
+- `voicetyper/clipboard.py` — wklejanie Unicode z zachowaniem tekstowej zawartości schowka.
+- `voicetyper/ui.py` — ikona zasobnika, animowana pigułka, ustawienia i historia.

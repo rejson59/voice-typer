@@ -1,0 +1,43 @@
+#define AppName "VoiceTyper"
+#define AppVersion "1.0.0"
+#define AppPublisher "VoiceTyper"
+
+[Setup]
+AppId={{A7C231D8-96CE-4E57-8D14-7C0C39D58711}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppPublisher={#AppPublisher}
+DefaultDirName={localappdata}\Programs\VoiceTyper
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
+OutputDir=..\dist
+OutputBaseFilename=VoiceTyper-Setup
+SetupIconFile=..\assets\voicetyper.ico
+UninstallDisplayIcon={app}\VoiceTyper.exe
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+Uninstallable=yes
+
+[Languages]
+Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Utwórz skrót na pulpicie"; GroupDescription: "Skróty:"; Flags: unchecked
+
+[Files]
+Source: "..\dist\VoiceTyper.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; IconFilename: "{app}\VoiceTyper.exe"
+Name: "{autoprograms}\Odinstaluj VoiceTyper"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; Tasks: desktopicon; IconFilename: "{app}\VoiceTyper.exe"
+
+[Run]
+Filename: "{app}\VoiceTyper.exe"; Description: "Uruchom VoiceTyper"; Flags: postinstall nowait skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v VoiceTyper /f"; Flags: runhidden; RunOnceId: "RemoveVoiceTyperAutostart"

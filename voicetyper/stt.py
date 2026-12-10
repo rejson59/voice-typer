@@ -1,0 +1,66 @@
+"""Local CPU-only Faster-Whisper engine, independent from the desktop UI."""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+from pathlib import Path
+
+
+class SpeechEngine:
+    def __init__(self, model_name: str = "tiny", cpu_threads: int | None = None):
+        self.model_name = model_name
+        self.cpu_threads = cpu_threads or max(1, min(4, (os.cpu_count() or 2) - 1))
+        self._model = None
+        self._lock = threading.RLock()
+        self._error: Exception | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self._model is not None
+
+    @property
+    def error(self) -> Exception | None:
+        return self._error
+
+    def load(self) -> None:
+        """Load weights on the caller's thread; call from a background worker."""
+        with self._lock:
+            if self._model is not None:
+                return
+            try:
+                from faster_whisper import WhisperModel
+                model_source = self.model_name
+                if getattr(sys, "frozen", False) and self.model_name == "tiny":
+                    bundled = Path(sys._MEIPASS) / "assets" / "models" / "tiny"
+                    if (bundled / "model.bin").is_file():
+                        model_source = str(bundled)
+                self._model = WhisperModel(
+                    model_source,
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=self.cpu_threads,
+                    num_workers=1,
+                )
+                self._error = None
+            except Exception as exc:
+                self._error = exc
+                raise
+
+    def transcribe(self, audio, language: str = "pl") -> str:
+        if audio is None or len(audio) == 0:
+            return ""
+        with self._lock:
+            if self._model is None:
+                self.load()
+            segments, _info = self._model.transcribe(
+                audio,
+                language=language,
+                beam_size=1,
+                best_of=1,
+                temperature=0.0,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 350, "speech_pad_ms": 120},
+                condition_on_previous_text=False,
+            )
+            return " ".join(segment.text.strip() for segment in segments).strip()

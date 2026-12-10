@@ -1,0 +1,76 @@
+"""Polish/English dictation cleanup and context-aware spoken punctuation."""
+from __future__ import annotations
+
+import re
+
+# Command substitutions are only made at word boundaries; punctuation names are
+# treated as commands at the end of a phrase or before a pause/newline.
+_COMMANDS = [
+    (re.compile(r"\bnowy akapit\b", re.I), "\n\n"),
+    (re.compile(r"\bnowa linia\b", re.I), "\n"),
+    (re.compile(r"\bnew paragraph\b", re.I), "\n\n"),
+    (re.compile(r"\bnew line\b", re.I), "\n"),
+]
+_PUNCTUATION = [
+    (re.compile(r"\bkropka\b", re.I), "."),
+    (re.compile(r"\bprzecinek\b", re.I), ","),
+    (re.compile(r"\bznak zapytania\b", re.I), "?"),
+    (re.compile(r"\bwykrzyknik\b", re.I), "!"),
+    (re.compile(r"\bdwukropek\b", re.I), ":"),
+    (re.compile(r"\bperiod\b", re.I), "."),
+    (re.compile(r"\bcomma\b", re.I), ","),
+    (re.compile(r"\bquestion mark\b", re.I), "?"),
+    (re.compile(r"\bexclamation mark\b", re.I), "!"),
+    (re.compile(r"\bcolon\b", re.I), ":"),
+]
+
+
+def clean_transcript(text: str) -> str:
+    """Normalize dictated text without altering ordinary uses mid-sentence.
+
+    Punctuation words are converted when they end a clause (end of input,
+    before a line break, or followed by a clear pause marker), avoiding changes
+    to phrases such as "kropka leży na stole".
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return ""
+    for pattern, replacement in _COMMANDS:
+        text = pattern.sub(replacement, text)
+
+    # Spoken punctuation is a command at the end of a sentence or before an
+    # explicit line break; leave it intact in normal running prose.
+    for pattern, replacement in _PUNCTUATION:
+        text = pattern.sub(lambda m: replacement if _is_command_position(text, m.end()) else m.group(0), text)
+
+    # Repair spaces around punctuation and normalize whitespace per line.
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n")]
+    text = "\n".join(lines)
+    text = re.sub(r"\s+([,.:;!?])", r"\1", text)
+    text = re.sub(r"([,;:!?])(?=\S)", r"\1 ", text)
+    text = re.sub(r"\.(?=\S)", ". ", text)
+    text = re.sub(r" {2,}", " ", text)
+    text = re.sub(r" *\n *", "\n", text).strip()
+    if not text:
+        return ""
+
+    # Capitalize the first letter, plus letters following sentence punctuation.
+    chars = list(text)
+    capitalize_next = True
+    for i, char in enumerate(chars):
+        if capitalize_next and char.isalpha():
+            chars[i] = char.upper()
+            capitalize_next = False
+        if char in ".!?\n":
+            capitalize_next = True
+    text = "".join(chars)
+    # Add natural terminal punctuation only when the utterance has no explicit
+    # terminal mark and doesn't finish with a colon or a line break.
+    if text and text[-1].isalnum():
+        text += "."
+    return text
+
+
+def _is_command_position(text: str, end: int) -> bool:
+    remainder = text[end:]
+    return not remainder.strip() or remainder.lstrip().startswith("\n")

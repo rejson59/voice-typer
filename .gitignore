@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.build-venv/
+
+# Local VoiceTyper profile and downloaded models
+config.json
+*.log
+assets/models/
+assets/voicetyper.ico
+
+# PyInstaller
+build/
+dist/
