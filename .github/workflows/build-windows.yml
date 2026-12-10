@@ -33,7 +33,11 @@ jobs:
         shell: pwsh
         run: .\build.ps1 -Stage dependencies
 
-      - name: Generate icon and download bundled model
+      - name: Generate Windows application icon
+        shell: pwsh
+        run: .\build.ps1 -Stage icon
+
+      - name: Download bundled tiny model
         shell: pwsh
         run: .\build.ps1 -Stage model
 

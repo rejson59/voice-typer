@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("all", "prepare", "dependencies", "model", "exe", "installer")]
+    [ValidateSet("all", "prepare", "dependencies", "icon", "model", "exe", "installer")]
     [string]$Stage = "all"
 )
 
@@ -55,13 +55,19 @@ if ($Stage -in @("all", "prepare", "dependencies")) {
     if ($LASTEXITCODE -ne 0) { throw "Instalacja zależności kompilacyjnych nie powiodła się." }
 }
 
-if ($Stage -in @("all", "prepare", "model")) {
+if ($Stage -in @("all", "prepare", "icon", "model")) {
     if (-not (Test-Path $Python)) {
         throw "Brak środowiska kompilacyjnego. Uruchom najpierw: .\build.ps1 -Stage dependencies"
     }
+}
+
+if ($Stage -in @("all", "prepare", "icon")) {
     & $Python (Join-Path $Project "tools\create_icon.py")
     if ($LASTEXITCODE -ne 0) { throw "Nie udało się wygenerować ikony aplikacji." }
+    Write-Host "Ikona Windows wygenerowana." -ForegroundColor Green
+}
 
+if ($Stage -in @("all", "prepare", "model")) {
     # Wagi publiczne są dołączane do aplikacji, by instalacja działała offline.
     $RequiredModelFiles = @("config.json", "model.bin", "tokenizer.json", "vocabulary.json")
     $NeedsModel = $false
@@ -87,7 +93,7 @@ if ($Stage -in @("all", "prepare", "model")) {
     Write-Host "Ikona i model tiny są gotowe." -ForegroundColor Green
 }
 
-if ($Stage -in @("prepare", "dependencies", "model")) { return }
+if ($Stage -in @("prepare", "dependencies", "icon", "model")) { return }
 
 if ($Stage -in @("all", "exe")) {
     if (-not (Test-Path $Python)) {
