@@ -29,9 +29,17 @@ jobs:
         shell: pwsh
         run: choco install innosetup --yes --no-progress
 
-      - name: Build executable and Start menu installer
+      - name: Prepare dependencies, icon and bundled model
         shell: pwsh
-        run: .\build.ps1
+        run: .\build.ps1 -Stage prepare
+
+      - name: Package standalone VoiceTyper.exe
+        shell: pwsh
+        run: .\build.ps1 -Stage exe
+
+      - name: Build Start menu installer
+        shell: pwsh
+        run: .\build.ps1 -Stage installer
 
       - name: Publish downloadable Windows files
         uses: actions/upload-artifact@v4
