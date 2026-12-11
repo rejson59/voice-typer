@@ -90,6 +90,10 @@ jobs:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          if (-not $hasCertificate) {
+            Write-Host "Skipping installable MSIX: a trusted signing certificate is required."
+            exit 0
+          }
           $publisher = "CN=VoiceTyper-Untrusted"
           $certPath = Join-Path $env:RUNNER_TEMP "voicetyper-signing.pfx"
           if ($hasCertificate) {
