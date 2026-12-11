@@ -47,6 +47,8 @@ function InitializeSetup(): Boolean;
 var
   UninstallString: String;
   UninstallKey: String;
+  LegacyConfig: String;
+  UserConfig: String;
   ResultCode: Integer;
 begin
   Result := True;
@@ -54,6 +56,15 @@ begin
   if RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString) then begin
     UninstallString := RemoveQuotes(UninstallString);
     if FileExists(UninstallString) then begin
+      LegacyConfig := AddBackslash(ExtractFileDir(UninstallString)) + 'config.json';
+      UserConfig := ExpandConstant('{localappdata}\VoiceTyper\config.json');
+      if FileExists(LegacyConfig) and not FileExists(UserConfig) then begin
+        if not ForceDirectories(ExtractFileDir(UserConfig)) or not FileCopy(LegacyConfig, UserConfig, False) then begin
+          MsgBox('Nie udało się zabezpieczyć zapisanych ustawień. Instalacja została przerwana, aby ich nie utracić.', mbError, MB_OK);
+          Result := False;
+          Exit;
+        end;
+      end;
       if not Exec(UninstallString, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
         MsgBox('Nie udało się usunąć poprzedniej wersji VoiceTyper. Zamknij aplikację i spróbuj ponownie.', mbError, MB_OK);
         Result := False;

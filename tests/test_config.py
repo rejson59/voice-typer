@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import time
@@ -7,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import voicetyper.config as config_module
 from voicetyper.config import SettingsStore, resolve_capture_options
 
 
@@ -30,6 +32,26 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(store.get("mode"), "push_to_talk")
             self.assertEqual(store.get("language"), "pl")
             self.assertEqual(store.get("history"), [])
+
+    def test_frozen_install_migrates_legacy_config_to_user_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            install = root / "Programs" / "VoiceTyper"
+            local_app_data = root / "LocalAppData"
+            install.mkdir(parents=True)
+            executable = install / "VoiceTyper.exe"
+            executable.write_bytes(b"exe")
+            (install / "config.json").write_text(json.dumps({"language": "pl", "hotkey": "f10"}), encoding="utf-8")
+            with (
+                patch.object(config_module.sys, "frozen", True, create=True),
+                patch.object(config_module.sys, "executable", str(executable)),
+                patch.dict(os.environ, {"LOCALAPPDATA": str(local_app_data)}),
+            ):
+                store = SettingsStore()
+            self.assertEqual(store.get("language"), "pl")
+            self.assertEqual(store.get("hotkey"), "f10")
+            self.assertEqual(store.path, local_app_data / "VoiceTyper" / "config.json")
+            self.assertTrue((install / "config.json").is_file())
 
     def test_previous_noise_gate_default_is_migrated_to_preserve_quiet_syllables(self):
         with tempfile.TemporaryDirectory() as directory:

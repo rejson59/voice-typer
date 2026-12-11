@@ -1,8 +1,10 @@
 """VoiceTyper desktop orchestration: tray, audio, recognition, safety and updates."""
 from __future__ import annotations
 
+import ctypes
 import json
 import os
+from ctypes import wintypes
 import platform
 import subprocess
 import sys
@@ -279,6 +281,35 @@ class VoiceTyperApp:
         except Exception:
             return hwnd, "", ""
 
+    def _pill_position_above_target(self, hwnd):
+        if not hwnd:
+            return None
+        try:
+            thread_id, _pid = win32process.GetWindowThreadProcessId(hwnd)
+            class GuiThreadInfo(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
+                    ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
+                    ("rcCaret", wintypes.RECT),
+                ]
+            info = GuiThreadInfo()
+            info.cbSize = ctypes.sizeof(info)
+            user32 = ctypes.windll.user32
+            if user32.GetGUIThreadInfo(thread_id, ctypes.byref(info)) and info.hwndCaret:
+                point = wintypes.POINT(info.rcCaret.left, info.rcCaret.top)
+                if user32.ClientToScreen(info.hwndCaret, ctypes.byref(point)):
+                    return (point.x - self.pill.width() // 2, point.y - self.pill.height() - 14)
+        except Exception:
+            pass
+        try:
+            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+            return ((left + right - self.pill.width()) // 2,
+                    bottom - self.pill.height() - 24)
+        except Exception:
+            return None
+
     def _profile_for(self, app_key: str):
         return self.store.get("profiles", {}).get(app_key, {}) if app_key else {}
 
@@ -292,7 +323,7 @@ class VoiceTyperApp:
             self._hide_timer.stop()
             settings = self.store.data
             self.audio = AudioCapture(settings.get("microphone"), self.signals.level.emit,
-                                      settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.006))
+settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
             try:
                 self.audio.start()
             except Exception:
@@ -300,12 +331,12 @@ class VoiceTyperApp:
                     raise
                 self.store.set("microphone", None)
                 self.settings.refresh_devices(self._devices(), None)
-                self.audio = AudioCapture(None, self.signals.level.emit, settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.006))
+                self.audio = AudioCapture(None, self.signals.level.emit, settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
                 self.audio.start()
             self.state = "recording"
             self.pill.set_preview_text("")
             self.pill.set_state("listening")
-            self.pill.reveal()
+            self.pill.reveal(self._pill_position_above_target(self._target_hwnd))
             if settings.get("live_preview", False):
                 self._partial_timer.start()
         except Exception as exc:
@@ -456,7 +487,7 @@ class VoiceTyperApp:
             try:
                 config = self.store.data
                 self.test_audio = AudioCapture(config.get("microphone"), self.signals.level.emit,
-                                               config.get("mic_gain", 1.0), config.get("noise_gate", 0.006))
+                                               config.get("mic_gain", 1.0), config.get("noise_gate", 0.002))
                 self.test_audio.start()
             except Exception as exc:
                 self.test_audio = None

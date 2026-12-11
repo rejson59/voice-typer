@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import sys
 import threading
 from copy import deepcopy
@@ -34,7 +35,8 @@ def resolve_capture_options(settings: dict[str, Any], profile: dict[str, Any] | 
 
 def app_directory() -> Path:
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
+        local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return local_app_data / "VoiceTyper"
     return Path(__file__).resolve().parent.parent
 
 
@@ -44,12 +46,21 @@ class SettingsStore:
         self.path = path or app_directory() / "config.json"
         self._lock = threading.RLock()
         self.data = deepcopy(DEFAULTS)
+        if path is None and getattr(sys, "frozen", False):
+            legacy = Path(sys.executable).resolve().parent / "config.json"
+            if not self.path.exists() and legacy.is_file():
+                try:
+                    self.path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(legacy, self.path)
+                except OSError:
+                    self.path = legacy
         try:
             self.load()
         except OSError:
-            if not self._portable:
+            fallback = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VoiceTyper" / "config.json"
+            if not self._portable or self.path == fallback:
                 raise
-            self.path = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VoiceTyper" / "config.json"
+            self.path = fallback
             self.data = deepcopy(DEFAULTS)
             self.load()
 

@@ -5,7 +5,7 @@ import math
 from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QPropertyAnimation, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
     QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
@@ -89,25 +89,39 @@ class Pill(QWidget):
         self.preview_text = text.strip()
         self.update()
 
-    def reveal(self):
+    @staticmethod
+    def _clamp_position(position, area, width, height):
+        max_x = max(area.left(), area.right() - width + 1)
+        max_y = max(area.top(), area.bottom() - height + 1)
+        return QPoint(max(area.left(), min(position.x(), max_x)),
+                      max(area.top(), min(position.y(), max_y)))
+
+    def reveal(self, preferred_position=None):
+        preferred = QPoint(int(preferred_position[0]), int(preferred_position[1])) if preferred_position else None
+        target_screen = QApplication.screenAt(preferred) if preferred else self.screen()
+        target_screen = target_screen or self.screen() or QApplication.primaryScreen()
+        area = target_screen.availableGeometry() if target_screen else None
+        if preferred and area:
+            target = self._clamp_position(preferred, area, self.width(), self.height())
+        else:
+            if area and (self._rest_position is None or not area.contains(self._rest_position)):
+                self._rest_position = QPoint(area.center().x() - self.width() // 2, area.bottom() - 105)
+            target = self._rest_position or self.pos()
+            if area:
+                target = self._clamp_position(target, area, self.width(), self.height())
+                self._rest_position = target
+
         if self.isVisible():
             if self._dismissing:
                 self._dismissing = False
                 if self._anim: self._anim.stop()
                 if self._fade: self._fade.stop()
-                if self._rest_position: self.move(self._rest_position)
                 self.setWindowOpacity(1.0)
+            if preferred:
+                self.move(target)
             return
+
         self._dismissing = False
-        screen = self.screen()
-        if self._rest_position is None and screen:
-            area = screen.availableGeometry()
-            self._rest_position = QPoint(area.center().x() - self.width() // 2, area.bottom() - 105)
-        if screen and self._rest_position:
-            area = screen.availableGeometry()
-            if not area.contains(self._rest_position):
-                self._rest_position = QPoint(area.center().x() - self.width() // 2, area.bottom() - 105)
-        target = self._rest_position or self.pos()
         self.move(target.x(), target.y() + 24)
         self.setWindowOpacity(0.0)
         self.show()
