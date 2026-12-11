@@ -1,6 +1,8 @@
 # PyInstaller one-file build. Runtime dependencies and the default tiny model
 # are bundled so the target Windows computer needs no Python installation.
 from pathlib import Path
+import os
+import sys
 from PyInstaller.utils.hooks import collect_all
 
 project = Path(SPECPATH)
@@ -38,6 +40,40 @@ for package in (
     datas += package_datas
     binaries += package_binaries
     hiddenimports += package_hiddenimports
+
+# Bundle the Microsoft C/C++ runtime beside python311.dll. Windows machines
+# without the VC Redistributable otherwise fail very early with a misleading
+# "Failed to load Python DLL" error before the app can start.
+crt_names = (
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
+    "msvcp140_atomic_wait.dll",
+)
+crt_roots = [
+    Path(sys.executable).resolve().parent,
+    Path(sys.base_prefix),
+    Path(sys.base_prefix) / "DLLs",
+    Path(sys.prefix),
+    Path(sys.prefix) / "DLLs",
+    Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32",
+]
+redist = os.environ.get("VCToolsRedistDir")
+if redist:
+    crt_roots.extend(Path(redist).glob("**/x64"))
+
+bundled_crt = set()
+for dll_name in crt_names:
+    dll = next((root / dll_name for root in crt_roots if (root / dll_name).is_file()), None)
+    if dll is None:
+        raise RuntimeError(f"Required Microsoft runtime DLL not found for standalone build: {dll_name}")
+    # Force the chosen redistributable into the one-file extraction root so
+    # python311.dll and native inference wheels resolve the same runtime copy.
+    binaries = [entry for entry in binaries if Path(entry[0]).name.casefold() != dll_name.casefold()]
+    binaries.append((str(dll), "."))
+    bundled_crt.add(dll_name.lower())
+print("Bundled Microsoft C/C++ runtime: " + ", ".join(sorted(bundled_crt)))
 
 # sounddevice's Windows wheel can ship PortAudio outside the module's import tree.
 # Include the actual DLL and preserve its relative location for sounddevice._libname.

@@ -152,6 +152,8 @@ jobs:
           }
           $app.Refresh()
           if ($app.ExitCode -ne 0) { throw "App launch smoke test failed: $($app.ExitCode)" }
+          $mutexTest = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-single-instance" -Wait -PassThru
+          if ($mutexTest.ExitCode -ne 0) { throw "Single-instance guard smoke test failed: $($mutexTest.ExitCode)" }
           $inference = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-transcription" -PassThru
           if (-not $inference.WaitForExit(180000)) {
             Stop-Process -Id $inference.Id -Force -ErrorAction SilentlyContinue

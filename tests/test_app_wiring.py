@@ -29,6 +29,18 @@ class AppSignalWiringTests(unittest.TestCase):
         self.assertIn("def _hotkey_pressed(self):", source)
         self.assertIn("def _hotkey_released(self):", source)
 
+    def test_duplicate_transcript_signal_cannot_paste_twice(self):
+        source = APP_PATH.read_text(encoding="utf-8")
+        self.assertIn("if self.state != \"processing\" or self._transcript_handled:", source)
+        self.assertIn("self._transcript_handled = True", source)
+
+    def test_app_entrypoint_claims_named_single_instance_mutex(self):
+        main_path = APP_PATH.parents[1] / "main.py"
+        source = main_path.read_text(encoding="utf-8")
+        self.assertIn("def _acquire_single_instance():", source)
+        self.assertIn("CreateMutexW", source)
+        self.assertIn("Local\\\\VoiceTyper.Singleton.v1", source)
+
 
 if __name__ == "__main__":
     unittest.main()

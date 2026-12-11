@@ -80,6 +80,7 @@ class VoiceTyperApp:
         self._last_paste_hwnd: int | None = None
         self._last_paste_at = 0.0
         self._pending_dialog: PreviewDialog | None = None
+        self._transcript_handled = False
         self._partial_busy = threading.Lock()
         self._update_check_in_progress = False
         self._silent_update_check = False
@@ -323,7 +324,7 @@ class VoiceTyperApp:
             self._hide_timer.stop()
             settings = self.store.data
             self.audio = AudioCapture(settings.get("microphone"), self.signals.level.emit,
-settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
+                                      settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
             try:
                 self.audio.start()
             except Exception:
@@ -333,6 +334,7 @@ settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
                 self.settings.refresh_devices(self._devices(), None)
                 self.audio = AudioCapture(None, self.signals.level.emit, settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
                 self.audio.start()
+            self._transcript_handled = False
             self.state = "recording"
             self.pill.set_preview_text("")
             self.pill.set_state("listening")
@@ -392,6 +394,9 @@ settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
             self.signals.transcript.emit("", str(exc))
 
     def _transcript_ready(self, raw: str, error: str):
+        if self.state != "processing" or self._transcript_handled:
+            return
+        self._transcript_handled = True
         if error:
             self._show_error("Rozpoznawanie nie powiodło się. Sprawdź model.")
             return
