@@ -81,6 +81,9 @@ def main() -> int:
         if smoke_test:
             # Exercise the real tray/settings UI and preferred pill placement while
             # avoiding global input and physical audio/model access on the CI runner.
+            # Exercise lazy UI Automation initialization too; this is used to
+            # anchor the pill to browser text inputs lacking a Win32 caret.
+            runtime._uia_text_bounds(int(runtime.settings.winId()))
             runtime.pill.reveal((0, 0))
             QTimer.singleShot(2500, app.quit)
         return app.exec()

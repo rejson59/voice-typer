@@ -35,6 +35,8 @@ for package in (
     "huggingface_hub",
     "sounddevice",
     "pynput",
+    "uiautomation",
+    "comtypes",
 ):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     datas += package_datas

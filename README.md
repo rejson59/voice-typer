@@ -21,7 +21,7 @@ Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby 
 ## Funkcje
 
 - PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny`, `base` lub dokładniejszego `small`.
-- Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i prosty filtr ciszy.
+- Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i prosty filtr ciszy; pozycjonowanie pigułki korzysta z caret Win32 lub UI Automation dla edytorów przeglądarkowych.
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.

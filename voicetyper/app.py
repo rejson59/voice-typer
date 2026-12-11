@@ -29,6 +29,7 @@ from .config import DEFAULTS, SettingsStore, resolve_capture_options
 from .hotkeys import GlobalHotkey
 from .postprocess import apply_customizations, apply_format, clean_transcript
 from .stt import SpeechEngine
+from .targeting import focused_caret_bounds, focused_text_bounds
 from .ui import Pill, PreviewDialog, SettingsWindow, tray_icon
 from .updater import download_installer, schedule_installer_after_exit
 
@@ -82,6 +83,7 @@ class VoiceTyperApp:
         self._pending_dialog: PreviewDialog | None = None
         self._transcript_handled = False
         self._partial_busy = threading.Lock()
+        self._uia_query_lock = threading.Lock()
         self._update_check_in_progress = False
         self._silent_update_check = False
         self._tray = QSystemTrayIcon(tray_icon(), app)
@@ -282,6 +284,44 @@ class VoiceTyperApp:
         except Exception:
             return hwnd, "", ""
 
+    def _uia_text_bounds(self, hwnd):
+        """Ask Windows UI Automation for the focused editor bounds (useful in browsers)."""
+        try:
+            window_bounds = win32gui.GetWindowRect(hwnd)
+        except Exception:
+            return None
+
+        if not self._uia_query_lock.acquire(blocking=False):
+            return None
+        result = []
+        complete = threading.Event()
+
+        def query():
+            try:
+                import uiautomation as auto
+                with auto.UIAutomationInitializerInThread():
+                    focused = auto.GetFocusedControl()
+                    caret = focused_caret_bounds(focused, auto, window_bounds)
+                    result.append(caret or focused_text_bounds(focused, window_bounds))
+            except Exception:
+                result.append(None)
+            finally:
+                complete.set()
+                self._uia_query_lock.release()
+
+        # Browser accessibility providers can be slow or unresponsive. Don't
+        # delay hotkey/audio startup indefinitely; the legacy window fallback
+        # remains available if the query doesn't return quickly.
+        worker = threading.Thread(target=query, name="VoiceTyper-UIA-focus", daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            self._uia_query_lock.release()
+            return None
+        if complete.wait(0.35) and result:
+            return result[0]
+        return None
+
     def _pill_position_above_target(self, hwnd):
         if not hwnd:
             return None
@@ -304,6 +344,15 @@ class VoiceTyperApp:
                     return (point.x - self.pill.width() // 2, point.y - self.pill.height() - 14)
         except Exception:
             pass
+
+        # Chromium/Firefox editors don't always expose a classic Win32 caret.
+        # UIA gives us the focused text input's bounds instead of placing the
+        # pill at the bottom edge of the entire browser window.
+        bounds = self._uia_text_bounds(hwnd)
+        if bounds:
+            left, top, right, _bottom = bounds
+            return ((left + right - self.pill.width()) // 2,
+                    top - self.pill.height() - 14)
         try:
             left, top, right, bottom = win32gui.GetWindowRect(hwnd)
             return ((left + right - self.pill.width()) // 2,
