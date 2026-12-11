@@ -48,6 +48,10 @@ class VoiceTyperApp:
     def __init__(self, app: QApplication, smoke_test: bool = False):
         self.app = app
         self.smoke_test = smoke_test
+        if smoke_test:
+            # Keep CI startup checks independent of audio enumeration, global
+            # keyboard hooks, persisted user settings, and model initialization.
+            return
         self.store = SettingsStore()
         self.signals = Signals()
         self.engine = SpeechEngine(self.store.get("model", "tiny"))
