@@ -281,11 +281,10 @@ class ModelBenchmarkDialog(QDialog):
     run_requested = Signal(str, object)
 
     REFERENCE_TEXT = (
-        "Dalej jest ten sam stary interfejs. W piątek o ósmej czterdzieści pięć spotkam się "
-        "z Małgorzatą Żółć przy ulicy Krótkiej dwadzieścia siedem. Do torby spakuję trzy "
-        "czerwone jabłka, dwa litry mleka i półtora kilograma gruszek. Czy paczka dotrze "
-        "przed piętnastą trzydzieści? Jeśli nie, zadzwonię pod numer sześćset cztery, "
-        "dwieście osiemnaście, siedemset trzydzieści. Na koniec dodam skrót i te pe."
+        "Dalej jest ten sam stary interfejs. W piątek o 8:45 spotkam się z Małgorzatą Żółć "
+        "przy ulicy Krótkiej 27. Do torby spakuję 3 czerwone jabłka, 2 litry mleka i "
+        "1,5 kg gruszek. Czy paczka dotrze przed 15:30? Jeśli nie, zadzwonię pod numer "
+        "604 218 730. Na końcu dodam skrót itp."
     )
 
     def __init__(self, parent=None):
@@ -307,8 +306,8 @@ class ModelBenchmarkDialog(QDialog):
         title.setObjectName("brandTitle")
         root.addWidget(title)
         note = QLabel(
-            "Nagraj próbkę raz; każdy model rozpozna dokładnie to samo audio. "
-            "Porównamy czas i WER (odsetek błędnych słów) względem tekstu wzorcowego. Audio pozostaje tylko w RAM-ie. "
+            "Nagraj próbkę raz; każdy model rozpozna dokładnie to samo audio. Czytaj liczby naturalnie, a „itp.” jako „i te pe”. "
+            "Porównamy czas i WER (odsetek błędnych słów); zapis liczb jest normalizowany. Audio pozostaje tylko w RAM-ie. "
             "Brakujące modele mogą się pobrać (czas pobrania pokażemy osobno)."
         )
         note.setWordWrap(True)

@@ -21,10 +21,45 @@ def _distance(left, right):
     return previous[-1]
 
 
+_WER_TOKEN = re.compile(
+    r"\d{1,2}:\d{2}|\d+[.,]\d+|\d+(?:\s+\d+)*|[^\W\d_]+",
+    re.UNICODE,
+)
+
+
+def _wer_tokens(text: str) -> list[str]:
+    tokens = []
+    for match in _WER_TOKEN.finditer(text.casefold()):
+        token = match.group(0)
+        if not token[0].isdigit():
+            tokens.append(token)
+            continue
+        compact = re.sub(r"\s+", "", token)
+        if ":" in compact:
+            hours, minutes = compact.split(":", 1)
+            tokens.append(f"time:{int(hours)}:{int(minutes)}")
+        elif "," in compact or "." in compact:
+            integer, fraction = re.split(r"[,.]", compact, maxsplit=1)
+            fraction = fraction.rstrip("0") or "0"
+            tokens.append(f"decimal:{int(integer)}:{fraction}")
+        elif " " in token.strip():
+            groups = token.split()
+            if (len(groups) == 2 and len(groups[0]) <= 2 and len(groups[1]) == 2
+                    and int(groups[0]) <= 23 and int(groups[1]) <= 59):
+                tokens.append(f"time:{int(groups[0])}:{int(groups[1])}")
+            elif len(groups) == 2 and len(groups[0]) <= 2 and int(groups[0]) <= 10:
+                tokens.append(f"decimal:{int(groups[0])}:{groups[1].rstrip('0') or '0'}")
+            else:
+                tokens.append(f"number:{int(compact)}")
+        else:
+            tokens.append(f"number:{int(compact)}")
+    return tokens
+
+
 def word_error_rate(reference: str, hypothesis: str) -> float:
-    """Return WER as a 0..1 fraction, ignoring punctuation and case."""
-    ref = re.findall(r"[\w]+", reference.casefold(), flags=re.UNICODE)
-    hyp = re.findall(r"[\w]+", hypothesis.casefold(), flags=re.UNICODE)
+    """Return WER as a 0..1 fraction, normalizing number formatting and case."""
+    ref = _wer_tokens(reference)
+    hyp = _wer_tokens(hypothesis)
     if not ref:
         return 0.0 if not hyp else 1.0
     return _distance(ref, hyp) / len(ref)
@@ -37,6 +72,7 @@ def format_benchmark_report(results: list[dict], audio_seconds: float, hardware:
         f"Sprzęt: {hardware}",
         f"Długość próbki: {audio_seconds:.1f} s",
         "Audio nie jest zapisywane ani wysyłane.",
+        "WER ignoruje interpunkcję, wielkość liter i różne zapisy tej samej liczby.",
         "",
     ]
     successful = []
