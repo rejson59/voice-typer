@@ -73,6 +73,7 @@ def format_benchmark_report(results: list[dict], audio_seconds: float, hardware:
         f"Długość próbki: {audio_seconds:.1f} s",
         "Audio nie jest zapisywane ani wysyłane.",
         "WER ignoruje interpunkcję, wielkość liter i różne zapisy tej samej liczby.",
+        "Dekodowanie: beam search 5 — może poprawić dobór słów kosztem czasu.",
         "",
     ]
     successful = []

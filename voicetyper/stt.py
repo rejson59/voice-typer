@@ -67,8 +67,10 @@ class SpeechEngine:
             segments, _info = self._model.transcribe(
                 audio,
                 language=language,
-                beam_size=1,
-                best_of=1,
+                # Use the standard Whisper beam search rather than greedy decoding.
+                # This can improve word choice at the cost of extra CPU time.
+                beam_size=5,
+                best_of=5,
                 temperature=0.0,
                 initial_prompt=prompt,
                 vad_filter=vad_filter,

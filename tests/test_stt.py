@@ -21,7 +21,8 @@ class SpeechEngineTests(unittest.TestCase):
         self.assertEqual(engine.transcribe([0.1, 0.0], language=None, vad_filter=False), "Dyktowanie działa.")
         self.assertIsNone(model.options["language"])
         self.assertFalse(model.options["vad_filter"])
-        self.assertEqual(model.options["beam_size"], 1)
+        self.assertEqual(model.options["beam_size"], 5)
+        self.assertEqual(model.options["best_of"], 5)
         self.assertIn("do not translate", model.options["initial_prompt"])
 
     def test_unload_releases_the_active_model(self):
