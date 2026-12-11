@@ -46,14 +46,25 @@ class Signals(QObject):
     update_progress = Signal(int)
 
 
+class _NoopHotkeys:
+    """Disable OS-level keyboard hooks during a UI startup smoke test."""
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def set_hotkey(self, _hotkey):
+        pass
+
+    def capture_next(self):
+        pass
+
+    def stop(self):
+        pass
+
+
 class VoiceTyperApp:
     def __init__(self, app: QApplication, smoke_test: bool = False):
         self.app = app
         self.smoke_test = smoke_test
-        if smoke_test:
-            # Keep CI startup checks independent of audio enumeration, global
-            # keyboard hooks, persisted user settings, and model initialization.
-            return
         self.store = SettingsStore()
         self.signals = Signals()
         self.engine = SpeechEngine(self.store.get("model", "tiny"))
@@ -98,7 +109,8 @@ class VoiceTyperApp:
         self._partial_timer.setInterval(6000)
         self._partial_timer.timeout.connect(self._make_partial_preview)
 
-        self.settings = SettingsWindow(self.store.data, self.store.get("history", []), self._devices())
+        devices = [] if self.smoke_test else self._devices()
+        self.settings = SettingsWindow(self.store.data, self.store.get("history", []), devices)
         self.settings.hotkey_requested.connect(self._start_hotkey_capture)
         self.settings.setting_changed.connect(self._set_setting)
         self.settings.microphone_test_requested.connect(self._toggle_microphone_test)
@@ -129,7 +141,8 @@ class VoiceTyperApp:
         self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
         self.signals.update_progress.connect(self._update_progress, Qt.ConnectionType.QueuedConnection)
 
-        self.hotkeys = GlobalHotkey(
+        hotkey_type = _NoopHotkeys if self.smoke_test else GlobalHotkey
+        self.hotkeys = hotkey_type(
             self.store.get("hotkey", "f9"), lambda: self.store.get("mode", "push_to_talk"),
             self.signals.key_pressed.emit, self.signals.key_released.emit,
             self.signals.escape.emit, self.signals.key_captured.emit,
@@ -189,6 +202,19 @@ class VoiceTyperApp:
         self.store.set("hotkey", name)
         self.hotkeys.set_hotkey(name)
         self.settings.set_hotkey(name)
+
+    def _hotkey_pressed(self):
+        if self.store.get("mode", "push_to_talk") == "toggle":
+            if self.state == "idle":
+                self._begin_recording()
+            elif self.state == "recording":
+                self._finish_recording()
+        else:
+            self._begin_recording()
+
+    def _hotkey_released(self):
+        if self.store.get("mode", "push_to_talk") == "push_to_talk":
+            self._finish_recording()
 
     def _set_setting(self, key: str, value):
         if key == "autostart":

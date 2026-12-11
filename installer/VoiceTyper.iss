@@ -41,3 +41,23 @@ Filename: "{app}\VoiceTyper.exe"; Description: "Uruchom VoiceTyper"; Flags: post
 
 [UninstallRun]
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v VoiceTyper /f"; Flags: runhidden; RunOnceId: "RemoveVoiceTyperAutostart"
+
+[Code]
+function InitializeSetup(): Boolean;
+var
+  UninstallString: String;
+  UninstallKey: String;
+  ResultCode: Integer;
+begin
+  Result := True;
+  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A7C231D8-96CE-4E57-8D14-7C0C39D58711}_is1';
+  if RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString) then begin
+    UninstallString := RemoveQuotes(UninstallString);
+    if FileExists(UninstallString) then begin
+      if not Exec(UninstallString, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
+        MsgBox('Nie udało się usunąć poprzedniej wersji VoiceTyper. Zamknij aplikację i spróbuj ponownie.', mbError, MB_OK);
+        Result := False;
+      end;
+    end;
+  end;
+end;

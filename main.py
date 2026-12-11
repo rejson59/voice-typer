@@ -44,8 +44,8 @@ def main() -> int:
     # Keep runtime alive for the lifetime of QApplication.
     app._voicetyper_runtime = runtime
     if smoke_test:
-        # Smoke mode only verifies that the GUI event loop starts; avoid shutdown
-        # hooks that touch global input/audio devices on a CI runner.
+        # Initialize the real tray/settings UI while avoiding global input and
+        # physical audio/model access on the Windows CI runner.
         QTimer.singleShot(2500, app.quit)
     return app.exec()
 
