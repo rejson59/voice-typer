@@ -25,7 +25,7 @@ Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby 
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile języka/formatu przypisane do aplikacji, w której uruchomiono dyktowanie.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
-- Eksport raportu diagnostycznego bez treści dyktowań oraz sprawdzanie i pobranie aktualizacji z kanału stabilnego/testowego; pobrany instalator jest weryfikowany sumą SHA-256 i uruchamiany po bezpiecznym zamknięciu aplikacji.
+- Eksport raportu diagnostycznego bez treści dyktowań oraz automatyczne (po starcie) i ręczne sprawdzanie kanału stabilnego/testowego. Po potwierdzeniu aplikacja pobiera instalator, weryfikuje SHA-256, zamyka się, aktualizuje i uruchamia ponownie.
 - Przy pierwszym uruchomieniu otwierają się ustawienia z testem mikrofonu. Sterowanie w mini-oknie jest ikonowe, a opisy pojawiają się po najechaniu kursorem.
 
 ## Samodzielny plik EXE

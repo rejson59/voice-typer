@@ -79,6 +79,8 @@ class VoiceTyperApp:
         self._last_paste_at = 0.0
         self._pending_dialog: PreviewDialog | None = None
         self._partial_busy = threading.Lock()
+        self._update_check_in_progress = False
+        self._silent_update_check = False
         self._tray = QSystemTrayIcon(tray_icon(), app)
         self._tray.setToolTip("VoiceTyper · dyktowanie")
         self._menu = QMenu()
@@ -156,6 +158,8 @@ class VoiceTyperApp:
             if not self.store.get("onboarded", False):
                 self.open_settings()
                 self.store.set("onboarded", True)
+            if getattr(sys, "frozen", False):
+                QTimer.singleShot(12000, lambda: self._check_updates(silent=True))
 
     @staticmethod
     def _devices():
@@ -588,7 +592,11 @@ class VoiceTyperApp:
         except OSError as exc:
             self._show_error(f"Raport: {exc}")
 
-    def _check_updates(self):
+    def _check_updates(self, silent: bool = False):
+        if self._update_check_in_progress:
+            return
+        self._update_check_in_progress = True
+        self._silent_update_check = silent
         self.settings.update_button.setEnabled(False)
         threading.Thread(target=self._update_worker, daemon=True).start()
 
@@ -626,12 +634,19 @@ class VoiceTyperApp:
             self.signals.update_check.emit("", "error", str(exc))
 
     def _update_result(self, url, status, detail=""):
+        silent_check = self._silent_update_check
+        self._update_check_in_progress = False
+        self._silent_update_check = False
         self.settings.update_button.setEnabled(True)
         if status == "update" and url:
             if not detail:
                 self.settings.update_status_label.setText("Brak sumy kontrolnej aktualizacji")
-                QMessageBox.warning(self.settings, "VoiceTyper", "To wydanie nie publikuje sumy SHA-256; pobieranie zostało zablokowane.")
+                if not silent_check:
+                    QMessageBox.warning(self.settings, "VoiceTyper", "To wydanie nie publikuje sumy SHA-256; pobieranie zostało zablokowane.")
                 return
+            self.settings.show()
+            self.settings.raise_()
+            self.settings.activateWindow()
             if not getattr(sys, "frozen", False):
                 QMessageBox.information(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Zainstaluj ją z pobranego instalatora.")
                 QDesktopServices.openUrl(QUrl(url))
@@ -641,33 +656,29 @@ class VoiceTyperApp:
                                           QMessageBox.StandardButton.Yes)
             if answer == QMessageBox.StandardButton.Yes:
                 self.settings.update_button.setEnabled(False)
-                self.settings.update_status_label.setText("Sprawdzanie i pobieranie…")
+                self.settings.update_status_label.setText("Pobieranie aktualizacji…")
                 threading.Thread(target=self._download_update_worker, args=(url, detail), daemon=True).start()
         elif status == "downloaded":
-            answer = QMessageBox.information(self.settings, "VoiceTyper", "Pobieranie zakończone. VoiceTyper zamknie się, zainstaluje aktualizację i uruchomi ponownie.",
-                                             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
-                                             QMessageBox.StandardButton.Ok)
-            if answer == QMessageBox.StandardButton.Ok:
-                try:
-                    schedule_installer_after_exit(Path(url), os.getpid(), Path(sys.executable))
-                    self.quit()
-                except Exception as exc:
-                    self.settings.update_button.setEnabled(True)
-                    self.settings.update_status_label.setText("Nie udało się uruchomić instalatora")
-                    QMessageBox.warning(self.settings, "VoiceTyper", f"Aktualizacja pobrana, ale instalacja nie wystartowała: {exc}")
-            else:
+            self.settings.update_status_label.setText("Instalowanie aktualizacji…")
+            try:
+                schedule_installer_after_exit(Path(url), os.getpid(), Path(sys.executable))
+                self.quit()
+            except Exception as exc:
                 self.settings.update_button.setEnabled(True)
-                self.settings.update_status_label.setText("Aktualizacja pobrana")
+                self.settings.update_status_label.setText("Nie udało się uruchomić instalatora")
+                QMessageBox.warning(self.settings, "VoiceTyper", f"Aktualizacja pobrana, ale instalacja nie wystartowała: {exc}")
         elif status == "download_error":
             self.settings.update_button.setEnabled(True)
             self.settings.update_status_label.setText("Pobieranie nie powiodło się")
             QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się pobrać aktualizacji: {detail}")
         elif status == "current":
             self.settings.update_status_label.setText("Masz aktualną wersję")
-            QMessageBox.information(self.settings, "VoiceTyper", "Brak nowszej wersji w wybranym kanale.")
+            if not silent_check:
+                QMessageBox.information(self.settings, "VoiceTyper", "Brak nowszej wersji w wybranym kanale.")
         else:
             self.settings.update_status_label.setText("Błąd sprawdzania aktualizacji")
-            QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się sprawdzić aktualizacji: {detail}")
+            if not silent_check:
+                QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się sprawdzić aktualizacji: {detail}")
 
     def _update_progress(self, percent):
         self.settings.update_status_label.setText(f"Pobieranie aktualizacji · {percent}%")
