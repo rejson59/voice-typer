@@ -22,6 +22,7 @@ _ITP_VARIANT = re.compile(
 )
 _ITP_CUE = re.compile(r"(?P<cue>(?:\d+\s+)?litery|skrót)\s+ITP\b\.?(?!\w)", re.I)
 _ITP_SPLIT_CUE = re.compile(r"(?P<cue>(?:\d+\s+)?litery)[.!?]\s+ITP\b\.?(?!\w)", re.I)
+_REPEATED_NUMBER_RUN = re.compile(r"(?<!\w)(\d{1,4})(?:(?:[.,]\s*|\s+)\1(?:[.,])?){3,}(?!\w)")
 
 _PUNCTUATION = [
     (re.compile(r"\bkropka\b", re.I), "."),
@@ -35,6 +36,12 @@ _PUNCTUATION = [
     (re.compile(r"\bexclamation mark\b", re.I), "!"),
     (re.compile(r"\bcolon\b", re.I), ":"),
 ]
+
+
+def _collapse_repeated_numbers(match):
+    token = match.group(1)
+    suffix = match.group(0).rstrip()[-1:]
+    return token + (suffix if suffix in ".,;!?" else "")
 
 
 def clean_transcript(text: str, code_mode: bool = False) -> str:
@@ -55,6 +62,7 @@ def clean_transcript(text: str, code_mode: bool = False) -> str:
         # between hour and minute. Repair only clear time/decimal patterns.
         text = _TIME_FRAGMENT.sub(r"\1:\2", text)
         text = _DECIMAL_SPACING.sub(r"\1", text)
+        text = _REPEATED_NUMBER_RUN.sub(_collapse_repeated_numbers, text)
         text = _ITP_VARIANT.sub("itp.", text)
         text = _ITP_CUE.sub(lambda match: f"{match.group('cue').lower()} itp.", text)
         text = _ITP_SPLIT_CUE.sub(lambda match: f"{match.group('cue').lower()} itp.", text)

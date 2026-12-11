@@ -31,6 +31,10 @@ class TranscriptCleanupTests(unittest.TestCase):
     def test_does_not_turn_decimal_measurements_into_times(self):
         self.assertEqual(clean_transcript("odcinek ma 2, 45 m"), "Odcinek ma 2,45 m.")
 
+    def test_collapses_long_hallucinated_runs_of_the_same_number(self):
+        self.assertEqual(clean_transcript("przed 15. 30, potem 30. 30. 30. 30. 30."),
+                         "Przed 15:30, potem 30.")
+
     def test_normalizes_initialism_only_when_spelled_or_cued(self):
         self.assertEqual(clean_transcript("powiem 3 litery ITP"), "Powiem 3 litery itp.")
         self.assertEqual(clean_transcript("skrót ITP"), "Skrót itp.")
