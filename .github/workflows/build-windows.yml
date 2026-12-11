@@ -90,9 +90,16 @@ jobs:
           $installer = Join-Path $PWD "dist\VoiceTyper-Setup.exe"
           $install = Start-Process -FilePath $installer -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-") -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Silent setup failed: $($install.ExitCode)" }
-          $shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\VoiceTyper.lnk"
-          if (-not (Test-Path $shortcut)) { throw "Start menu shortcut was not installed: $shortcut" }
+          $programsDir = [Environment]::GetFolderPath("Programs")
+          $shortcut = Join-Path $programsDir "VoiceTyper.lnk"
+          if (-not (Test-Path $shortcut)) {
+            $shortcut = Join-Path $programsDir "VoiceTyper\VoiceTyper.lnk"
+          }
+          if (-not (Test-Path $shortcut)) { throw "Start menu shortcut was not installed under $programsDir" }
           $installedExe = Join-Path $env:LOCALAPPDATA "Programs\VoiceTyper\VoiceTyper.exe"
+          if (-not (Test-Path $installedExe)) {
+            $installedExe = Join-Path $env:LOCALAPPDATA "VoiceTyper\VoiceTyper.exe"
+          }
           if (-not (Test-Path $installedExe)) { throw "Installed executable is missing." }
           $app = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test" -PassThru
           if (-not $app.WaitForExit(45000)) {
