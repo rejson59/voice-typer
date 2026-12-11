@@ -28,6 +28,7 @@ from .hotkeys import GlobalHotkey
 from .postprocess import apply_customizations, apply_format, clean_transcript
 from .stt import SpeechEngine
 from .ui import Pill, PreviewDialog, SettingsWindow, tray_icon
+from .updater import download_installer, schedule_installer_after_exit
 
 
 class Signals(QObject):
@@ -41,7 +42,8 @@ class Signals(QObject):
     transcript = Signal(str, str)
     partial_text = Signal(str)
     paste_complete = Signal(str, str)
-    update_check = Signal(str, str)
+    update_check = Signal(str, str, str)
+    update_progress = Signal(int)
 
 
 class VoiceTyperApp:
@@ -125,6 +127,7 @@ class VoiceTyperApp:
         self.signals.partial_text.connect(self._show_partial_preview, Qt.ConnectionType.QueuedConnection)
         self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
         self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
+        self.signals.update_progress.connect(self._update_progress, Qt.ConnectionType.QueuedConnection)
 
         self.hotkeys = GlobalHotkey(
             self.store.get("hotkey", "f9"), lambda: self.store.get("mode", "push_to_talk"),
@@ -586,26 +589,72 @@ class VoiceTyperApp:
                 tag = release.get("tag_name", "")
                 suffix = tag.rsplit("-", 1)[-1]
                 if tag.startswith("voicetyper-windows-") and suffix.isdigit() and int(suffix) > number:
-                    asset = next((item.get("browser_download_url") for item in release.get("assets", [])
-                                  if item.get("name") == "VoiceTyper-Setup.exe"), release.get("html_url", ""))
-                    self.signals.update_check.emit(asset, "update")
+                    asset = next((item for item in release.get("assets", [])
+                                  if item.get("name") == "VoiceTyper-Setup.exe"), None)
+                    if not asset:
+                        continue
+                    self.signals.update_check.emit(asset.get("browser_download_url", ""), "update", asset.get("digest", ""))
                     return
-            self.signals.update_check.emit("", "current")
+            self.signals.update_check.emit("", "current", "")
         except Exception as exc:
-            self.signals.update_check.emit("", str(exc))
+            self.signals.update_check.emit("", "error", str(exc))
 
-    def _update_result(self, url, status):
+    def _update_result(self, url, status, detail=""):
         self.settings.update_button.setEnabled(True)
         if status == "update" and url:
-            answer = QMessageBox.question(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Otworzyć pobieranie?",
+            if not detail:
+                self.settings.update_status_label.setText("Brak sumy kontrolnej aktualizacji")
+                QMessageBox.warning(self.settings, "VoiceTyper", "To wydanie nie publikuje sumy SHA-256; pobieranie zostało zablokowane.")
+                return
+            if not getattr(sys, "frozen", False):
+                QMessageBox.information(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Zainstaluj ją z pobranego instalatora.")
+                QDesktopServices.openUrl(QUrl(url))
+                return
+            answer = QMessageBox.question(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Pobrać i zainstalować teraz?",
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                           QMessageBox.StandardButton.Yes)
             if answer == QMessageBox.StandardButton.Yes:
-                QDesktopServices.openUrl(QUrl(url))
+                self.settings.update_button.setEnabled(False)
+                self.settings.update_status_label.setText("Sprawdzanie i pobieranie…")
+                threading.Thread(target=self._download_update_worker, args=(url, detail), daemon=True).start()
+        elif status == "downloaded":
+            answer = QMessageBox.information(self.settings, "VoiceTyper", "Pobieranie zakończone. VoiceTyper zamknie się, zainstaluje aktualizację i uruchomi ponownie.",
+                                             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                                             QMessageBox.StandardButton.Ok)
+            if answer == QMessageBox.StandardButton.Ok:
+                try:
+                    schedule_installer_after_exit(Path(url), os.getpid(), Path(sys.executable))
+                    self.quit()
+                except Exception as exc:
+                    self.settings.update_button.setEnabled(True)
+                    self.settings.update_status_label.setText("Nie udało się uruchomić instalatora")
+                    QMessageBox.warning(self.settings, "VoiceTyper", f"Aktualizacja pobrana, ale instalacja nie wystartowała: {exc}")
+            else:
+                self.settings.update_button.setEnabled(True)
+                self.settings.update_status_label.setText("Aktualizacja pobrana")
+        elif status == "download_error":
+            self.settings.update_button.setEnabled(True)
+            self.settings.update_status_label.setText("Pobieranie nie powiodło się")
+            QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się pobrać aktualizacji: {detail}")
         elif status == "current":
+            self.settings.update_status_label.setText("Masz aktualną wersję")
             QMessageBox.information(self.settings, "VoiceTyper", "Brak nowszej wersji w wybranym kanale.")
         else:
-            QMessageBox.warning(self.settings, "VoiceTyper", "Nie udało się sprawdzić aktualizacji. Sprawdź połączenie.")
+            self.settings.update_status_label.setText("Błąd sprawdzania aktualizacji")
+            QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się sprawdzić aktualizacji: {detail}")
+
+    def _update_progress(self, percent):
+        self.settings.update_status_label.setText(f"Pobieranie aktualizacji · {percent}%")
+
+    def _download_update_worker(self, url, digest):
+        try:
+            if not digest:
+                raise ValueError("Brak sumy SHA-256 dla instalatora. Aktualizacja została zablokowana.")
+            root = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "VoiceTyper" / "Updates"
+            installer = download_installer(url, digest, root / "VoiceTyper-Setup.exe", self.signals.update_progress.emit)
+            self.signals.update_check.emit(str(installer), "downloaded", "")
+        except Exception as exc:
+            self.signals.update_check.emit("", "download_error", str(exc))
 
     def _reset_settings(self):
         answer = QMessageBox.question(self.settings, "VoiceTyper", "Przywrócić ustawienia domyślne?",

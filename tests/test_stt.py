@@ -1,0 +1,32 @@
+import unittest
+from types import SimpleNamespace
+
+from voicetyper.stt import SpeechEngine
+
+
+class FakeModel:
+    def __init__(self):
+        self.options = None
+
+    def transcribe(self, audio, **options):
+        self.options = options
+        return iter([SimpleNamespace(text=" Dyktowanie działa.")]), SimpleNamespace(language="pl")
+
+
+class SpeechEngineTests(unittest.TestCase):
+    def test_transcribe_runs_recognizer_with_requested_language_and_vad(self):
+        engine = SpeechEngine("tiny")
+        model = FakeModel()
+        engine._model = model
+        self.assertEqual(engine.transcribe([0.1, 0.0], language=None, vad_filter=False), "Dyktowanie działa.")
+        self.assertIsNone(model.options["language"])
+        self.assertFalse(model.options["vad_filter"])
+
+    def test_empty_audio_returns_without_loading_model(self):
+        engine = SpeechEngine("tiny")
+        self.assertEqual(engine.transcribe([], language="pl"), "")
+        self.assertFalse(engine.ready)
+
+
+if __name__ == "__main__":
+    unittest.main()

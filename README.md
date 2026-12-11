@@ -25,7 +25,7 @@ Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby 
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile języka/formatu przypisane do aplikacji, w której uruchomiono dyktowanie.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
-- Eksport raportu diagnostycznego bez treści dyktowań oraz sprawdzanie wydań z kanału stabilnego/testowego.
+- Eksport raportu diagnostycznego bez treści dyktowań oraz sprawdzanie i pobranie aktualizacji z kanału stabilnego/testowego; pobrany instalator jest weryfikowany sumą SHA-256 i uruchamiany po bezpiecznym zamknięciu aplikacji.
 - Przy pierwszym uruchomieniu otwierają się ustawienia z testem mikrofonu. Sterowanie w mini-oknie jest ikonowe, a opisy pojawiają się po najechaniu kursorem.
 
 ## Samodzielny plik EXE
@@ -40,7 +40,7 @@ albo kliknij/uruchom `build.bat`. Skrypt tworzy osobne środowisko `.build-venv`
 
 `VoiceTyper.spec` zbiera dynamiczne moduły Faster-Whisper/CTranslate2, PyAV, PortAudio i backendy klawiatury Windows; hooki PyInstallera dołączają pluginy Qt. Inno tworzy skrót **VoiceTyper** w menu Start; po instalacji możesz uruchomić aplikację także z tego skrótu, a właściwy proces działa dyskretnie w zasobniku. Model, ikona i pozostałe artefakty budowania są generowane lokalnie i pomijane przez Git. `build.ps1` generuje również `dist\SHA256SUMS.txt`. Można uruchomić go ponownie, aby przebudować oba pliki. Pierwsze uruchomienie aplikacji tworzy konfigurację obok EXE; wybór innego modelu niż dołączone `tiny` może wymagać pobrania dodatkowych wag.
 
-Workflow `.github/workflows/build-windows.yml` buduje instalator na Windows: wydania z gałęzi roboczej są testowe, a build z `main` jest stabilny. Publikuje sam `VoiceTyper-Setup.exe` jako bezpośredni asset GitHub Release — bez ZIP-a. Opcjonalne podpisywanie działa po dodaniu sekretów `WINDOWS_CERT_PFX_BASE64` i `WINDOWS_CERT_PASSWORD` w ustawieniach repozytorium; bez certyfikatu build pozostaje niepodpisany i Windows może pokazać ostrzeżenie SmartScreen.
+Workflow `.github/workflows/build-windows.yml` buduje instalator na Windows: wydania z gałęzi roboczej są testowe, a build z `main` jest stabilny. Publikuje bezpośrednio `VoiceTyper-Setup.exe` — bez ZIP-a. Test Windows sprawdza instalację, skrót Start, uruchomienie GUI, jedną inferencję w dołączonym modelu oraz odinstalowanie; nie zastępuje to testu na rzeczywistym mikrofonie. Po skonfigurowaniu sekretów `WINDOWS_CERT_PFX_BASE64` i `WINDOWS_CERT_PASSWORD` workflow podpisuje EXE i instalator oraz buduje i publikuje dodatkowy MSIX. Bez certyfikatu MSIX jest pomijany, a pliki EXE pozostają niepodpisane i Windows może pokazać ostrzeżenie SmartScreen.
 
 ## Konfiguracja
 
@@ -58,6 +58,7 @@ Tekst jest wklejany przez systemowy schowek Unicode oraz `Ctrl+V`, więc działa
 - `build.ps1` / `build.bat` / `VoiceTyper.spec` — kompilacja EXE i instalatora.
 - `installer/VoiceTyper.iss` — instalator per-user z wpisem w menu Start.
 - `tools/create_icon.py` — generowanie ikon zasobnika, EXE i instalatora.
+- `tools/build_msix.py` — staging MSIX dla Windows (publikacja wyłącznie po podpisaniu certyfikatem).
 - `build-requirements.txt` — narzędzia kompilacyjne, w tym PyInstaller i Pillow.
 - `voicetyper/stt.py` — niezależny lokalny silnik Faster-Whisper CPU/int8.
 - `voicetyper/audio.py` — przechwytywanie mikrofonu i poziom sygnału.

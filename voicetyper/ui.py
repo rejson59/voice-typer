@@ -573,6 +573,9 @@ class SettingsWindow(QDialog):
         for button in (self.diagnostics_button, self.update_button, self.reset_button,
                        self.profile_save_button, self.profile_delete_button):
             box.addWidget(button)
+        self.update_status_label = QLabel("")
+        self.update_status_label.setStyleSheet(f"color:{MUTED}; font-size:10px")
+        box.addWidget(self.update_status_label)
         self.profile_label = QLabel("Profil aplikacji: globalny")
         self.profile_label.setStyleSheet(f"color:{MUTED}; font-size:10px")
         box.addWidget(self.profile_label)

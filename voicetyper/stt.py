@@ -47,7 +47,7 @@ class SpeechEngine:
                 self._error = exc
                 raise
 
-    def transcribe(self, audio, language: str = "pl") -> str:
+    def transcribe(self, audio, language: str | None = "pl", vad_filter: bool = True) -> str:
         if audio is None or len(audio) == 0:
             return ""
         with self._lock:
@@ -59,7 +59,7 @@ class SpeechEngine:
                 beam_size=1,
                 best_of=1,
                 temperature=0.0,
-                vad_filter=True,
+                vad_filter=vad_filter,
                 vad_parameters={"min_silence_duration_ms": 350, "speech_pad_ms": 120},
                 condition_on_previous_text=False,
             )

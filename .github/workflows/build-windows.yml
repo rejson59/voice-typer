@@ -83,6 +83,38 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer signing failed." }
           Remove-Item $cert -Force
 
+      - name: Build MSIX package and sign when a certificate is configured
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          $publisher = "CN=VoiceTyper-Untrusted"
+          $certPath = Join-Path $env:RUNNER_TEMP "voicetyper-signing.pfx"
+          if ($hasCertificate) {
+            [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certPath, $env:WINDOWS_CERT_PASSWORD)
+            $publisher = $certificate.Subject
+          }
+          python tools/build_msix.py --publisher "$publisher" --run-number $env:GITHUB_RUN_NUMBER
+          if ($LASTEXITCODE -ne 0) { throw "MSIX staging failed." }
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64"
+          $makeappx = Get-ChildItem $sdk\MakeAppx.exe | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $makeappx) { throw "Windows SDK MakeAppx not found." }
+          & $makeappx.FullName pack /d dist\msix /p dist\VoiceTyper-unsigned.msix /o
+          if ($LASTEXITCODE -ne 0) { throw "MSIX package creation failed." }
+          if ($hasCertificate) {
+            $signtool = Get-ChildItem $sdk\signtool.exe | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw "Windows SDK SignTool not found." }
+            Copy-Item dist\VoiceTyper-unsigned.msix dist\VoiceTyper.msix
+            & $signtool.FullName sign /f $certPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\VoiceTyper.msix
+            if ($LASTEXITCODE -ne 0) { throw "MSIX signing failed." }
+            Remove-Item $certPath -Force
+          } else {
+            Write-Host "Built an unsigned MSIX for validation; it is not published or installable until signed with a trusted certificate."
+          }
+
       - name: Smoke-test installer, Start menu shortcut and app launch
         shell: pwsh
         run: |
@@ -108,6 +140,13 @@ jobs:
           }
           $app.Refresh()
           if ($app.ExitCode -ne 0) { throw "App launch smoke test failed: $($app.ExitCode)" }
+          $inference = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-transcription" -PassThru
+          if (-not $inference.WaitForExit(180000)) {
+            Stop-Process -Id $inference.Id -Force -ErrorAction SilentlyContinue
+            throw "Bundled-model inference smoke test timed out."
+          }
+          $inference.Refresh()
+          if ($inference.ExitCode -ne 0) { throw "Bundled-model inference smoke test failed: $($inference.ExitCode)" }
           $uninstaller = Join-Path $env:LOCALAPPDATA "Programs\VoiceTyper\unins000.exe"
           if (Test-Path $uninstaller) {
             $remove = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-") -Wait -PassThru
@@ -123,3 +162,11 @@ jobs:
             Standalone per-user installer for Windows x64. Download `VoiceTyper-Setup.exe`, run it, and the app shortcut will appear in the Start menu.
           prerelease: ${{ github.ref_name != 'main' }}
           files: dist/VoiceTyper-Setup.exe
+
+      - name: Publish signed MSIX package
+        if: hashFiles('dist/VoiceTyper.msix') != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: voicetyper-windows-${{ github.run_number }}
+          files: dist/VoiceTyper.msix
+          overwrite_files: true
