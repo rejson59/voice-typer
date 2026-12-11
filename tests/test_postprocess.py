@@ -22,6 +22,20 @@ class TranscriptCleanupTests(unittest.TestCase):
     def test_code_mode_preserves_case_and_does_not_add_period(self):
         self.assertEqual(clean_transcript("print nowa linia userName", code_mode=True), "print\nuserName")
 
+    def test_repairs_split_times_decimals_and_spoken_itp_abbreviation(self):
+        self.assertEqual(
+            clean_transcript("w piątek 8. 45 spotkam się przed 15. 30, a 2, 75 m dalej powiem i, te, pe"),
+            "W piątek 8:45 spotkam się przed 15:30, a 2,75 m dalej powiem itp.",
+        )
+
+    def test_does_not_turn_decimal_measurements_into_times(self):
+        self.assertEqual(clean_transcript("odcinek ma 2, 45 m"), "Odcinek ma 2,45 m.")
+
+    def test_normalizes_initialism_only_when_spelled_or_cued(self):
+        self.assertEqual(clean_transcript("powiem 3 litery ITP"), "Powiem 3 litery itp.")
+        self.assertEqual(clean_transcript("skrót ITP"), "Skrót itp.")
+        self.assertEqual(clean_transcript("ITP system"), "ITP system.")
+
     def test_custom_phrase_replacement_is_case_insensitive_and_boundary_safe(self):
         self.assertEqual(
             apply_customizations("mój projekt; projektowy plik", {"mój projekt": "VoiceTyper", "projekt": "app"}),

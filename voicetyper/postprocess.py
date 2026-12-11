@@ -11,6 +11,17 @@ _COMMANDS = [
     (re.compile(r"\bnew paragraph\b", re.I), "\n\n"),
     (re.compile(r"\bnew line\b", re.I), "\n"),
 ]
+_TIME_FRAGMENT = re.compile(
+    r"(?<!\d)([01]?\d|2[0-3])\s*[.,]\s*([0-5]\d)(?!\d)"
+    r"(?=\s*(?:[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]|[,!?;:]|$))"
+    r"(?!\s*(?:m|cm|mm|km|kg|g|mg|l|ml|zł|gr|szt)\b)", re.I,
+)
+_DECIMAL_SPACING = re.compile(r"(?<=\d)([,.])\s+(?=\d)")
+_ITP_VARIANT = re.compile(
+    r"(?<!\w)(?:I[\s,.-]+T[\s,.-]+P|I[\s,.-]+TE[\s,.-]+PE)\.?(?!\w)", re.I,
+)
+_ITP_CUE = re.compile(r"(?P<cue>(?:\d+\s+)?litery|skrót)\s+ITP\b\.?(?!\w)", re.I)
+
 _PUNCTUATION = [
     (re.compile(r"\bkropka\b", re.I), "."),
     (re.compile(r"\bprzecinek\b", re.I), ","),
@@ -38,6 +49,14 @@ def clean_transcript(text: str, code_mode: bool = False) -> str:
     for pattern, replacement in _COMMANDS:
         text = pattern.sub(replacement, text)
 
+    if not code_mode:
+        # Whisper may separate spoken numeric groups with spaces or use a dot
+        # between hour and minute. Repair only clear time/decimal patterns.
+        text = _TIME_FRAGMENT.sub(r"\1:\2", text)
+        text = _DECIMAL_SPACING.sub(r"\1", text)
+        text = _ITP_VARIANT.sub("itp.", text)
+        text = _ITP_CUE.sub(lambda match: f"{match.group('cue')} itp.", text)
+
     # Spoken punctuation is a command at the end of a sentence or before an
     # explicit line break; leave it intact in normal running prose.
     for pattern, replacement in _PUNCTUATION:
@@ -47,7 +66,14 @@ def clean_transcript(text: str, code_mode: bool = False) -> str:
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n")]
     text = "\n".join(lines)
     text = re.sub(r"\s+([,.:;!?])", r"\1", text)
-    text = re.sub(r"([,;:!?])(?=\S)", r"\1 ", text)
+    def _space_after_punctuation(match):
+        mark = match.group(1)
+        index = match.start()
+        if mark in {":", ","} and index > 0 and index + 1 < len(text) and text[index - 1].isdigit() and text[index + 1].isdigit():
+            return mark
+        return mark + " "
+
+    text = re.sub(r"([,;:!?])(?=\S)", _space_after_punctuation, text)
     text = re.sub(r"\.(?=\S)", ". ", text)
     text = re.sub(r" {2,}", " ", text)
     text = re.sub(r" *\n *", "\n", text).strip()
