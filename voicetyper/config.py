@@ -95,7 +95,7 @@ class SettingsStore:
             "mode": ("push_to_talk", "toggle"),
             "language": ("pl", "en", "auto"),
             "format_mode": ("plain", "bullets", "code"),
-            "model": ("tiny", "base"),
+            "model": ("tiny", "base", "small"),
             "release_channel": ("stable", "preview"),
         }
         for key, choices in valid.items():

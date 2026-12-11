@@ -14,13 +14,13 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Przy uruchamianiu z Pythona pierwszy start pobiera mały model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Samodzielny EXE z sekcji poniżej zawiera model `tiny` i działa offline. Model można zmienić w ustawieniach na `tiny` albo `base`; domyślne `tiny` jest najszybsze na słabszym CPU.
+Przy uruchamianiu z Pythona pierwszy start pobiera model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Instalator z sekcji poniżej zawiera model `tiny` i działa offline. W ustawieniach można wybrać `tiny`, `base` albo dokładniejszy `small`; model `small` wymaga dodatkowego pobrania i wolniejszego CPU. Domyślne `tiny` jest najszybsze na słabszym komputerze.
 
-Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby otworzyć kompaktowe, ikonowe ustawienia. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie. W trybie przełączania naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć; pozycja zapisuje się automatycznie.
+Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby otworzyć przeprojektowane ustawienia z czytelnymi zakładkami i sekcjami. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie. W trybie przełączania naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć; pozycja zapisuje się automatycznie.
 
 ## Funkcje
 
-- PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny` lub dokładniejszego `base`.
+- PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny`, `base` lub dokładniejszego `small`.
 - Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i prosty filtr ciszy.
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.

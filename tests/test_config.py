@@ -70,6 +70,14 @@ class SettingsStoreTests(unittest.TestCase):
             {"language": "pl", "format_mode": "plain"},
         ), ("en", "plain"))
 
+    def test_small_model_selection_persists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            store = SettingsStore(path)
+            store.set("model", "small")
+            reopened = SettingsStore(path)
+            self.assertEqual(reopened.get("model"), "small")
+
     def test_history_can_be_disabled(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SettingsStore(Path(directory) / "config.json")

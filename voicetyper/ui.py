@@ -45,8 +45,8 @@ def icon_button(symbol: str, tooltip: str, checkable: bool = False) -> QToolButt
     button.setToolTip(tooltip)
     button.setAccessibleName(tooltip)
     button.setCheckable(checkable)
-    button.setFixedSize(38, 34)
-    button.setStyleSheet("font-size:16px; font-weight:600")
+    button.setFixedSize(42, 38)
+    button.setStyleSheet("font-size:14px; font-weight:650")
     return button
 
 
@@ -250,21 +250,28 @@ class PreviewDialog(QDialog):
 
 def _dialog_style():
     return f"""
-        QDialog {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #101722, stop:0.56 #172638, stop:1 #241d37); color:{TEXT}; }}
-        QLabel {{ color: {TEXT}; }}
-        QFrame#card {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #1d3040, stop:1 #24243b); border:1px solid {EDGE}; border-radius:13px; }}
-        QToolButton, QPushButton {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #29465a, stop:1 #30334f); color:{TEXT}; border:1px solid #3d5268; border-radius:10px; padding:6px; }}
-        QToolButton:hover, QPushButton:hover {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #306c78, stop:1 #514578); border-color:#6ab4bb; }}
-        QToolButton:checked {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #216e71, stop:1 #4f4b83); border-color:#70d4c4; color:#ffffff; }}
-        QComboBox, QLineEdit, QPlainTextEdit {{ background:#15212f; border:1px solid #334b60; border-radius:9px; padding:6px; color:{TEXT}; selection-background-color:#287c86; }}
+        QDialog {{ background:#101720; color:{TEXT}; font-size:13px; }}
+        QLabel {{ color:{TEXT}; font-size:13px; }}
+        QLabel#brandTitle {{ color:#f3f7fb; font-size:23px; font-weight:750; }}
+        QLabel#brandSubtitle {{ color:#91a5ba; font-size:10px; font-weight:650; letter-spacing:1px; }}
+        QLabel#sectionLabel {{ color:#b8c8d8; font-size:13px; font-weight:650; }}
+        QLabel#hint {{ color:#9aafc2; font-size:11px; }}
+        QFrame#card {{ background:#182431; border:1px solid #2b3d4e; border-radius:15px; }}
+        QToolButton, QPushButton {{ background:#223243; color:{TEXT}; border:1px solid #344b60; border-radius:11px; padding:8px 10px; }}
+        QToolButton:hover, QPushButton:hover {{ background:#2a4558; border-color:#5da8ad; }}
+        QToolButton:checked {{ background:#165d60; border-color:#66d4c1; color:#ffffff; }}
+        QPushButton#navButton {{ background:transparent; color:#9fb1c4; border:1px solid transparent; border-radius:10px; padding:9px 12px; font-size:13px; font-weight:600; }}
+        QPushButton#navButton:hover {{ background:#1c2b39; color:#e7f1f7; }}
+        QPushButton#navButton:checked {{ background:#1a3a43; color:#9ff0df; border-color:#2e6f70; }}
+        QComboBox, QLineEdit, QPlainTextEdit {{ background:#111c27; border:1px solid #344b60; border-radius:9px; padding:8px; color:{TEXT}; selection-background-color:#287c86; min-height:20px; }}
         QScrollArea {{ border:0; background:transparent; }}
-        QProgressBar {{ border:0; border-radius:4px; background:#26374a; height:8px; }}
-        QProgressBar::chunk {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #54c9b6, stop:1 #8976ce); border-radius:4px; }}
-        QSlider::groove:horizontal {{ height:4px; background:#34465a; border-radius:2px; }}
-        QSlider::handle:horizontal {{ background:#80e0d0; border:1px solid #b5fff1; width:13px; margin:-5px 0; border-radius:7px; }}
-        QCheckBox {{ color:{TEXT}; spacing:8px; }}
-        QCheckBox::indicator {{ width:32px; height:18px; border:1px solid #53667b; border-radius:9px; background:#263548; }}
-        QCheckBox::indicator:checked {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #42bfae, stop:1 #7766ba); border-color:#80e0d0; }}
+        QProgressBar {{ border:0; border-radius:4px; background:#26374a; height:9px; }}
+        QProgressBar::chunk {{ background:#59cbb8; border-radius:4px; }}
+        QSlider::groove:horizontal {{ height:5px; background:#34465a; border-radius:3px; }}
+        QSlider::handle:horizontal {{ background:#80e0d0; border:1px solid #b5fff1; width:15px; margin:-6px 0; border-radius:8px; }}
+        QCheckBox {{ color:{TEXT}; spacing:9px; font-size:13px; }}
+        QCheckBox::indicator {{ width:36px; height:20px; border:1px solid #53667b; border-radius:10px; background:#263548; }}
+        QCheckBox::indicator:checked {{ background:#39a995; border-color:#80e0d0; }}
     """
 
 
@@ -292,9 +299,8 @@ class SettingsWindow(QDialog):
         self.devices = devices
         self.setWindowTitle("VoiceTyper")
         self.setWindowIcon(tray_icon())
-        self.setFixedWidth(400)
-        self.setMinimumHeight(430)
-        self.resize(400, 520)
+        self.setMinimumSize(520, 620)
+        self.resize(580, 760)
         self.setStyleSheet(_dialog_style())
         self._history = history
         self._test_on = False
@@ -302,16 +308,22 @@ class SettingsWindow(QDialog):
         self._undo_enabled = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(10)
+        root.setContentsMargins(22, 18, 22, 20)
+        root.setSpacing(14)
         head = QHBoxLayout()
-        brand = QLabel("◖")
-        brand.setStyleSheet("font-size:24px; color:#c5d2c7")
-        head.addWidget(brand)
+        brand_stack = QVBoxLayout()
+        brand_stack.setSpacing(2)
+        brand = QLabel("VoiceTyper")
+        brand.setObjectName("brandTitle")
+        subtitle = QLabel("DYKTOWANIE GŁOSOWE  ·  USTAWIENIA")
+        subtitle.setObjectName("brandSubtitle")
+        brand_stack.addWidget(brand)
+        brand_stack.addWidget(subtitle)
+        head.addLayout(brand_stack)
+        head.addStretch()
         self.status_button = icon_button("◌", "Ładowanie lokalnego modelu mowy")
         self.status_button.clicked.connect(lambda _checked=False: self.retry_model_requested.emit())
         head.addWidget(self.status_button)
-        head.addStretch()
         self.undo_button = icon_button("↶", "Cofnij ostatnie wklejenie")
         self.undo_button.setEnabled(False)
         self.undo_button.clicked.connect(lambda _checked=False: self.undo_requested.emit())
@@ -322,15 +334,22 @@ class SettingsWindow(QDialog):
         root.addLayout(head)
 
         nav = QHBoxLayout()
-        nav.setSpacing(5)
+        nav.setSpacing(6)
         self.nav_buttons = []
-        for idx, (symbol, tip) in enumerate((("⌂", "Sterowanie"), ("◷", "Historia"), ("✎", "Słownik"), ("⚙", "Prywatność i narzędzia"))):
-            button = icon_button(symbol, tip, True)
+        pages = (("⌂", "Dyktowanie", "Sterowanie dyktowaniem"),
+                 ("◷", "Historia", "Historia transkrypcji"),
+                 ("✎", "Słownik", "Słownik i zamiany"),
+                 ("⚙", "Prywatność", "Prywatność i narzędzia"))
+        for idx, (symbol, title, tip) in enumerate(pages):
+            button = QPushButton(f"{symbol}  {title}")
+            button.setObjectName("navButton")
+            button.setToolTip(tip)
+            button.setCheckable(True)
+            button.setMinimumHeight(42)
             button.clicked.connect(lambda checked=False, page=idx: self._show_page(page))
             self.nav_buttons.append(button)
-            nav.addWidget(button)
+            nav.addWidget(button, 1)
         self.nav_buttons[0].setChecked(True)
-        nav.addStretch()
         root.addLayout(nav)
 
         self.stack = QStackedWidget()
@@ -351,27 +370,27 @@ class SettingsWindow(QDialog):
         frame = QFrame()
         frame.setObjectName("card")
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(7)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(11)
         return frame, layout
 
     def _section_label(self, symbol: str, tooltip: str):
         label = QLabel(f"{symbol}  {tooltip}")
-        label.setStyleSheet(f"color:{MUTED}; font-size:11px; font-weight:600")
+        label.setObjectName("sectionLabel")
         return label
 
     def _home_page(self):
         page = QWidget()
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 5, 0, 0)
-        outer.setSpacing(8)
+        outer.setSpacing(12)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(1, 1, 5, 4)
-        layout.setSpacing(8)
+        layout.setContentsMargins(1, 2, 10, 10)
+        layout.setSpacing(12)
 
         card, box = self._card()
         keyrow = QHBoxLayout()
@@ -400,6 +419,10 @@ class SettingsWindow(QDialog):
             self.language_buttons[code] = button
             langrow.addWidget(button)
         box.addLayout(langrow)
+        language_hint = QLabel("Przy polskim dyktowaniu wybierz PL. AUTO może pomylić język przy krótkich nagraniach.")
+        language_hint.setObjectName("hint")
+        language_hint.setWordWrap(True)
+        box.addWidget(language_hint)
         layout.addWidget(card)
 
         card, box = self._card()
@@ -443,14 +466,20 @@ class SettingsWindow(QDialog):
         modelrow.addWidget(self._section_label("◌", "Model lokalny"))
         modelrow.addStretch()
         self.model_combo = QComboBox()
-        self.model_combo.addItem("⚡ tiny", "tiny")
-        self.model_combo.addItem("✦ base", "base")
-        self.model_combo.setItemData(0, "Najszybszy model — najlepszy dla słabszego CPU", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(1, "Dokładniejsze rozpoznawanie, ale wolniejsze i większe", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setToolTip("tiny: szybciej · base: dokładniej, ale wolniej")
+        self.model_combo.addItem("⚡ Tiny · najszybszy", "tiny")
+        self.model_combo.addItem("Base · zrównoważony", "base")
+        self.model_combo.addItem("✦ Small · dokładniejszy", "small")
+        self.model_combo.setItemData(0, "Najszybszy model — dla słabszego komputera", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(1, "Większa dokładność kosztem czasu", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(2, "Najlepsza dokładność z dostępnych modeli; większe pobranie i wolniejsza praca", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setToolTip("Small: lepsze rozpoznawanie polskich słów, ale wymaga pobrania i wolniejszego CPU")
         self.model_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("model", self.model_combo.currentData()))
         modelrow.addWidget(self.model_combo)
         box.addLayout(modelrow)
+        model_hint = QLabel("Masz problem z przekręcanymi słowami? Wypróbuj Small. Przy pierwszym wyborze pobierze dodatkowy model.")
+        model_hint.setObjectName("hint")
+        model_hint.setWordWrap(True)
+        box.addWidget(model_hint)
         formatrow = QHBoxLayout()
         formatrow.addWidget(self._section_label("≡", "Format"))
         formatrow.addStretch()

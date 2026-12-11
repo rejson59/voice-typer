@@ -61,7 +61,7 @@ class SpeechEngine:
             segments, _info = self._model.transcribe(
                 audio,
                 language=language,
-                beam_size=3,
+                beam_size=5,
                 best_of=1,
                 temperature=0.0,
                 initial_prompt=prompt,
