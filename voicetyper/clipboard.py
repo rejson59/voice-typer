@@ -10,15 +10,33 @@ import win32con
 
 
 class ClipboardPaster:
-    def paste(self, text: str) -> None:
+    def paste(self, text: str, target_hwnd: int | None = None) -> None:
         if not text:
             return
         previous = self._read_text()
         self._write_text(text)
-        # Allow Windows and the target application's message loop to consume it.
-        time.sleep(0.045)
+        if target_hwnd:
+            self._focus_window(target_hwnd)
+        time.sleep(0.06)
         self._send_paste()
         threading.Timer(0.9, self._restore, args=(previous, text)).start()
+
+    @staticmethod
+    def undo(target_hwnd: int | None = None) -> None:
+        if target_hwnd:
+            ClipboardPaster._focus_window(target_hwnd)
+        time.sleep(0.04)
+        user32 = ctypes.windll.user32
+        user32.keybd_event(0x11, 0, 0, 0)
+        user32.keybd_event(0x5A, 0, 0, 0)  # VK_Z
+        user32.keybd_event(0x5A, 0, 2, 0)
+        user32.keybd_event(0x11, 0, 2, 0)
+
+    @staticmethod
+    def _focus_window(hwnd: int) -> None:
+        user32 = ctypes.windll.user32
+        if user32.IsWindow(hwnd):
+            user32.SetForegroundWindow(hwnd)
 
     @staticmethod
     def _open_clipboard() -> None:

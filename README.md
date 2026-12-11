@@ -14,9 +14,19 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Przy uruchamianiu z Pythona pierwszy start pobiera mały model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Samodzielny EXE z sekcji poniżej zawiera model `tiny` i działa offline. Model można zmienić w `config.json` (`tiny`, `base` lub inny model Faster-Whisper obsługiwany przez bibliotekę); domyślne `tiny` jest najszybsze na słabszym CPU.
+Przy uruchamianiu z Pythona pierwszy start pobiera mały model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Samodzielny EXE z sekcji poniżej zawiera model `tiny` i działa offline. Model można zmienić w ustawieniach na `tiny` albo `base`; domyślne `tiny` jest najszybsze na słabszym CPU.
 
-Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby otworzyć ustawienia. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie. W trybie „Przełącz” naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć w dowolne miejsce; pozycja zapisywana jest w konfiguracji.
+Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby otworzyć kompaktowe, ikonowe ustawienia. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie. W trybie przełączania naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć; pozycja zapisuje się automatycznie.
+
+## Funkcje
+
+- PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny` lub dokładniejszego `base`.
+- Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i prosty filtr ciszy.
+- Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
+- Prywatny słownik zamian i profile języka/formatu przypisane do aplikacji, w której uruchomiono dyktowanie.
+- Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
+- Eksport raportu diagnostycznego bez treści dyktowań oraz sprawdzanie wydań z kanału stabilnego/testowego.
+- Przy pierwszym uruchomieniu otwierają się ustawienia z testem mikrofonu. Sterowanie w mini-oknie jest ikonowe, a opisy pojawiają się po najechaniu kursorem.
 
 ## Samodzielny plik EXE
 
@@ -30,7 +40,7 @@ albo kliknij/uruchom `build.bat`. Skrypt tworzy osobne środowisko `.build-venv`
 
 `VoiceTyper.spec` zbiera dynamiczne moduły Faster-Whisper/CTranslate2, PyAV, PortAudio i backendy klawiatury Windows; hooki PyInstallera dołączają pluginy Qt. Inno tworzy skrót **VoiceTyper** w menu Start; po instalacji możesz uruchomić aplikację także z tego skrótu, a właściwy proces działa dyskretnie w zasobniku. Model, ikona i pozostałe artefakty budowania są generowane lokalnie i pomijane przez Git. `build.ps1` generuje również `dist\SHA256SUMS.txt`. Można uruchomić go ponownie, aby przebudować oba pliki. Pierwsze uruchomienie aplikacji tworzy konfigurację obok EXE; wybór innego modelu niż dołączone `tiny` może wymagać pobrania dodatkowych wag.
 
-Workflow `.github/workflows/build-windows.yml` automatycznie buduje instalator na Windows po aktualizacji tej gałęzi i publikuje sam plik `VoiceTyper-Setup.exe` jako prerelease GitHub — bez archiwum ZIP. Można pobrać bezpośrednio pojedynczy instalator, uruchomić go i znaleźć VoiceTyper w menu Start.
+Workflow `.github/workflows/build-windows.yml` buduje instalator na Windows: wydania z gałęzi roboczej są testowe, a build z `main` jest stabilny. Publikuje sam `VoiceTyper-Setup.exe` jako bezpośredni asset GitHub Release — bez ZIP-a. Opcjonalne podpisywanie działa po dodaniu sekretów `WINDOWS_CERT_PFX_BASE64` i `WINDOWS_CERT_PASSWORD` w ustawieniach repozytorium; bez certyfikatu build pozostaje niepodpisany i Windows może pokazać ostrzeżenie SmartScreen.
 
 ## Konfiguracja
 

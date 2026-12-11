@@ -14,6 +14,8 @@ hiddenimports = [
     "win32con",
     "win32api",
     "win32gui",
+    "win32process",
+    "win32crypt",
     "pywintypes",
     "faster_whisper.vad",
     "faster_whisper.transcribe",
@@ -66,6 +68,10 @@ else:
         "Model weights are not bundled (missing " + ", ".join(missing_model_files) + "). "
         "VoiceTyper will download tiny on first launch."
     )
+
+build_info = project / "assets" / "build_info.json"
+if build_info.is_file():
+    datas.append((str(build_info), "assets"))
 
 # Remove duplicates while keeping order, which keeps the spec reproducible.
 hiddenimports = list(dict.fromkeys(hiddenimports))

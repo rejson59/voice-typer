@@ -1,26 +1,26 @@
-"""Portable JSON settings and history storage."""
+"""Portable settings plus optional DPAPI-protected dictation history."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import sys
 import threading
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 DEFAULTS: dict[str, Any] = {
-    "hotkey": "f9",
-    "mode": "push_to_talk",
-    "language": "pl",
-    "microphone": None,
-    "model": "tiny",
-    "autostart": False,
-    "history": [],
+    "hotkey": "f9", "mode": "push_to_talk", "language": "pl", "microphone": None,
+    "model": "tiny", "autostart": False, "history": [], "history_enabled": True,
+    "history_retention_days": 30, "encrypt_history": False, "preview_before_paste": False,
+    "live_preview": False, "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
+    "mic_gain": 1.0, "noise_gate": 0.006, "pill_preview": False, "pill_duration": 1.1,
+    "onboarded": False, "release_channel": "preview",
 }
 
 
 def app_directory() -> Path:
-    # Keep config portable next to the project/script (and next to a packaged exe).
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
@@ -31,42 +31,93 @@ class SettingsStore:
         self._portable = path is None
         self.path = path or app_directory() / "config.json"
         self._lock = threading.RLock()
-        self.data = dict(DEFAULTS)
+        self.data = deepcopy(DEFAULTS)
         try:
             self.load()
         except OSError:
             if not self._portable:
                 raise
             self.path = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VoiceTyper" / "config.json"
-            self.data = dict(DEFAULTS)
+            self.data = deepcopy(DEFAULTS)
             self.load()
 
     def load(self) -> dict[str, Any]:
         with self._lock:
+            encrypted_history = None
             try:
                 loaded = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
+                    encrypted_history = loaded.pop("history_protected", None)
                     self.data.update(loaded)
             except (OSError, json.JSONDecodeError):
                 pass
-            if not isinstance(self.data.get("history"), list):
-                self.data["history"] = []
-            self.data["history"] = [item for item in self.data["history"] if isinstance(item, dict) and isinstance(item.get("text"), str)][:20]
-            if self.data.get("mode") not in ("push_to_talk", "toggle"):
-                self.data["mode"] = DEFAULTS["mode"]
-            if self.data.get("language") not in ("pl", "en"):
-                self.data["language"] = DEFAULTS["language"]
-            if not isinstance(self.data.get("hotkey"), str) or not self.data["hotkey"]:
-                self.data["hotkey"] = DEFAULTS["hotkey"]
-            if not isinstance(self.data.get("model"), str) or not self.data["model"]:
-                self.data["model"] = DEFAULTS["model"]
-            if not isinstance(self.data.get("autostart"), bool):
-                self.data["autostart"] = DEFAULTS["autostart"]
-            if self.data.get("microphone") is not None and not isinstance(self.data.get("microphone"), str):
-                self.data["microphone"] = None
+            if encrypted_history and self.data.get("encrypt_history"):
+                self.data["history"] = self._unprotect_history(encrypted_history)
+            self._sanitize()
             if not self.path.exists():
                 self.save()
             return self.data
+
+    def _sanitize(self):
+        if not isinstance(self.data.get("history"), list):
+            self.data["history"] = []
+        history = []
+        for item in self.data["history"]:
+            if isinstance(item, str):
+                item = {"text": item}
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                history.append(item)
+        self.data["history"] = history[:20]
+        valid = {
+            "mode": ("push_to_talk", "toggle"),
+            "language": ("pl", "en", "auto"),
+            "format_mode": ("plain", "bullets", "code"),
+            "model": ("tiny", "base"),
+            "release_channel": ("stable", "preview"),
+        }
+        for key, choices in valid.items():
+            if self.data.get(key) not in choices:
+                self.data[key] = DEFAULTS[key]
+        if not isinstance(self.data.get("hotkey"), str) or not self.data["hotkey"]:
+            self.data["hotkey"] = DEFAULTS["hotkey"]
+        for key in ("autostart", "history_enabled", "encrypt_history", "preview_before_paste", "live_preview", "pill_preview", "onboarded"):
+            if not isinstance(self.data.get(key), bool):
+                self.data[key] = DEFAULTS[key]
+        if self.data.get("microphone") is not None and not isinstance(self.data.get("microphone"), str):
+            self.data["microphone"] = None
+        for key in ("dictionary", "replacements", "profiles"):
+            if not isinstance(self.data.get(key), dict):
+                self.data[key] = {}
+        self.data["history_retention_days"] = self._clamp_int(self.data.get("history_retention_days"), 30, 0, 365)
+        self.data["mic_gain"] = self._clamp_float(self.data.get("mic_gain"), 1.0, 0.5, 3.0)
+        self.data["noise_gate"] = self._clamp_float(self.data.get("noise_gate"), 0.006, 0.0, 0.08)
+        self.data["pill_duration"] = self._clamp_float(self.data.get("pill_duration"), 1.1, 0.3, 5.0)
+        self._prune_history()
+
+    @staticmethod
+    def _clamp_int(value, default, low, high):
+        try:
+            return max(low, min(high, int(value)))
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _clamp_float(value, default, low, high):
+        try:
+            return max(low, min(high, float(value)))
+        except (TypeError, ValueError):
+            return default
+
+    def _prune_history(self):
+        days = self.data.get("history_retention_days", 30)
+        if not days:
+            return
+        import time
+        cutoff = time.time() - days * 86400
+        self.data["history"] = [
+            item for item in self.data["history"]
+            if not isinstance(item.get("timestamp"), (int, float)) or item["timestamp"] >= cutoff
+        ][:20]
 
     def get(self, key: str, default: Any = None) -> Any:
         with self._lock:
@@ -74,17 +125,64 @@ class SettingsStore:
 
     def set(self, key: str, value: Any) -> None:
         with self._lock:
+            previous = self.data.get(key, None)
+            existed = key in self.data
             self.data[key] = value
-            self.save()
+            if key in ("history_retention_days", "history_enabled"):
+                self._prune_history()
+            try:
+                self.save()
+            except Exception:
+                if existed: self.data[key] = previous
+                else: self.data.pop(key, None)
+                raise
 
     def add_history(self, text: str) -> None:
         with self._lock:
-            self.data["history"] = ([{"text": text}] + self.data.get("history", []))[:20]
+            if not self.data.get("history_enabled", True) or not text:
+                return
+            import time
+            self.data["history"] = ([{"text": text, "timestamp": time.time()}] + self.data.get("history", []))[:20]
+            self._prune_history()
             self.save()
+
+    def delete_history(self, index: int) -> None:
+        with self._lock:
+            rows = self.data.get("history", [])
+            if 0 <= index < len(rows):
+                rows.pop(index)
+                self.save()
+
+    def clear_history(self) -> None:
+        with self._lock:
+            self.data["history"] = []
+            self.save()
+
+    def _unprotect_history(self, encoded: str) -> list:
+        try:
+            import win32crypt
+            blob = base64.b64decode(encoded)
+            _description, raw = win32crypt.CryptUnprotectData(blob, None, None, None, 0)
+            data = json.loads(raw.decode("utf-8"))
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
 
     def save(self) -> None:
         with self._lock:
+            self._prune_history()
+            payload = deepcopy(self.data)
+            payload.pop("history_protected", None)
+            if payload.get("encrypt_history"):
+                try:
+                    import win32crypt
+                    raw = json.dumps(payload.get("history", []), ensure_ascii=False).encode("utf-8")
+                    encrypted = win32crypt.CryptProtectData(raw, "VoiceTyper history", None, None, None, 0)
+                    payload["history_protected"] = base64.b64encode(encrypted).decode("ascii")
+                    payload.pop("history", None)
+                except Exception as exc:
+                    raise RuntimeError(f"Nie można zaszyfrować historii Windows DPAPI: {exc}") from exc
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.path.with_suffix(".json.tmp")
-            temporary.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(temporary, self.path)

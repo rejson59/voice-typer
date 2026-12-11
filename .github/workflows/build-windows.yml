@@ -3,6 +3,7 @@ name: Build VoiceTyper for Windows
 on:
   push:
     branches:
+      - main
       - arena/7ee088e8-voice-typer
   workflow_dispatch:
 
@@ -45,9 +46,61 @@ jobs:
         shell: pwsh
         run: .\build.ps1 -Stage exe
 
+      - name: Sign application executable when a certificate is configured
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)) {
+            Write-Host "No signing certificate configured; producing an unsigned Windows build."
+            exit 0
+          }
+          $cert = Join-Path $env:RUNNER_TEMP "voicetyper-signing.pfx"
+          [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "Windows SDK SignTool not found." }
+          & $signtool.FullName sign /f $cert /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\VoiceTyper.exe
+          if ($LASTEXITCODE -ne 0) { throw "Executable signing failed." }
+          Remove-Item $cert -Force
+
       - name: Build Start menu installer
         shell: pwsh
         run: .\build.ps1 -Stage installer
+
+      - name: Sign installer when a certificate is configured
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)) { exit 0 }
+          $cert = Join-Path $env:RUNNER_TEMP "voicetyper-signing.pfx"
+          [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "Windows SDK SignTool not found." }
+          & $signtool.FullName sign /f $cert /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\VoiceTyper-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw "Installer signing failed." }
+          Remove-Item $cert -Force
+
+      - name: Smoke-test installer, Start menu shortcut and app launch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Join-Path $PWD "dist\VoiceTyper-Setup.exe"
+          $install = Start-Process -FilePath $installer -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Silent setup failed: $($install.ExitCode)" }
+          $shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\VoiceTyper.lnk"
+          if (-not (Test-Path $shortcut)) { throw "Start menu shortcut was not installed: $shortcut" }
+          $installedExe = Join-Path $env:LOCALAPPDATA "Programs\VoiceTyper\VoiceTyper.exe"
+          if (-not (Test-Path $installedExe)) { throw "Installed executable is missing." }
+          $app = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw "App launch smoke test failed: $($app.ExitCode)" }
+          $uninstaller = Join-Path $env:LOCALAPPDATA "Programs\VoiceTyper\unins000.exe"
+          if (Test-Path $uninstaller) {
+            $remove = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-") -Wait -PassThru
+            if ($remove.ExitCode -ne 0) { throw "Silent uninstall failed: $($remove.ExitCode)" }
+          }
 
       - name: Publish single-file installer download
         uses: softprops/action-gh-release@v2
@@ -56,5 +109,5 @@ jobs:
           name: VoiceTyper Windows build ${{ github.run_number }}
           body: |
             Standalone per-user installer for Windows x64. Download `VoiceTyper-Setup.exe`, run it, and the app shortcut will appear in the Start menu.
-          prerelease: true
+          prerelease: ${{ github.ref_name != 'main' }}
           files: dist/VoiceTyper-Setup.exe

@@ -1,23 +1,33 @@
-"""Application orchestration: tray, hotkeys, capture, recognition and paste."""
+"""VoiceTyper desktop orchestration: tray, audio, recognition, safety and updates."""
 from __future__ import annotations
 
+import json
 import os
+import platform
 import subprocess
 import sys
 import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import win32api
+import win32con
+import win32gui
+import win32process
 import winreg
+from PySide6.QtCore import QObject, Signal, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
 
-from PySide6.QtCore import QObject, Signal, Qt, QTimer
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
-
+from . import __version__
 from .audio import AudioCapture
 from .clipboard import ClipboardPaster
-from .config import SettingsStore
+from .config import DEFAULTS, SettingsStore
 from .hotkeys import GlobalHotkey
-from .postprocess import clean_transcript
+from .postprocess import apply_customizations, apply_format, clean_transcript
 from .stt import SpeechEngine
-from .ui import Pill, SettingsWindow, tray_icon
+from .ui import Pill, PreviewDialog, SettingsWindow, tray_icon
 
 
 class Signals(QObject):
@@ -27,81 +37,105 @@ class Signals(QObject):
     key_captured = Signal(str)
     level = Signal(float)
     model_ready = Signal(bool, str)
+    model_switched = Signal(object, str, str)
     transcript = Signal(str, str)
+    partial_text = Signal(str)
     paste_complete = Signal(str, str)
+    update_check = Signal(str, str)
 
 
 class VoiceTyperApp:
-    def __init__(self, app: QApplication):
+    def __init__(self, app: QApplication, smoke_test: bool = False):
         self.app = app
+        self.smoke_test = smoke_test
         self.store = SettingsStore()
         self.signals = Signals()
         self.engine = SpeechEngine(self.store.get("model", "tiny"))
         self.audio: AudioCapture | None = None
+        self.test_audio: AudioCapture | None = None
         self.paster = ClipboardPaster()
         self.state = "idle"
-        self._close_requested = False
+        self._target_hwnd: int | None = None
+        self._last_app_key = ""
+        self._last_app_name = ""
+        self._last_paste_hwnd: int | None = None
+        self._last_paste_at = 0.0
+        self._pending_dialog: PreviewDialog | None = None
+        self._partial_busy = threading.Lock()
         self._tray = QSystemTrayIcon(tray_icon(), app)
-        self._tray.setToolTip("VoiceTyper — dyktowanie głosowe")
+        self._tray.setToolTip("VoiceTyper · dyktowanie")
         self._menu = QMenu()
-        open_action = QAction("⚙  Ustawienia i historia", self._menu)
+        open_action = QAction("⚙  Ustawienia", self._menu)
         open_action.triggered.connect(self.open_settings)
         self._menu.addAction(open_action)
+        undo_action = QAction("↶  Cofnij ostatnie wklejenie", self._menu)
+        undo_action.triggered.connect(self._undo_last_paste)
+        self._menu.addAction(undo_action)
         self._menu.addSeparator()
-        quit_action = QAction("Zamknij VoiceTyper", self._menu)
+        quit_action = QAction("⏻  Zamknij", self._menu)
         quit_action.triggered.connect(self.quit)
         self._menu.addAction(quit_action)
         self._tray.setContextMenu(self._menu)
         self._tray.activated.connect(self._tray_activated)
         self._tray.show()
 
-        position = self.store.get("pill_position")
-        self.pill = Pill(position)
+        self.pill = Pill(self.store.get("pill_position"))
         self.pill.moved.connect(lambda x, y: self.store.set("pill_position", [x, y]))
         self.pill.hide()
         self._hide_timer = QTimer()
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self.pill.dismiss)
+        self._undo_timer = QTimer()
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.timeout.connect(self._expire_undo)
+        self._partial_timer = QTimer()
+        self._partial_timer.setInterval(6000)
+        self._partial_timer.timeout.connect(self._make_partial_preview)
 
-        self.settings = SettingsWindow(
-            hotkey=self.store.get("hotkey", "f9"),
-            mode=self.store.get("mode", "push_to_talk"),
-            language=self.store.get("language", "pl"),
-            microphone=self.store.get("microphone"),
-            autostart=self.store.get("autostart", False),
-            history=self.store.get("history", []),
-            devices=self._devices(),
-        )
+        self.settings = SettingsWindow(self.store.data, self.store.get("history", []), self._devices())
         self.settings.hotkey_requested.connect(self._start_hotkey_capture)
-        self.settings.mode_changed.connect(self._set_mode)
-        self.settings.language_changed.connect(self._set_language)
-        self.settings.microphone_changed.connect(self._set_microphone)
-        self.settings.autostart_changed.connect(self._set_autostart)
+        self.settings.setting_changed.connect(self._set_setting)
+        self.settings.microphone_test_requested.connect(self._toggle_microphone_test)
+        self.settings.refresh_devices_requested.connect(self._refresh_devices)
         self.settings.copy_requested.connect(self._copy_history)
+        self.settings.delete_history_requested.connect(self._delete_history)
+        self.settings.clear_history_requested.connect(self._clear_history)
+        self.settings.undo_requested.connect(self._undo_last_paste)
+        self.settings.dictionary_added.connect(self._add_dictionary_entry)
+        self.settings.dictionary_removed.connect(self._remove_dictionary_entry)
+        self.settings.diagnostics_requested.connect(self._export_diagnostics)
+        self.settings.updates_requested.connect(self._check_updates)
+        self.settings.reset_requested.connect(self._reset_settings)
+        self.settings.profile_save_requested.connect(self._save_profile)
+        self.settings.profile_delete_requested.connect(self._delete_profile)
+        self.settings.retry_model_requested.connect(self._retry_model)
+
         self.signals.key_pressed.connect(self._hotkey_pressed, Qt.ConnectionType.QueuedConnection)
         self.signals.key_released.connect(self._hotkey_released, Qt.ConnectionType.QueuedConnection)
         self.signals.escape.connect(self._escape, Qt.ConnectionType.QueuedConnection)
         self.signals.key_captured.connect(self._hotkey_captured, Qt.ConnectionType.QueuedConnection)
-        self.signals.level.connect(self.pill.set_level, Qt.ConnectionType.QueuedConnection)
+        self.signals.level.connect(self._set_live_level, Qt.ConnectionType.QueuedConnection)
         self.signals.model_ready.connect(self._model_loaded, Qt.ConnectionType.QueuedConnection)
+        self.signals.model_switched.connect(self._model_switched, Qt.ConnectionType.QueuedConnection)
         self.signals.transcript.connect(self._transcript_ready, Qt.ConnectionType.QueuedConnection)
+        self.signals.partial_text.connect(self._show_partial_preview, Qt.ConnectionType.QueuedConnection)
         self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
+        self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
 
         self.hotkeys = GlobalHotkey(
-            self.store.get("hotkey", "f9"),
-            lambda: self.store.get("mode", "push_to_talk"),
-            self.signals.key_pressed.emit,
-            self.signals.key_released.emit,
-            self.signals.escape.emit,
-            self.signals.key_captured.emit,
+            self.store.get("hotkey", "f9"), lambda: self.store.get("mode", "push_to_talk"),
+            self.signals.key_pressed.emit, self.signals.key_released.emit,
+            self.signals.escape.emit, self.signals.key_captured.emit,
         )
         self._warm_model()
-        # Reassert the selected autostart entry at launch; failed registry access
-        # is non-fatal and leaves the app available from the tray.
-        try:
-            self._write_autostart(bool(self.store.get("autostart", False)), persist=False)
-        except OSError:
-            pass
+        if not self.smoke_test:
+            try:
+                self._write_autostart(bool(self.store.get("autostart", False)), persist=False)
+            except OSError:
+                pass
+            if not self.store.get("onboarded", False):
+                self.open_settings()
+                self.store.set("onboarded", True)
 
     @staticmethod
     def _devices():
@@ -121,8 +155,12 @@ class VoiceTyperApp:
 
     def _model_loaded(self, ready: bool, error: str):
         self.settings.set_model_status(ready, not ready)
+        if self.smoke_test:
+            if ready: QTimer.singleShot(200, self.quit)
+            else: self.app.exit(2)
+            return
         if not ready:
-            self._show_error("Model mowy nie jest dostępny. Sprawdź połączenie i uruchom ponownie.")
+            self._show_error("Model niedostępny. Sprawdź połączenie.")
 
     def _tray_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
@@ -130,18 +168,11 @@ class VoiceTyperApp:
 
     def open_settings(self):
         self.settings.set_history(self.store.get("history", []))
+        self.settings._load_settings(self.store.data)
+        self.settings.set_profile_status(self._last_app_name or "bieżąca aplikacja", self._last_app_key in self.store.get("profiles", {}))
         self.settings.show()
         self.settings.raise_()
         self.settings.activateWindow()
-
-    def _set_mode(self, mode: str):
-        self.store.set("mode", mode)
-
-    def _set_language(self, language: str):
-        self.store.set("language", language)
-
-    def _set_microphone(self, name):
-        self.store.set("microphone", name)
 
     def _start_hotkey_capture(self):
         self.settings.set_capture_hint()
@@ -152,14 +183,29 @@ class VoiceTyperApp:
         self.hotkeys.set_hotkey(name)
         self.settings.set_hotkey(name)
 
-    def _set_autostart(self, enabled: bool):
+    def _set_setting(self, key: str, value):
+        if key == "autostart":
+            try:
+                self._write_autostart(bool(value), persist=True)
+            except OSError as exc:
+                self.settings._load_settings(self.store.data)
+                self._show_error(f"Autostart: {exc}")
+            return
+        if key == "model":
+            self._switch_model(str(value))
+            return
+        if key == "microphone":
+            self._stop_microphone_test()
         try:
-            self._write_autostart(enabled, persist=True)
-        except OSError as exc:
-            self.settings.autostart.blockSignals(True)
-            self.settings.autostart.setChecked(not enabled)
-            self.settings.autostart.blockSignals(False)
-            self._show_error(f"Nie udało się zmienić autostartu: {exc}")
+            self.store.set(key, value)
+            if key == "history_enabled" and not value:
+                self.store.clear_history()
+                self.settings.set_history([])
+            elif key == "history_retention_days":
+                self.settings.set_history(self.store.get("history", []))
+        except Exception as exc:
+            self._show_error(f"Ustawienie: {exc}")
+            self.settings._load_settings(self.store.data)
 
     def _write_autostart(self, enabled: bool, persist: bool):
         key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -171,86 +217,159 @@ class VoiceTyperApp:
                     executable = sys.executable
                     if executable.lower().endswith("python.exe"):
                         candidate = executable[:-10] + "pythonw.exe"
-                        if os.path.isfile(candidate):
-                            executable = candidate
+                        if os.path.isfile(candidate): executable = candidate
                     script = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "main.py"))
                     command = subprocess.list2cmdline([executable, script])
                 winreg.SetValueEx(key, "VoiceTyper", 0, winreg.REG_SZ, command)
             else:
-                try:
-                    winreg.DeleteValue(key, "VoiceTyper")
-                except FileNotFoundError:
-                    pass
-        if persist:
-            self.store.set("autostart", enabled)
+                try: winreg.DeleteValue(key, "VoiceTyper")
+                except FileNotFoundError: pass
+        if persist: self.store.set("autostart", enabled)
 
-    def _hotkey_pressed(self):
-        if self.store.get("mode", "push_to_talk") == "toggle":
-            if self.state == "recording":
-                self._finish_recording()
-            elif self.state == "idle":
-                self._begin_recording()
-        elif self.state == "idle":
-            self._begin_recording()
+    def _foreground_context(self):
+        try:
+            hwnd = int(win32gui.GetForegroundWindow())
+        except Exception:
+            return None, "", ""
+        try:
+            _thread_id, pid = win32process.GetWindowThreadProcessId(hwnd)
+            process = win32api.OpenProcess(win32con.PROCESS_QUERY_INFORMATION | win32con.PROCESS_VM_READ, False, pid)
+            try:
+                path = win32process.GetModuleFileNameEx(process, 0)
+            finally:
+                win32api.CloseHandle(process)
+            return hwnd, Path(path).name.casefold(), Path(path).stem
+        except Exception:
+            return hwnd, "", ""
 
-    def _hotkey_released(self):
-        if self.store.get("mode", "push_to_talk") == "push_to_talk" and self.state == "recording":
-            self._finish_recording()
+    def _profile_for(self, app_key: str):
+        return self.store.get("profiles", {}).get(app_key, {}) if app_key else {}
 
     def _begin_recording(self):
+        if self.state != "idle": return
+        self._stop_microphone_test()
+        self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
+        profile = self._profile_for(self._last_app_key)
+        self._capture_language = profile.get("language", self.store.get("language", "pl"))
+        self._capture_format = profile.get("format_mode", self.store.get("format_mode", "plain"))
         try:
             self._hide_timer.stop()
-            self.audio = AudioCapture(self.store.get("microphone"), self.signals.level.emit)
-            self.audio.start()
+            settings = self.store.data
+            self.audio = AudioCapture(settings.get("microphone"), self.signals.level.emit,
+                                      settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.006))
+            try:
+                self.audio.start()
+            except Exception:
+                if not settings.get("microphone"):
+                    raise
+                self.store.set("microphone", None)
+                self.settings.refresh_devices(self._devices(), None)
+                self.audio = AudioCapture(None, self.signals.level.emit, settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.006))
+                self.audio.start()
             self.state = "recording"
+            self.pill.set_preview_text("")
             self.pill.set_state("listening")
             self.pill.reveal()
+            if settings.get("live_preview", False):
+                self._partial_timer.start()
         except Exception as exc:
             self.audio = None
             self.state = "idle"
             self._show_error(f"Mikrofon niedostępny: {exc}")
 
     def _finish_recording(self):
-        if self.state != "recording" or self.audio is None:
-            return
+        if self.state != "recording" or self.audio is None: return
         try:
             samples = self.audio.stop()
         except Exception as exc:
             self.audio = None
             self.state = "idle"
-            self._show_error(f"Błąd mikrofonu: {exc}")
+            self._show_error(f"Mikrofon: {exc}")
             return
         self.audio = None
+        self._partial_timer.stop()
         self.state = "processing"
         self.pill.set_state("processing")
-        language = self.store.get("language", "pl")
-        threading.Thread(target=self._transcribe, args=(samples, language), name="VoiceTyper-transcription", daemon=True).start()
+        language = self._capture_language
+        engine = self.engine
+        threading.Thread(target=self._transcribe, args=(engine, samples, language), daemon=True).start()
 
-    def _transcribe(self, samples, language):
+    def _make_partial_preview(self):
+        if self.state != "recording" or self.audio is None or not self._partial_busy.acquire(blocking=False):
+            return
+        samples = self.audio.snapshot_tail(9.0)
+        if len(samples) < 16000 * 2:
+            self._partial_busy.release()
+            return
+        engine = self.engine
+        language = self._capture_language
+        def worker():
+            try:
+                text = engine.transcribe(samples, None if language == "auto" else language)
+                self.signals.partial_text.emit(text)
+            except Exception:
+                pass
+            finally:
+                self._partial_busy.release()
+        threading.Thread(target=worker, name="VoiceTyper-live-preview", daemon=True).start()
+
+    def _show_partial_preview(self, raw: str):
+        if self.state == "recording" and raw.strip():
+            self.pill.set_preview_text(clean_transcript(raw)[:120])
+
+    def _transcribe(self, engine, samples, language):
         try:
-            text = self.engine.transcribe(samples, language)
+            text = engine.transcribe(samples, None if language == "auto" else language)
             self.signals.transcript.emit(text, "")
         except Exception as exc:
             self.signals.transcript.emit("", str(exc))
 
     def _transcript_ready(self, raw: str, error: str):
         if error:
-            self._show_error("Rozpoznawanie nie powiodło się. Sprawdź model i mikrofon.")
+            self._show_error("Rozpoznawanie nie powiodło się. Sprawdź model.")
             return
-        text = clean_transcript(raw)
-        if not text:
+        text = clean_transcript(raw, code_mode=getattr(self, "_capture_format", "plain") == "code")
+        text = apply_customizations(text, self.store.get("dictionary", {}), self.store.get("replacements", {}))
+        text = apply_format(text, getattr(self, "_capture_format", "plain"))
+        if not text.strip():
             self.state = "idle"
             self.pill.set_state("done")
             self._hide_timer.start(500)
             return
+        if self.store.get("pill_preview", False):
+            self.pill.set_preview_text(text[:120])
+        else:
+            self.pill.set_preview_text("")
+        if self.store.get("preview_before_paste", False):
+            self._pending_dialog = PreviewDialog(text, self.settings)
+            self._pending_dialog.accepted_text.connect(self._accept_preview)
+            self._pending_dialog.rejected.connect(self._cancel_preview)
+            self._pending_dialog.show()
+            self._pending_dialog.raise_()
+            self._pending_dialog.activateWindow()
+            return
+        self._commit_text(text)
+
+    def _accept_preview(self, text: str):
+        self._pending_dialog = None
+        if text.strip(): self._commit_text(text.strip())
+        else: self._cancel_preview()
+
+    def _cancel_preview(self):
+        self._pending_dialog = None
+        self.state = "idle"
+        self.pill.set_state("done")
+        self._hide_timer.start(450)
+
+    def _commit_text(self, text: str):
         self.store.add_history(text)
         self.settings.set_history(self.store.get("history", []))
         self.pill.set_state("processing")
-        threading.Thread(target=self._paste_worker, args=(text,), name="VoiceTyper-paste", daemon=True).start()
+        threading.Thread(target=self._paste_worker, args=(text, self._target_hwnd), daemon=True).start()
 
-    def _paste_worker(self, text):
+    def _paste_worker(self, text, hwnd):
         try:
-            self.paster.paste(text)
+            self.paster.paste(text, hwnd)
             self.signals.paste_complete.emit(text, "")
         except Exception as exc:
             self.signals.paste_complete.emit("", str(exc))
@@ -258,33 +377,139 @@ class VoiceTyperApp:
     def _paste_complete(self, text: str, error: str):
         self.state = "idle"
         if error:
-            self._show_error("Nie udało się wkleić tekstu. Sprawdź schowek systemowy.")
+            self._show_error("Nie udało się wkleić tekstu.")
             return
+        self._last_paste_hwnd = self._target_hwnd
+        self._last_paste_at = time.monotonic()
+        self.settings.set_undo_available(True)
+        self._undo_timer.start(7000)
         self.pill.set_state("done")
-        self._hide_timer.start(1100)
+        duration = int(float(self.store.get("pill_duration", 1.1)) * 1000)
+        self._hide_timer.start(max(300, duration))
+        self._target_hwnd = None
+
+    def _undo_last_paste(self):
+        if not self._last_paste_hwnd or time.monotonic() - self._last_paste_at > 7:
+            self._expire_undo()
+            return
+        hwnd = self._last_paste_hwnd
+        self._expire_undo()
+        threading.Thread(target=self.paster.undo, args=(hwnd,), daemon=True).start()
+
+    def _expire_undo(self):
+        self._last_paste_hwnd = None
+        self.settings.set_undo_available(False)
 
     def _escape(self):
         if self.state == "recording":
+            self._partial_timer.stop()
             try:
-                if self.audio:
-                    self.audio.discard()
+                if self.audio: self.audio.discard()
             finally:
                 self.audio = None
                 self.state = "idle"
+                self._target_hwnd = None
+                self.pill.set_preview_text("")
                 self.pill.dismiss()
                 self._hide_timer.stop()
+        elif self._pending_dialog:
+            self._pending_dialog.reject()
 
-    def _show_error(self, message: str):
-        self.state = "idle"
-        self.pill.set_state("error")
-        self.pill.reveal()
-        self._hide_timer.start(1700)
-        # Error details are available unobtrusively in the tray tooltip, no sound.
-        self._tray.setToolTip(f"VoiceTyper — {message}")
-        QTimer.singleShot(3500, lambda: self._tray.setToolTip("VoiceTyper — dyktowanie głosowe"))
+    def _toggle_microphone_test(self, enabled: bool):
+        if enabled:
+            try:
+                config = self.store.data
+                self.test_audio = AudioCapture(config.get("microphone"), self.signals.level.emit,
+                                               config.get("mic_gain", 1.0), config.get("noise_gate", 0.006))
+                self.test_audio.start()
+            except Exception as exc:
+                self.test_audio = None
+                self.settings.set_mic_test_active(False)
+                self._show_error(f"Test mikrofonu: {exc}")
+        else:
+            self._stop_microphone_test()
+
+    def _stop_microphone_test(self):
+        if self.test_audio:
+            try: self.test_audio.stop()
+            except Exception: pass
+            self.test_audio = None
+            self.settings.set_mic_test_active(False)
+
+    def _set_live_level(self, value: float):
+        self.pill.set_level(value)
+        self.settings.set_mic_level(value)
+
+    def _refresh_devices(self):
+        devices = self._devices()
+        selected = self.store.get("microphone")
+        names = {name for name, _index in devices}
+        if selected and selected not in names:
+            selected = None
+            self.store.set("microphone", None)
+        self.settings.refresh_devices(devices, selected)
+
+    def _retry_model(self):
+        self._switch_model(self.store.get("model", "tiny"))
+
+    def _switch_model(self, name: str):
+        if self.state != "idle":
+            self.settings._load_settings(self.store.data)
+            self._show_error("Zmień model po zakończeniu dyktowania.")
+            return
+        if name == self.engine.model_name and self.engine.ready:
+            self.store.set("model", name)
+            return
+        self.settings.set_model_status(False, False)
+        candidate = SpeechEngine(name)
+        def worker():
+            try:
+                candidate.load()
+                self.signals.model_switched.emit(candidate, name, "")
+            except Exception as exc:
+                self.signals.model_switched.emit(candidate, name, str(exc))
+        threading.Thread(target=worker, name="VoiceTyper-model-switch", daemon=True).start()
+
+    def _model_switched(self, engine, name, error):
+        if error:
+            self.settings._load_settings(self.store.data)
+            self.settings.set_model_status(self.engine.ready, not self.engine.ready)
+            self._show_error("Nie udało się załadować modelu.")
+            return
+        self.engine = engine
+        self.store.set("model", name)
+        self.settings.set_model_status(True)
+
+    def _add_dictionary_entry(self, source, target):
+        mapping = dict(self.store.get("replacements", {}))
+        mapping[source] = target
+        self.store.set("replacements", mapping)
+        self.settings.settings["replacements"] = mapping
+        self.settings._refresh_phrases()
+
+    def _remove_dictionary_entry(self, source):
+        mapping = dict(self.store.get("replacements", {}))
+        mapping.pop(source, None)
+        dictionary = dict(self.store.get("dictionary", {}))
+        dictionary.pop(source, None)
+        self.store.set("replacements", mapping)
+        self.store.set("dictionary", dictionary)
+        self.settings.settings.update({"replacements": mapping, "dictionary": dictionary})
+        self.settings._refresh_phrases()
+
+    def _delete_history(self, index):
+        self.store.delete_history(index)
+        self.settings.set_history(self.store.get("history", []))
+
+    def _clear_history(self):
+        answer = QMessageBox.question(self.settings, "VoiceTyper", "Usunąć całą historię?",
+                                      QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
+                                      QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.store.clear_history()
+            self.settings.set_history([])
 
     def _copy_history(self, text: str):
-        # Copy action in history deliberately leaves the copied value in clipboard.
         try:
             import win32clipboard
             import win32con
@@ -292,19 +517,129 @@ class VoiceTyperApp:
             try:
                 win32clipboard.EmptyClipboard()
                 win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text)
-            finally:
-                win32clipboard.CloseClipboard()
+            finally: win32clipboard.CloseClipboard()
         except Exception:
-            self._show_error("Schowek systemowy jest niedostępny.")
+            self._show_error("Schowek jest niedostępny.")
+
+    def _save_profile(self):
+        if not self._last_app_key:
+            self._show_error("Otwórz aplikację i rozpocznij w niej dyktowanie.")
+            return
+        profiles = dict(self.store.get("profiles", {}))
+        profiles[self._last_app_key] = {
+            "language": self.store.get("language", "pl"),
+            "format_mode": self.store.get("format_mode", "plain"),
+        }
+        self.store.set("profiles", profiles)
+        self.settings.profile_label.setText(f"Profil: {self._last_app_name}")
+        self.settings.profile_delete_button.setEnabled(True)
+
+    def _delete_profile(self):
+        profiles = dict(self.store.get("profiles", {}))
+        profiles.pop(self._last_app_key, None)
+        self.store.set("profiles", profiles)
+        self.settings.set_profile_status(self._last_app_name or "bieżąca aplikacja", False)
+
+    def _export_diagnostics(self):
+        path, _ = QFileDialog.getSaveFileName(self.settings, "Raport diagnostyczny", "VoiceTyper-diagnostics.json", "JSON (*.json)")
+        if not path: return
+        try:
+            report = {
+                "app_version": __version__, "windows": platform.platform(), "python": platform.python_version(),
+                "model": self.store.get("model"), "language": self.store.get("language"),
+                "mode": self.store.get("mode"), "audio_devices": [name for name, _ in self._devices()],
+                "history_enabled": self.store.get("history_enabled"),
+            }
+            Path(path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            QMessageBox.information(self.settings, "VoiceTyper", "Raport zapisany.")
+        except OSError as exc:
+            self._show_error(f"Raport: {exc}")
+
+    def _check_updates(self):
+        self.settings.update_button.setEnabled(False)
+        threading.Thread(target=self._update_worker, daemon=True).start()
+
+    def _build_number(self):
+        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        candidates = [root / "assets" / "build_info.json", Path(sys.executable).resolve().parent / "build_info.json"]
+        for path in candidates:
+            try: return int(json.loads(path.read_text(encoding="utf-8")).get("run_number", 0))
+            except Exception: pass
+        return 0
+
+    def _update_worker(self):
+        try:
+            request = urllib.request.Request(
+                "https://api.github.com/repos/rejson59/voice-typer/releases?per_page=20",
+                headers={"User-Agent": "VoiceTyper-UpdateChecker", "Accept": "application/vnd.github+json"},
+            )
+            with urllib.request.urlopen(request, timeout=8) as response:
+                releases = json.loads(response.read().decode("utf-8"))
+            preview = self.store.get("release_channel", "stable") == "preview"
+            eligible = [release for release in releases if not release.get("draft") and (preview or not release.get("prerelease"))]
+            number = self._build_number()
+            for release in eligible:
+                tag = release.get("tag_name", "")
+                suffix = tag.rsplit("-", 1)[-1]
+                if tag.startswith("voicetyper-windows-") and suffix.isdigit() and int(suffix) > number:
+                    asset = next((item.get("browser_download_url") for item in release.get("assets", [])
+                                  if item.get("name") == "VoiceTyper-Setup.exe"), release.get("html_url", ""))
+                    self.signals.update_check.emit(asset, "update")
+                    return
+            self.signals.update_check.emit("", "current")
+        except Exception as exc:
+            self.signals.update_check.emit("", str(exc))
+
+    def _update_result(self, url, status):
+        self.settings.update_button.setEnabled(True)
+        if status == "update" and url:
+            answer = QMessageBox.question(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Otworzyć pobieranie?",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                          QMessageBox.StandardButton.Yes)
+            if answer == QMessageBox.StandardButton.Yes:
+                QDesktopServices.openUrl(QUrl(url))
+        elif status == "current":
+            QMessageBox.information(self.settings, "VoiceTyper", "Brak nowszej wersji w wybranym kanale.")
+        else:
+            QMessageBox.warning(self.settings, "VoiceTyper", "Nie udało się sprawdzić aktualizacji. Sprawdź połączenie.")
+
+    def _reset_settings(self):
+        answer = QMessageBox.question(self.settings, "VoiceTyper", "Przywrócić ustawienia domyślne?",
+                                      QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
+                                      QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes: return
+        current_history = self.store.get("history", [])
+        try: self._write_autostart(False, persist=False)
+        except OSError: pass
+        for key, value in DEFAULTS.items():
+            if key not in ("history", "model", "autostart"):
+                self.store.set(key, value)
+        self.store.set("history", current_history)
+        self.store.set("autostart", False)
+        self.store.set("model", DEFAULTS["model"])
+        self.settings.settings = self.store.data
+        self.settings._load_settings(self.store.data)
+        self.hotkeys.set_hotkey(self.store.get("hotkey", "f9"))
+        if self.engine.model_name != DEFAULTS["model"]:
+            self._switch_model(DEFAULTS["model"])
+
+    def _show_error(self, message: str):
+        self.state = "idle"
+        self.pill.set_preview_text("")
+        self.pill.set_state("error")
+        self.pill.reveal()
+        self._hide_timer.start(1700)
+        self._tray.setToolTip(f"VoiceTyper · {message}")
+        QTimer.singleShot(3500, lambda: self._tray.setToolTip("VoiceTyper · dyktowanie"))
 
     def quit(self):
-        self._close_requested = True
         self._hide_timer.stop()
+        self._undo_timer.stop()
+        self._partial_timer.stop()
         if self.audio:
-            try:
-                self.audio.discard()
-            except Exception:
-                pass
+            try: self.audio.discard()
+            except Exception: pass
+        self._stop_microphone_test()
         self.hotkeys.stop()
         self._tray.hide()
         self.pill.hide()

@@ -18,9 +18,11 @@ class AudioCapture:
                 devices.append((str(item["name"]), index))
         return devices
 
-    def __init__(self, device_name: str | None = None, level_callback=None):
+    def __init__(self, device_name: str | None = None, level_callback=None, gain: float = 1.0, noise_gate: float = 0.006):
         self.device_name = device_name
         self.level_callback = level_callback
+        self.gain = max(0.5, min(3.0, float(gain)))
+        self.noise_gate = max(0.0, min(0.08, float(noise_gate)))
         self._chunks: list[np.ndarray] = []
         self._lock = threading.Lock()
         self._stream = None
@@ -39,11 +41,15 @@ class AudioCapture:
 
         def callback(indata, frames, time_info, status):
             mono = np.asarray(indata[:, 0], dtype=np.float32).copy()
+            rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
+            if rms < self.noise_gate:
+                mono.fill(0.0)
+            else:
+                np.clip(mono * self.gain, -1.0, 1.0, out=mono)
             with self._lock:
                 if self._active:
                     self._chunks.append(mono)
             if self.level_callback:
-                rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
                 self.level_callback(min(1.0, rms * 8.0))
 
         stream = sd.InputStream(
@@ -79,6 +85,19 @@ class AudioCapture:
             chunks = self._chunks
             self._chunks = []
         return np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float32)
+
+    def snapshot_tail(self, seconds: float = 10.0) -> np.ndarray:
+        count = max(1, int(self.sample_rate * seconds))
+        with self._lock:
+            chunks = list(self._chunks)
+        pieces, remaining = [], count
+        for chunk in reversed(chunks):
+            piece = chunk[-remaining:]
+            pieces.append(piece)
+            remaining -= len(piece)
+            if remaining <= 0:
+                break
+        return np.concatenate(pieces[::-1]) if pieces else np.empty(0, dtype=np.float32)
 
     def discard(self) -> None:
         self.stop()

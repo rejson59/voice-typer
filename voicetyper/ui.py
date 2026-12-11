@@ -1,12 +1,13 @@
-"""Compact tray companion UI: animated non-activating pill and settings/history."""
+"""Icon-first, compact tray UI with a non-activating animated pill."""
 from __future__ import annotations
 
 import math
-from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, Qt, QPropertyAnimation, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QPropertyAnimation, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QSizePolicy, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+    QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 BG = "#17191d"
@@ -34,6 +35,17 @@ def tray_icon() -> QIcon:
     return QIcon(pix)
 
 
+def icon_button(symbol: str, tooltip: str, checkable: bool = False) -> QToolButton:
+    button = QToolButton()
+    button.setText(symbol)
+    button.setToolTip(tooltip)
+    button.setAccessibleName(tooltip)
+    button.setCheckable(checkable)
+    button.setFixedSize(38, 34)
+    button.setStyleSheet("font-size:16px; font-weight:600")
+    return button
+
+
 class Pill(QWidget):
     moved = Signal(int, int)
 
@@ -44,21 +56,16 @@ class Pill(QWidget):
         super().__init__(None, flags)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
-        self.setFixedSize(174, 58)
-        self.state = "idle"
-        self.level = 0.0
-        self.phase = 0.0
-        self._drag = None
-        self._anim = None
-        self._fade = None
-        self._rest_position = None
+        self.setFixedSize(244, 58)
+        self.state, self.level, self.phase = "idle", 0.0, 0.0
+        self.preview_text = ""
+        self._drag = self._anim = self._fade = self._rest_position = None
         self._dismissing = False
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(33)
         self.setWindowOpacity(0.0)
-        if initial_position and isinstance(initial_position, (list, tuple)) and len(initial_position) == 2:
+        if initial_position and len(initial_position) == 2:
             self.move(int(initial_position[0]), int(initial_position[1]))
             self._rest_position = QPoint(int(initial_position[0]), int(initial_position[1]))
 
@@ -67,46 +74,44 @@ class Pill(QWidget):
         self.update()
 
     def set_state(self, state: str, level: float = 0.0):
-        self.state = state
-        self.level = max(0.0, min(1.0, level))
+        self.state, self.level = state, max(0.0, min(1.0, level))
         self.update()
 
     def set_level(self, level: float):
         self.level = max(0.0, min(1.0, level))
         self.update()
 
+    def set_preview_text(self, text: str):
+        self.preview_text = text.strip()
+        self.update()
+
     def reveal(self):
         if self.isVisible():
             if self._dismissing:
                 self._dismissing = False
-                if self._anim:
-                    self._anim.stop()
-                if self._fade:
-                    self._fade.stop()
-                if self._rest_position is not None:
-                    self.move(self._rest_position)
+                if self._anim: self._anim.stop()
+                if self._fade: self._fade.stop()
+                if self._rest_position: self.move(self._rest_position)
                 self.setWindowOpacity(1.0)
             return
         self._dismissing = False
-        screen = self.screen() or __import__("PySide6.QtGui", fromlist=["QGuiApplication"]).QGuiApplication.primaryScreen()
+        screen = self.screen()
         if self._rest_position is None and screen:
             area = screen.availableGeometry()
             self._rest_position = QPoint(area.center().x() - self.width() // 2, area.bottom() - 105)
-        if screen and self._rest_position is not None:
+        if screen and self._rest_position:
             area = screen.availableGeometry()
-            if (self._rest_position.x() < area.left() or self._rest_position.x() > area.right() - self.width()
-                    or self._rest_position.y() < area.top() or self._rest_position.y() > area.bottom()):
+            if not area.contains(self._rest_position):
                 self._rest_position = QPoint(area.center().x() - self.width() // 2, area.bottom() - 105)
-        self._target = self._rest_position or self.pos()
-        self.move(self._target.x(), self._target.y() + 24)
+        target = self._rest_position or self.pos()
+        self.move(target.x(), target.y() + 24)
         self.setWindowOpacity(0.0)
         self.show()
-        # show() on a WindowDoesNotAcceptFocus tool keeps the edit control focused.
         self.raise_()
         self._anim = QPropertyAnimation(self, b"pos", self)
         self._anim.setDuration(210)
         self._anim.setStartValue(self.pos())
-        self._anim.setEndValue(getattr(self, "_target", self.pos()))
+        self._anim.setEndValue(target)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.start()
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
@@ -119,12 +124,10 @@ class Pill(QWidget):
         if not self.isVisible() or self._dismissing:
             return
         self._dismissing = True
-        start = self.pos()
-        end = QPoint(start.x(), start.y() + 18)
         self._anim = QPropertyAnimation(self, b"pos", self)
         self._anim.setDuration(170)
-        self._anim.setStartValue(start)
-        self._anim.setEndValue(end)
+        self._anim.setStartValue(self.pos())
+        self._anim.setEndValue(QPoint(self.x(), self.y() + 18))
         self._anim.setEasingCurve(QEasingCurve.Type.InCubic)
         self._anim.start()
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
@@ -135,12 +138,11 @@ class Pill(QWidget):
         self._fade.start()
 
     def _finish_dismiss(self):
-        if not self._dismissing:
-            return
-        self._dismissing = False
-        self.hide()
-        if self._rest_position is not None:
-            self.move(self._rest_position)
+        if self._dismissing:
+            self._dismissing = False
+            self.hide()
+            if self._rest_position:
+                self.move(self._rest_position)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -151,8 +153,7 @@ class Pill(QWidget):
         cx, cy = 30, 29
         color = QColor(184, 202, 188)
         if self.state == "processing":
-            color = QColor(190, 197, 207)
-            p.setPen(QPen(color, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(QColor(190, 197, 207), 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(QRectF(cx - 9, cy - 9, 18, 18), int(self.phase * 40) * 16, 250 * 16)
         elif self.state == "done":
             p.setPen(QPen(color, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
@@ -163,30 +164,30 @@ class Pill(QWidget):
             p.drawLine(cx - 5, cy - 5, cx + 5, cy + 5)
             p.drawLine(cx + 5, cy - 5, cx - 5, cy + 5)
         else:
-            # Minimal microphone outline and a live, level-reactive waveform.
             p.setPen(QPen(color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawRoundedRect(QRectF(cx - 4.5, cy - 11, 9, 18), 5, 5)
             p.drawArc(QRectF(cx - 9, cy - 3, 18, 17), 180 * 16, 180 * 16)
             p.drawLine(cx, cy + 14, cx, cy + 18)
             p.drawLine(cx - 5, cy + 18, cx + 5, cy + 18)
             for i in range(5):
-                h = 2 + (self.level * 10 + abs(math.sin(self.phase + i * .9)) * 2.7) * (1 if self.state == "listening" else .2)
-                x = 83 + i * 10
-                p.setPen(QPen(QColor(153, 170, 157, 150 + int(90 * (i / 5))), 3,
+                h = 2 + (self.level * 10 + abs(math.sin(self.phase + i * .9)) * 2.7)
+                p.setPen(QPen(QColor(153, 170, 157, 150 + int(90 * i / 5)), 3,
                               Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawLine(x, int(29 - h), x, int(29 + h))
+                p.drawLine(83 + i * 10, int(29 - h), 83 + i * 10, int(29 + h))
+        if self.preview_text:
+            p.setPen(QColor("#c8d0ca"))
+            rect = QRectF(132, 8, self.width() - 145, self.height() - 16)
+            snippet = QFontMetrics(p.font()).elidedText(self.preview_text, Qt.TextElideMode.ElideRight, int(rect.width()))
+            p.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, snippet)
         p.end()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            event.accept()
 
     def mouseMoveEvent(self, event):
         if self._drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            pos = event.globalPosition().toPoint() - self._drag
-            self.move(pos)
-            event.accept()
+            self.move(event.globalPosition().toPoint() - self._drag)
 
     def mouseReleaseEvent(self, event):
         if self._drag is not None:
@@ -195,204 +196,566 @@ class Pill(QWidget):
             self.moved.emit(self.x(), self.y())
 
 
-class SettingsWindow(QDialog):
-    hotkey_requested = Signal()
-    hotkey_changed = Signal(str)
-    mode_changed = Signal(str)
-    language_changed = Signal(str)
-    microphone_changed = Signal(object)
-    autostart_changed = Signal(bool)
-    copy_requested = Signal(str)
+class PreviewDialog(QDialog):
+    accepted_text = Signal(str)
 
-    def __init__(self, hotkey: str, mode: str, language: str, microphone: str | None,
-                 autostart: bool, history: list[dict], devices: list[tuple[str, int]], parent=None):
+    def __init__(self, text: str, parent=None):
         super().__init__(parent)
         self.setWindowTitle("VoiceTyper")
         self.setWindowIcon(tray_icon())
-        self.setFixedWidth(380)
-        self.setMinimumHeight(350)
-        self.setStyleSheet(f"""
-            QDialog {{ background: {BG}; color: {TEXT}; }}
-            QLabel {{ color: {TEXT}; }}
-            QLabel#muted {{ color: {MUTED}; }}
-            QFrame#card {{ background: {PANEL}; border: 1px solid {EDGE}; border-radius: 12px; }}
-            QPushButton {{ background: #292d33; color: {TEXT}; border: 1px solid {EDGE}; border-radius: 9px; padding: 8px 11px; }}
-            QPushButton:hover {{ background: #343941; }}
-            QPushButton:checked {{ background: #39423c; border-color: #687b6b; color: #e2e9e3; }}
-            QPushButton#icon {{ padding: 4px; min-width: 30px; max-width: 30px; }}
-            QComboBox {{ background: #24282e; border: 1px solid {EDGE}; border-radius: 8px; padding: 7px; color: {TEXT}; }}
-            QComboBox QAbstractItemView {{ background: #24282e; color: {TEXT}; selection-background-color: #3b4440; }}
-            QCheckBox {{ spacing: 8px; color: {TEXT}; }}
-            QCheckBox::indicator {{ width: 34px; height: 19px; border-radius: 9px; background: #41464d; }}
-            QCheckBox::indicator:checked {{ background: #829486; }}
-            QScrollArea {{ border: 0; background: transparent; }}
-        """)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(18, 16, 18, 16)
-        outer.setSpacing(12)
-        header = QHBoxLayout()
-        mark = QLabel("◖")
-        mark.setStyleSheet("font-size:25px; color:#c5d2c7")
-        title = QLabel("VoiceTyper")
-        title.setStyleSheet("font-size:18px; font-weight:600")
-        header.addWidget(mark)
-        header.addWidget(title)
-        header.addStretch()
-        self.model_badge = QLabel("◌")
-        self.model_badge.setToolTip("Silnik mowy ładuje się w tle")
-        self.model_badge.setStyleSheet("font-size:18px; color:#9da6af")
-        header.addWidget(self.model_badge)
-        outer.addLayout(header)
+        self.setMinimumSize(460, 210)
+        self.setStyleSheet(_dialog_style())
+        layout = QVBoxLayout(self)
+        self.editor = QPlainTextEdit(text)
+        self.editor.setStyleSheet("font-size:14px; padding:6px")
+        layout.addWidget(self.editor)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        self.cancel_button = icon_button("×", "Anuluj wklejanie")
+        self.accept_button = icon_button("✓", "Wklej tekst")
+        self.cancel_button.clicked.connect(lambda _checked=False: self.reject())
+        self.accept_button.clicked.connect(lambda _checked=False: self.accept_text())
+        buttons.addWidget(self.cancel_button)
+        buttons.addWidget(self.accept_button)
+        layout.addLayout(buttons)
+        self.editor.setFocus()
+        self.editor.selectAll()
 
-        card = self._card(outer)
-        row = QHBoxLayout(card)
-        row.addWidget(self._label("⌨", "Klawisz"))
-        row.addStretch()
-        self.hotkey_button = QPushButton(GlobalHotkeyLabel(hotkey))
-        self.hotkey_button.clicked.connect(self.hotkey_requested.emit)
-        row.addWidget(self.hotkey_button)
+    def accept_text(self):
+        self.accepted_text.emit(self.editor.toPlainText().strip())
+        self.accept()
 
-        card = self._card(outer)
-        row = QHBoxLayout(card)
-        row.addWidget(self._label("◉", "Tryb"))
-        row.addStretch()
-        self.ptt_button = QPushButton("Trzymaj")
-        self.toggle_button = QPushButton("Przełącz")
-        for button in (self.ptt_button, self.toggle_button):
-            button.setCheckable(True)
-        self.ptt_button.setChecked(mode != "toggle")
-        self.toggle_button.setChecked(mode == "toggle")
-        self.ptt_button.clicked.connect(lambda: self._choose_mode("push_to_talk"))
-        self.toggle_button.clicked.connect(lambda: self._choose_mode("toggle"))
-        row.addWidget(self.ptt_button)
-        row.addWidget(self.toggle_button)
 
-        card = self._card(outer)
-        layout = QVBoxLayout(card)
-        lang_row = QHBoxLayout()
-        lang_row.addWidget(self._label("文", "Język"))
-        lang_row.addStretch()
-        self.pl_button = QPushButton("PL")
-        self.en_button = QPushButton("EN")
-        for button in (self.pl_button, self.en_button):
-            button.setCheckable(True)
-            button.setFixedWidth(50)
-        self.pl_button.setChecked(language != "en")
-        self.en_button.setChecked(language == "en")
-        self.pl_button.clicked.connect(lambda: self._choose_language("pl"))
-        self.en_button.clicked.connect(lambda: self._choose_language("en"))
-        lang_row.addWidget(self.pl_button)
-        lang_row.addWidget(self.en_button)
-        layout.addLayout(lang_row)
-        mic_row = QHBoxLayout()
-        mic_row.addWidget(self._label("♩", "Mikrofon"))
-        mic_row.addStretch()
-        self.mic_combo = QComboBox()
-        self.mic_combo.setMinimumWidth(190)
-        self.mic_combo.addItem("Domyślny", None)
-        for name, _idx in devices:
-            self.mic_combo.addItem(name, name)
-        selected_index = self.mic_combo.findData(microphone)
-        self.mic_combo.setCurrentIndex(max(0, selected_index))
-        self.mic_combo.currentIndexChanged.connect(lambda _i: self.microphone_changed.emit(self.mic_combo.currentData()))
-        mic_row.addWidget(self.mic_combo)
-        layout.addLayout(mic_row)
+def _dialog_style():
+    return f"""
+        QDialog {{ background: {BG}; color: {TEXT}; }}
+        QLabel {{ color: {TEXT}; }}
+        QFrame#card {{ background: {PANEL}; border: 1px solid {EDGE}; border-radius: 11px; }}
+        QToolButton, QPushButton {{ background:#292d33; color:{TEXT}; border:1px solid {EDGE}; border-radius:9px; padding:6px; }}
+        QToolButton:hover, QPushButton:hover {{ background:#343941; }}
+        QToolButton:checked {{ background:#39423c; border-color:#687b6b; }}
+        QComboBox, QLineEdit, QPlainTextEdit {{ background:#202328; border:1px solid {EDGE}; border-radius:8px; padding:6px; color:{TEXT}; }}
+        QScrollArea {{ border:0; background:transparent; }}
+        QProgressBar {{ border:0; border-radius:4px; background:#30343a; height:8px; }}
+        QProgressBar::chunk {{ background:#8fae97; border-radius:4px; }}
+        QSlider::groove:horizontal {{ height:4px; background:#3a3f46; }}
+        QSlider::handle:horizontal {{ background:#a8b9aa; width:12px; margin:-5px 0; border-radius:6px; }}
+        QCheckBox {{ color:{TEXT}; spacing:8px; }}
+        QCheckBox::indicator {{ width:32px; height:18px; border-radius:9px; background:#41464d; }}
+        QCheckBox::indicator:checked {{ background:#829486; }}
+    """
 
-        card = self._card(outer)
-        row = QHBoxLayout(card)
-        row.addWidget(self._label("↻", "Autostart z Windowsem"))
-        row.addStretch()
-        self.autostart = QCheckBox()
-        self.autostart.setChecked(autostart)
-        self.autostart.toggled.connect(self.autostart_changed.emit)
-        row.addWidget(self.autostart)
 
-        history_header = QHBoxLayout()
-        history_header.addWidget(self._label("◷", "Ostatnie"))
-        history_header.addStretch()
-        clear_note = QLabel("ostatnie 20")
-        clear_note.setObjectName("muted")
-        clear_note.setStyleSheet("font-size:11px")
-        history_header.addWidget(clear_note)
-        outer.addLayout(history_header)
-        self.history_box = QVBoxLayout()
-        self.history_box.setSpacing(5)
-        content = QWidget()
-        content.setLayout(self.history_box)
+class SettingsWindow(QDialog):
+    hotkey_requested = Signal()
+    setting_changed = Signal(str, object)
+    microphone_test_requested = Signal(bool)
+    refresh_devices_requested = Signal()
+    copy_requested = Signal(str)
+    delete_history_requested = Signal(int)
+    clear_history_requested = Signal()
+    undo_requested = Signal()
+    dictionary_added = Signal(str, str)
+    dictionary_removed = Signal(str)
+    diagnostics_requested = Signal()
+    updates_requested = Signal()
+    reset_requested = Signal()
+    profile_save_requested = Signal()
+    profile_delete_requested = Signal()
+    retry_model_requested = Signal()
+
+    def __init__(self, settings: dict, history: list[dict], devices: list[tuple[str, int]], parent=None):
+        super().__init__(parent)
+        self.settings = settings
+        self.devices = devices
+        self.setWindowTitle("VoiceTyper")
+        self.setWindowIcon(tray_icon())
+        self.setFixedWidth(400)
+        self.setMinimumHeight(430)
+        self.resize(400, 520)
+        self.setStyleSheet(_dialog_style())
+        self._history = history
+        self._test_on = False
+        self._model_ready = False
+        self._undo_enabled = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
+        head = QHBoxLayout()
+        brand = QLabel("◖")
+        brand.setStyleSheet("font-size:24px; color:#c5d2c7")
+        head.addWidget(brand)
+        self.status_button = icon_button("◌", "Ładowanie lokalnego modelu mowy")
+        self.status_button.clicked.connect(lambda _checked=False: self.retry_model_requested.emit())
+        head.addWidget(self.status_button)
+        head.addStretch()
+        self.undo_button = icon_button("↶", "Cofnij ostatnie wklejenie")
+        self.undo_button.setEnabled(False)
+        self.undo_button.clicked.connect(lambda _checked=False: self.undo_requested.emit())
+        self.close_button = icon_button("×", "Ukryj VoiceTyper")
+        self.close_button.clicked.connect(lambda _checked=False: self.hide())
+        head.addWidget(self.undo_button)
+        head.addWidget(self.close_button)
+        root.addLayout(head)
+
+        nav = QHBoxLayout()
+        nav.setSpacing(5)
+        self.nav_buttons = []
+        for idx, (symbol, tip) in enumerate((("⌂", "Sterowanie"), ("◷", "Historia"), ("✎", "Słownik"), ("⚙", "Prywatność i narzędzia"))):
+            button = icon_button(symbol, tip, True)
+            button.clicked.connect(lambda checked=False, page=idx: self._show_page(page))
+            self.nav_buttons.append(button)
+            nav.addWidget(button)
+        self.nav_buttons[0].setChecked(True)
+        nav.addStretch()
+        root.addLayout(nav)
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._home_page())
+        self.stack.addWidget(self._history_page())
+        self.stack.addWidget(self._dictionary_page())
+        self.stack.addWidget(self._privacy_page())
+        root.addWidget(self.stack, 1)
+        self.set_history(history)
+        self._load_settings(settings)
+
+    def _show_page(self, index: int):
+        for i, button in enumerate(self.nav_buttons):
+            button.setChecked(i == index)
+        self.stack.setCurrentIndex(index)
+
+    def _card(self):
+        frame = QFrame()
+        frame.setObjectName("card")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(7)
+        return frame, layout
+
+    def _section_label(self, symbol: str, tooltip: str):
+        label = QLabel(f"{symbol}  {tooltip}")
+        label.setStyleSheet(f"color:{MUTED}; font-size:11px; font-weight:600")
+        return label
+
+    def _home_page(self):
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 5, 0, 0)
+        outer.setSpacing(8)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setMaximumHeight(180)
-        scroll.setWidget(content)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(1, 1, 5, 4)
+        layout.setSpacing(8)
+
+        card, box = self._card()
+        keyrow = QHBoxLayout()
+        keyrow.addWidget(self._section_label("⌨", "Skrót"))
+        keyrow.addStretch()
+        self.hotkey_button = icon_button(GlobalHotkeyLabel(self.settings.get("hotkey", "f9")), "Zmień klawisz aktywacji")
+        self.hotkey_button.setFixedWidth(96)
+        self.hotkey_button.clicked.connect(lambda _checked=False: self.hotkey_requested.emit())
+        keyrow.addWidget(self.hotkey_button)
+        self.ptt_button = icon_button("⇧", "Push-to-Talk: przytrzymaj", True)
+        self.toggle_button = icon_button("⇄", "Tryb przełączania", True)
+        self.ptt_button.clicked.connect(lambda: self._set_mode("push_to_talk"))
+        self.toggle_button.clicked.connect(lambda: self._set_mode("toggle"))
+        keyrow.addWidget(self.ptt_button)
+        keyrow.addWidget(self.toggle_button)
+        box.addLayout(keyrow)
+
+        langrow = QHBoxLayout()
+        langrow.addWidget(self._section_label("文", "Język"))
+        langrow.addStretch()
+        self.language_buttons = {}
+        for code, tip in (("pl", "Polski"), ("en", "English"), ("auto", "Wykryj automatycznie")):
+            button = icon_button(code.upper(), tip, True)
+            button.setFixedWidth(56)
+            button.clicked.connect(lambda checked=False, value=code: self._set_language(value))
+            self.language_buttons[code] = button
+            langrow.addWidget(button)
+        box.addLayout(langrow)
+        layout.addWidget(card)
+
+        card, box = self._card()
+        microw = QHBoxLayout()
+        microw.addWidget(self._section_label("♩", "Mikrofon"))
+        microw.addStretch()
+        self.mic_combo = QComboBox()
+        self.mic_combo.setMinimumWidth(170)
+        self.mic_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("microphone", self.mic_combo.currentData()))
+        microw.addWidget(self.mic_combo)
+        self.refresh_mic_button = icon_button("⟳", "Odśwież urządzenia")
+        self.refresh_mic_button.clicked.connect(lambda _checked=False: self.refresh_devices_requested.emit())
+        microw.addWidget(self.refresh_mic_button)
+        self.test_mic_button = icon_button("◉", "Rozpocznij test mikrofonu")
+        self.test_mic_button.clicked.connect(lambda _checked=False: self._toggle_mic_test())
+        microw.addWidget(self.test_mic_button)
+        box.addLayout(microw)
+        self.mic_meter = QProgressBar()
+        self.mic_meter.setRange(0, 100)
+        self.mic_meter.setTextVisible(False)
+        self.mic_meter.setFixedHeight(8)
+        box.addWidget(self.mic_meter)
+        gainrow = QHBoxLayout()
+        gainrow.addWidget(self._section_label("◖", "Wzmocnienie"))
+        self.gain_slider = QSlider(Qt.Orientation.Horizontal)
+        self.gain_slider.setRange(50, 250)
+        self.gain_slider.valueChanged.connect(lambda value: self.setting_changed.emit("mic_gain", value / 100.0))
+        gainrow.addWidget(self.gain_slider, 1)
+        box.addLayout(gainrow)
+        gaterow = QHBoxLayout()
+        gaterow.addWidget(self._section_label("⏚", "Filtr ciszy"))
+        self.gate_slider = QSlider(Qt.Orientation.Horizontal)
+        self.gate_slider.setRange(0, 40)
+        self.gate_slider.valueChanged.connect(lambda value: self.setting_changed.emit("noise_gate", value / 1000.0))
+        gaterow.addWidget(self.gate_slider, 1)
+        box.addLayout(gaterow)
+        layout.addWidget(card)
+
+        card, box = self._card()
+        modelrow = QHBoxLayout()
+        modelrow.addWidget(self._section_label("◌", "Model lokalny"))
+        modelrow.addStretch()
+        self.model_combo = QComboBox()
+        self.model_combo.addItem("tiny", "tiny")
+        self.model_combo.addItem("base", "base")
+        self.model_combo.setToolTip("tiny: szybciej · base: dokładniej")
+        self.model_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("model", self.model_combo.currentData()))
+        modelrow.addWidget(self.model_combo)
+        box.addLayout(modelrow)
+        formatrow = QHBoxLayout()
+        formatrow.addWidget(self._section_label("≡", "Format"))
+        formatrow.addStretch()
+        self.format_buttons = {}
+        for name, symbol, tip in (("plain", "Aa", "Zwykły tekst"), ("bullets", "•", "Lista punktowana"), ("code", "</>", "Tekst do kodu")):
+            button = icon_button(symbol, tip, True)
+            button.clicked.connect(lambda checked=False, value=name: self._set_format(value))
+            self.format_buttons[name] = button
+            formatrow.addWidget(button)
+        box.addLayout(formatrow)
+        self.preview_check = QCheckBox("✎  Potwierdź przed wklejeniem")
+        self.preview_check.toggled.connect(lambda value: self.setting_changed.emit("preview_before_paste", value))
+        box.addWidget(self.preview_check)
+        self.live_preview_check = QCheckBox("◉  Podgląd na żywo (więcej CPU)")
+        self.live_preview_check.toggled.connect(lambda value: self.setting_changed.emit("live_preview", value))
+        box.addWidget(self.live_preview_check)
+        self.pill_preview_check = QCheckBox("▤  Podgląd w pigułce")
+        self.pill_preview_check.toggled.connect(lambda value: self.setting_changed.emit("pill_preview", value))
+        box.addWidget(self.pill_preview_check)
+        duration_row = QHBoxLayout()
+        duration_row.addWidget(self._section_label("◷", "Czas pigułki"))
+        self.pill_duration_slider = QSlider(Qt.Orientation.Horizontal)
+        self.pill_duration_slider.setRange(3, 50)
+        self.pill_duration_slider.setToolTip("Czas ukrycia po wklejeniu")
+        self.pill_duration_slider.valueChanged.connect(lambda value: self.setting_changed.emit("pill_duration", value / 10.0))
+        duration_row.addWidget(self.pill_duration_slider, 1)
+        box.addLayout(duration_row)
+        layout.addWidget(card)
+        layout.addStretch()
+        scroll.setWidget(body)
         outer.addWidget(scroll)
-        self.set_history(history)
+        return page
 
-    @staticmethod
-    def _card(parent):
-        frame = QFrame()
-        frame.setObjectName("card")
-        parent.addWidget(frame)
-        return frame
+    def _history_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 5, 0, 0)
+        tools = QHBoxLayout()
+        self.history_search = QLineEdit()
+        self.history_search.setPlaceholderText("⌕")
+        self.history_search.setToolTip("Szukaj w historii")
+        self.history_search.textChanged.connect(self._filter_history)
+        tools.addWidget(self.history_search, 1)
+        self.clear_history_button = icon_button("⌫", "Wyczyść historię")
+        self.clear_history_button.clicked.connect(lambda _checked=False: self.clear_history_requested.emit())
+        tools.addWidget(self.clear_history_button)
+        layout.addLayout(tools)
+        self.history_scroll = QScrollArea()
+        self.history_scroll.setWidgetResizable(True)
+        self.history_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.history_content = QWidget()
+        self.history_rows = QVBoxLayout(self.history_content)
+        self.history_rows.setContentsMargins(0, 0, 3, 0)
+        self.history_rows.setSpacing(5)
+        self.history_scroll.setWidget(self.history_content)
+        layout.addWidget(self.history_scroll, 1)
+        self.history_note = QLabel("20 wpisów · lokalnie")
+        self.history_note.setStyleSheet(f"color:{MUTED}; font-size:10px")
+        layout.addWidget(self.history_note)
+        return page
 
-    @staticmethod
-    def _label(icon, text):
-        label = QLabel(f"{icon}   {text}")
-        label.setStyleSheet("font-size:13px")
-        return label
+    def _dictionary_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 5, 0, 0)
+        card, box = self._card()
+        self.from_edit = QLineEdit()
+        self.from_edit.setPlaceholderText("Powiedz…")
+        self.to_edit = QLineEdit()
+        self.to_edit.setPlaceholderText("Zamień na…")
+        row = QHBoxLayout()
+        self.add_phrase_button = icon_button("＋", "Dodaj zamianę")
+        self.add_phrase_button.clicked.connect(self._add_phrase)
+        row.addWidget(self.from_edit, 1)
+        row.addWidget(self.to_edit, 1)
+        row.addWidget(self.add_phrase_button)
+        box.addLayout(row)
+        note = QLabel("Korekta rozpoznania lub skrót głosowy")
+        note.setStyleSheet(f"color:{MUTED}; font-size:10px")
+        box.addWidget(note)
+        layout.addWidget(card)
+        self.phrase_scroll = QScrollArea()
+        self.phrase_scroll.setWidgetResizable(True)
+        self.phrase_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.phrase_content = QWidget()
+        self.phrase_rows = QVBoxLayout(self.phrase_content)
+        self.phrase_rows.setContentsMargins(0, 0, 3, 0)
+        self.phrase_rows.setSpacing(5)
+        self.phrase_scroll.setWidget(self.phrase_content)
+        layout.addWidget(self.phrase_scroll, 1)
+        self._refresh_phrases()
+        return page
 
-    def _choose_mode(self, mode):
-        self.ptt_button.setChecked(mode == "push_to_talk")
+    def _privacy_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 5, 0, 0)
+        layout.setSpacing(8)
+        card, box = self._card()
+        self.history_enabled = QCheckBox("◷  Zapisuj historię")
+        self.history_enabled.toggled.connect(lambda v: self.setting_changed.emit("history_enabled", v))
+        box.addWidget(self.history_enabled)
+        retention = QHBoxLayout()
+        retention.addWidget(self._section_label("⌛", "Usuń po"))
+        retention.addStretch()
+        self.retention_combo = QComboBox()
+        for label, days in (("Zawsze", 0), ("7 dni", 7), ("30 dni", 30), ("90 dni", 90)):
+            self.retention_combo.addItem(label, days)
+        self.retention_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("history_retention_days", self.retention_combo.currentData()))
+        retention.addWidget(self.retention_combo)
+        box.addLayout(retention)
+        self.encrypt_check = QCheckBox("⛨  Szyfruj historię w Windows")
+        self.encrypt_check.setToolTip("DPAPI: historię odszyfruje tylko to konto Windows na tym komputerze")
+        self.encrypt_check.toggled.connect(lambda v: self.setting_changed.emit("encrypt_history", v))
+        box.addWidget(self.encrypt_check)
+        channel = QHBoxLayout()
+        channel.addWidget(self._section_label("⬆", "Aktualizacje"))
+        channel.addStretch()
+        self.channel_combo = QComboBox()
+        self.channel_combo.addItem("Stabilne", "stable")
+        self.channel_combo.addItem("Testowe", "preview")
+        self.channel_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("release_channel", self.channel_combo.currentData()))
+        channel.addWidget(self.channel_combo)
+        box.addLayout(channel)
+        layout.addWidget(card)
+
+        card, box = self._card()
+        self.autostart_check = QCheckBox("↻  Uruchamiaj przy starcie Windows")
+        self.autostart_check.toggled.connect(lambda v: self.setting_changed.emit("autostart", v))
+        box.addWidget(self.autostart_check)
+        layout.addWidget(card)
+
+        card, box = self._card()
+        self.diagnostics_button = icon_button("▤", "Zapisz raport diagnostyczny")
+        self.diagnostics_button.clicked.connect(lambda _checked=False: self.diagnostics_requested.emit())
+        self.update_button = icon_button("⬆", "Sprawdź aktualizacje")
+        self.update_button.clicked.connect(lambda _checked=False: self.updates_requested.emit())
+        self.reset_button = icon_button("↺", "Przywróć ustawienia domyślne")
+        self.reset_button.clicked.connect(lambda _checked=False: self.reset_requested.emit())
+        self.profile_save_button = icon_button("▣", "Zapisz profil dla aktywnej aplikacji")
+        self.profile_save_button.clicked.connect(lambda _checked=False: self.profile_save_requested.emit())
+        self.profile_delete_button = icon_button("▢", "Usuń profil aktywnej aplikacji")
+        self.profile_delete_button.clicked.connect(lambda _checked=False: self.profile_delete_requested.emit())
+        for button in (self.diagnostics_button, self.update_button, self.reset_button,
+                       self.profile_save_button, self.profile_delete_button):
+            box.addWidget(button)
+        self.profile_label = QLabel("Profil aplikacji: globalny")
+        self.profile_label.setStyleSheet(f"color:{MUTED}; font-size:10px")
+        box.addWidget(self.profile_label)
+        layout.addWidget(card)
+        layout.addStretch()
+        return page
+
+    def _load_settings(self, settings):
+        controls = (self.mic_combo, self.model_combo, self.gain_slider, self.gate_slider,
+                    self.preview_check, self.live_preview_check, self.pill_preview_check, self.history_enabled,
+                    self.encrypt_check, self.autostart_check, self.retention_combo,
+                    self.channel_combo, self.pill_duration_slider)
+        old_states = [(control, control.blockSignals(True)) for control in controls]
+        try:
+            self._set_mode_buttons(settings.get("mode", "push_to_talk"))
+            self._set_language_buttons(settings.get("language", "pl"))
+            self._set_format_buttons(settings.get("format_mode", "plain"))
+            self._fill_devices(settings.get("microphone"))
+            self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(settings.get("model", "tiny"))))
+            self.gain_slider.setValue(int(float(settings.get("mic_gain", 1.0)) * 100))
+            self.gate_slider.setValue(int(float(settings.get("noise_gate", 0.006)) * 1000))
+            self.preview_check.setChecked(settings.get("preview_before_paste", False))
+            self.live_preview_check.setChecked(settings.get("live_preview", False))
+            self.pill_preview_check.setChecked(settings.get("pill_preview", False))
+            self.pill_duration_slider.setValue(int(float(settings.get("pill_duration", 1.1)) * 10))
+            self.history_enabled.setChecked(settings.get("history_enabled", True))
+            self.encrypt_check.setChecked(settings.get("encrypt_history", False))
+            self.autostart_check.setChecked(settings.get("autostart", False))
+            self.retention_combo.setCurrentIndex(max(0, self.retention_combo.findData(settings.get("history_retention_days", 30))))
+            self.channel_combo.setCurrentIndex(max(0, self.channel_combo.findData(settings.get("release_channel", "preview"))))
+            self.hotkey_button.setText(GlobalHotkeyLabel(settings.get("hotkey", "f9")))
+        finally:
+            for control, old_state in old_states:
+                control.blockSignals(old_state)
+        self._refresh_phrases()
+
+    def _fill_devices(self, selected):
+        self.mic_combo.blockSignals(True)
+        self.mic_combo.clear()
+        self.mic_combo.addItem("System default", None)
+        for name, _idx in self.devices:
+            self.mic_combo.addItem(name, name)
+        idx = self.mic_combo.findData(selected)
+        self.mic_combo.setCurrentIndex(max(0, idx))
+        self.mic_combo.blockSignals(False)
+
+    def refresh_devices(self, devices, selected=None):
+        self.devices = devices
+        self._fill_devices(selected)
+
+    def _set_mode(self, mode):
+        self._set_mode_buttons(mode)
+        self.setting_changed.emit("mode", mode)
+
+    def _set_mode_buttons(self, mode):
+        self.ptt_button.setChecked(mode != "toggle")
         self.toggle_button.setChecked(mode == "toggle")
-        self.mode_changed.emit(mode)
 
-    def _choose_language(self, language):
-        self.pl_button.setChecked(language == "pl")
-        self.en_button.setChecked(language == "en")
-        self.language_changed.emit(language)
+    def _set_language(self, language):
+        self._set_language_buttons(language)
+        self.setting_changed.emit("language", language)
 
-    def set_hotkey(self, name: str):
-        self.hotkey_button.setText(GlobalHotkeyLabel(name))
+    def _set_language_buttons(self, language):
+        for code, button in self.language_buttons.items():
+            button.setChecked(code == language)
 
-    def set_capture_hint(self):
-        self.hotkey_button.setText("Wciśnij…")
+    def _set_format(self, mode):
+        self._set_format_buttons(mode)
+        self.setting_changed.emit("format_mode", mode)
 
-    def set_model_status(self, ready: bool, error: bool = False):
-        self.model_badge.setText("●" if ready else ("!" if error else "◌"))
-        self.model_badge.setToolTip("Model lokalny gotowy" if ready else ("Błąd ładowania modelu" if error else "Ładowanie lokalnego modelu tiny"))
-        self.model_badge.setStyleSheet(f"font-size:16px; color:{'#8fae97' if ready else ('#cf928a' if error else '#9da6af')}")
+    def _set_format_buttons(self, mode):
+        for key, button in self.format_buttons.items():
+            button.setChecked(key == mode)
 
-    def set_history(self, history: list[dict]):
-        while self.history_box.count():
-            item = self.history_box.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.deleteLater()
-        if not history:
-            empty = QLabel("Pojawią się tu ostatnie dyktowania")
-            empty.setObjectName("muted")
-            empty.setStyleSheet("padding:8px")
-            self.history_box.addWidget(empty)
+    def _toggle_mic_test(self):
+        self._test_on = not self._test_on
+        self.test_mic_button.setText("■" if self._test_on else "◉")
+        self.test_mic_button.setToolTip("Zatrzymaj test mikrofonu" if self._test_on else "Rozpocznij test mikrofonu")
+        self.microphone_test_requested.emit(self._test_on)
+
+    def set_mic_test_active(self, active):
+        self._test_on = active
+        self.test_mic_button.setText("■" if active else "◉")
+        self.mic_meter.setValue(0)
+
+    def set_mic_level(self, level):
+        self.mic_meter.setValue(int(max(0.0, min(1.0, level)) * 100))
+
+    def _add_phrase(self):
+        source, target = self.from_edit.text().strip(), self.to_edit.text().strip()
+        if source and target:
+            self.dictionary_added.emit(source, target)
+            self.from_edit.clear()
+            self.to_edit.clear()
+
+    def _refresh_phrases(self):
+        if not hasattr(self, "phrase_rows"):
             return
-        for entry in history[:20]:
+        while self.phrase_rows.count():
+            item = self.phrase_rows.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+        mapping = dict(self.settings.get("dictionary", {}))
+        mapping.update(self.settings.get("replacements", {}))
+        for source, target in mapping.items():
+            row = QFrame()
+            row.setObjectName("card")
+            line = QHBoxLayout(row)
+            line.setContentsMargins(8, 4, 4, 4)
+            label = QLabel(f"{source}  →  {target}")
+            label.setWordWrap(True)
+            remove = icon_button("×", "Usuń zamianę")
+            remove.clicked.connect(lambda checked=False, value=source: self.dictionary_removed.emit(value))
+            line.addWidget(label, 1)
+            line.addWidget(remove)
+            self.phrase_rows.addWidget(row)
+        self.phrase_rows.addStretch()
+
+    def set_history(self, history):
+        self._history = history or []
+        if not hasattr(self, "history_rows"):
+            return
+        while self.history_rows.count():
+            item = self.history_rows.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+        for index, entry in enumerate(self._history[:20]):
             text = entry.get("text", "") if isinstance(entry, dict) else str(entry)
             row = QFrame()
             row.setObjectName("card")
-            layout = QHBoxLayout(row)
-            layout.setContentsMargins(10, 6, 6, 6)
+            line = QHBoxLayout(row)
+            line.setContentsMargins(8, 5, 4, 5)
             label = QLabel(text)
             label.setWordWrap(True)
-            label.setMaximumWidth(285)
-            label.setStyleSheet("font-size:12px; color:#c8cbd0")
-            copy = QPushButton("⧉")
-            copy.setObjectName("icon")
-            copy.setToolTip("Kopiuj")
+            label.setMaximumWidth(270)
+            copy = icon_button("⧉", "Kopiuj")
             copy.clicked.connect(lambda checked=False, value=text: self.copy_requested.emit(value))
-            layout.addWidget(label, 1)
-            layout.addWidget(copy)
-            self.history_box.addWidget(row)
+            delete = icon_button("×", "Usuń wpis")
+            delete.clicked.connect(lambda checked=False, value=index: self.delete_history_requested.emit(value))
+            line.addWidget(label, 1)
+            line.addWidget(copy)
+            line.addWidget(delete)
+            row.setProperty("filter_text", text.casefold())
+            self.history_rows.addWidget(row)
+        if not self._history:
+            empty = QLabel("◷")
+            empty.setToolTip("Historia jest pusta")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setStyleSheet(f"color:{MUTED}; font-size:32px; padding:25px")
+            self.history_rows.addWidget(empty)
+        self.history_rows.addStretch()
+        self._filter_history(self.history_search.text())
+
+    def _filter_history(self, query):
+        query = query.casefold()
+        for i in range(self.history_rows.count()):
+            widget = self.history_rows.itemAt(i).widget()
+            if widget and widget.property("filter_text") is not None:
+                widget.setVisible(query in widget.property("filter_text"))
+
+    def set_hotkey(self, name):
+        self.hotkey_button.setText(GlobalHotkeyLabel(name))
+
+    def set_capture_hint(self):
+        self.hotkey_button.setText("…")
+
+    def set_model_status(self, ready, error=False):
+        self._model_ready = ready
+        self.status_button.setText("●" if ready else ("!" if error else "◌"))
+        self.status_button.setToolTip("Model gotowy" if ready else ("Błąd modelu — kliknij, aby sprawdzić" if error else "Ładowanie modelu w tle"))
+
+    def set_update_available(self, available):
+        self.update_button.setText("⬆●" if available else "⬆")
+
+    def set_undo_available(self, available):
+        self._undo_enabled = available
+        self.undo_button.setEnabled(available)
+
+    def set_profile_status(self, app_name: str, active: bool):
+        self.profile_label.setText(f"Profil: {app_name}" if active else f"Profil global · {app_name}")
+        self.profile_save_button.setEnabled(bool(app_name))
+        self.profile_delete_button.setEnabled(active)
 
 
 def GlobalHotkeyLabel(name: str) -> str:
-    labels = {"ctrl_r": "Right Ctrl", "ctrl_l": "Left Ctrl", "alt_r": "Right Alt", "alt_l": "Left Alt",
-              "shift_r": "Right Shift", "shift_l": "Left Shift", "esc": "Esc", "space": "Space"}
-    return labels.get(name, name.upper() if name.startswith("f") and name[1:].isdigit() else name)
+    labels = {"ctrl_r": "R-Ctrl", "ctrl_l": "L-Ctrl", "alt_r": "R-Alt", "alt_l": "L-Alt",
+              "shift_r": "R-Shift", "shift_l": "L-Shift", "esc": "Esc", "space": "Space"}
+    return labels.get(name, name.upper() if name.startswith("f") and name[1:].isdigit() else name.upper())

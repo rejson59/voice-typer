@@ -1,6 +1,6 @@
 import unittest
 
-from voicetyper.postprocess import clean_transcript
+from voicetyper.postprocess import apply_customizations, apply_format, clean_transcript
 
 
 class TranscriptCleanupTests(unittest.TestCase):
@@ -15,6 +15,18 @@ class TranscriptCleanupTests(unittest.TestCase):
 
     def test_spoken_line_break(self):
         self.assertEqual(clean_transcript("pierwsza część nowa linia druga część"), "Pierwsza część\nDruga część.")
+
+    def test_code_mode_preserves_case_and_does_not_add_period(self):
+        self.assertEqual(clean_transcript("print nowa linia userName", code_mode=True), "print\nuserName")
+
+    def test_custom_phrase_replacement_is_case_insensitive_and_boundary_safe(self):
+        self.assertEqual(
+            apply_customizations("mój projekt; projektowy plik", {"mój projekt": "VoiceTyper", "projekt": "app"}),
+            "VoiceTyper; projektowy plik",
+        )
+
+    def test_bullet_format(self):
+        self.assertEqual(apply_format("pierwszy\ndrugi", "bullets"), "• pierwszy\n• drugi")
 
     def test_empty_input(self):
         self.assertEqual(clean_transcript(" \n "), "")

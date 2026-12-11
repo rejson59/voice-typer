@@ -1,7 +1,11 @@
 import json
+import sys
 import tempfile
+import time
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from voicetyper.config import SettingsStore
 
@@ -26,6 +30,40 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(store.get("mode"), "push_to_talk")
             self.assertEqual(store.get("language"), "pl")
             self.assertEqual(store.get("history"), [])
+
+    def test_history_can_be_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SettingsStore(Path(directory) / "config.json")
+            store.set("history_enabled", False)
+            store.add_history("Do not persist")
+            self.assertEqual(store.get("history"), [])
+
+    def test_retention_prunes_old_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            old = time.time() - 10 * 86400
+            path.write_text(json.dumps({"history_retention_days": 7,
+                                        "history": [{"text": "old", "timestamp": old},
+                                                    {"text": "new", "timestamp": time.time()}]}), encoding="utf-8")
+            store = SettingsStore(path)
+            self.assertEqual([item["text"] for item in store.get("history")], ["new"])
+
+    def test_encrypted_history_is_not_written_as_plaintext(self):
+        def protect(raw, *_args):
+            return b"locked:" + raw
+        def unprotect(blob, *_args):
+            return ("VoiceTyper history", blob.removeprefix(b"locked:"))
+        fake = types.SimpleNamespace(CryptProtectData=protect, CryptUnprotectData=unprotect)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {"win32crypt": fake}):
+            path = Path(directory) / "config.json"
+            store = SettingsStore(path)
+            store.add_history("secret dictated text")
+            store.set("encrypt_history", True)
+            raw = path.read_text(encoding="utf-8")
+            self.assertNotIn("secret dictated text", raw)
+            self.assertIn("history_protected", raw)
+            reopened = SettingsStore(path)
+            self.assertEqual(reopened.get("history")[0]["text"], "secret dictated text")
 
 
 if __name__ == "__main__":

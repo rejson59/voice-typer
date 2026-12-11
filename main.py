@@ -13,12 +13,13 @@ from voicetyper.app import VoiceTyperApp
 
 
 def main() -> int:
+    smoke_test = "--smoke-test" in sys.argv
     app = QApplication(sys.argv)
     app.setApplicationName("VoiceTyper")
     app.setOrganizationName("VoiceTyper")
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(QIcon())
-    runtime = VoiceTyperApp(app)
+    runtime = VoiceTyperApp(app, smoke_test=smoke_test)
     # Keep runtime alive for the lifetime of QApplication.
     app._voicetyper_runtime = runtime
     return app.exec()

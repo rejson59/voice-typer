@@ -25,7 +25,7 @@ _PUNCTUATION = [
 ]
 
 
-def clean_transcript(text: str) -> str:
+def clean_transcript(text: str, code_mode: bool = False) -> str:
     """Normalize dictated text without altering ordinary uses mid-sentence.
 
     Punctuation words are converted when they end a clause (end of input,
@@ -53,6 +53,8 @@ def clean_transcript(text: str) -> str:
     text = re.sub(r" *\n *", "\n", text).strip()
     if not text:
         return ""
+    if code_mode:
+        return text
 
     # Capitalize the first letter, plus letters following sentence punctuation.
     chars = list(text)
@@ -68,6 +70,25 @@ def clean_transcript(text: str) -> str:
     # terminal mark and doesn't finish with a colon or a line break.
     if text and text[-1].isalnum():
         text += "."
+    return text
+
+
+def apply_customizations(text: str, dictionary: dict | None = None, replacements: dict | None = None) -> str:
+    """Apply user's phrase corrections and spoken text macros, longest first."""
+    for mapping in (dictionary or {}, replacements or {}):
+        pairs = sorted(
+            ((str(source).strip(), str(target)) for source, target in mapping.items() if str(source).strip()),
+            key=lambda item: len(item[0]), reverse=True,
+        )
+        for source, target in pairs:
+            pattern = re.compile(r"(?<!\w)" + re.escape(source) + r"(?!\w)", re.IGNORECASE)
+            text = pattern.sub(lambda _match, value=target: value, text)
+    return text
+
+
+def apply_format(text: str, mode: str = "plain") -> str:
+    if mode == "bullets":
+        return "\n".join(("• " + line if line.strip() else line) for line in text.splitlines())
     return text
 
 

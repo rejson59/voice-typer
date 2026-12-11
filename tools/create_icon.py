@@ -1,4 +1,6 @@
 """Create VoiceTyper's multi-resolution Windows icon at build time."""
+import json
+import os
 from pathlib import Path
 from PIL import Image, ImageDraw
 
@@ -21,4 +23,9 @@ draw.line((S(128), S(178), S(128), S(205)), fill=line, width=S(9))
 draw.line((S(102), S(207), S(154), S(207)), fill=line, width=S(9))
 icon = canvas.resize((size, size), Image.Resampling.LANCZOS)
 icon.save(OUTPUT, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+info = {
+    "version": "1.0.0",
+    "run_number": int(os.environ.get("GITHUB_RUN_NUMBER", "0") or 0),
+}
+(ROOT / "assets" / "build_info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
 print(f"Created {OUTPUT}")
