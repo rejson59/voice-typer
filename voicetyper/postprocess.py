@@ -21,6 +21,7 @@ _ITP_VARIANT = re.compile(
     r"(?<!\w)(?:I[\s,.-]+T[\s,.-]+P|I[\s,.-]+TE[\s,.-]+PE)\.?(?!\w)", re.I,
 )
 _ITP_CUE = re.compile(r"(?P<cue>(?:\d+\s+)?litery|skrót)\s+ITP\b\.?(?!\w)", re.I)
+_ITP_SPLIT_CUE = re.compile(r"(?P<cue>(?:\d+\s+)?litery)[.!?]\s+ITP\b\.?(?!\w)", re.I)
 
 _PUNCTUATION = [
     (re.compile(r"\bkropka\b", re.I), "."),
@@ -55,7 +56,8 @@ def clean_transcript(text: str, code_mode: bool = False) -> str:
         text = _TIME_FRAGMENT.sub(r"\1:\2", text)
         text = _DECIMAL_SPACING.sub(r"\1", text)
         text = _ITP_VARIANT.sub("itp.", text)
-        text = _ITP_CUE.sub(lambda match: f"{match.group('cue')} itp.", text)
+        text = _ITP_CUE.sub(lambda match: f"{match.group('cue').lower()} itp.", text)
+        text = _ITP_SPLIT_CUE.sub(lambda match: f"{match.group('cue').lower()} itp.", text)
 
     # Spoken punctuation is a command at the end of a sentence or before an
     # explicit line break; leave it intact in normal running prose.
@@ -86,9 +88,11 @@ def clean_transcript(text: str, code_mode: bool = False) -> str:
     chars = list(text)
     capitalize_next = True
     for i, char in enumerate(chars):
-        if capitalize_next and char.isalpha():
-            chars[i] = char.upper()
-            capitalize_next = False
+        if capitalize_next:
+            if char.isalpha():
+                chars[i] = char.upper()
+            if char.isalnum():
+                capitalize_next = False
         if char in ".!?\n":
             capitalize_next = True
     text = "".join(chars)

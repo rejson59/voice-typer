@@ -34,6 +34,7 @@ class TranscriptCleanupTests(unittest.TestCase):
     def test_normalizes_initialism_only_when_spelled_or_cued(self):
         self.assertEqual(clean_transcript("powiem 3 litery ITP"), "Powiem 3 litery itp.")
         self.assertEqual(clean_transcript("skrót ITP"), "Skrót itp.")
+        self.assertEqual(clean_transcript("3 litery. ITP"), "3 litery itp.")
         self.assertEqual(clean_transcript("ITP system"), "ITP system.")
 
     def test_custom_phrase_replacement_is_case_insensitive_and_boundary_safe(self):
