@@ -47,6 +47,12 @@ class SpeechEngine:
                 self._error = exc
                 raise
 
+    def unload(self) -> None:
+        """Release model weights before a benchmark loads another model."""
+        with self._lock:
+            self._model = None
+            self._error = None
+
     def transcribe(self, audio, language: str | None = "pl", vad_filter: bool = True) -> str:
         if audio is None or len(audio) == 0:
             return ""

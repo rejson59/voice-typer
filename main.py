@@ -84,6 +84,11 @@ def main() -> int:
             # Exercise lazy UI Automation initialization too; this is used to
             # anchor the pill to browser text inputs lacking a Win32 caret.
             runtime._uia_text_bounds(int(runtime.settings.winId()))
+            from voicetyper.ui import ModelBenchmarkDialog
+            benchmark_dialog = ModelBenchmarkDialog(runtime.settings)
+            if set(benchmark_dialog.selected_models()) != {"tiny", "base", "small"}:
+                return 6
+            benchmark_dialog.close()
             runtime.pill.reveal((0, 0))
             QTimer.singleShot(2500, app.quit)
         return app.exec()

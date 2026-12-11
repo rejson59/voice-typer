@@ -275,6 +275,180 @@ def _dialog_style():
     """
 
 
+class ModelBenchmarkDialog(QDialog):
+    start_recording_requested = Signal()
+    stop_recording_requested = Signal()
+    run_requested = Signal(str, object)
+
+    REFERENCE_TEXT = (
+        "Dalej jest ten sam stary interfejs. W piątek o ósmej czterdzieści pięć spotkam się "
+        "z Małgorzatą Żółć przy ulicy Krótkiej dwadzieścia siedem. Do torby spakuję trzy "
+        "czerwone jabłka, dwa litry mleka i półtora kilograma gruszek. Czy paczka dotrze "
+        "przed piętnastą trzydzieści? Jeśli nie, zadzwonię pod numer sześćset cztery, "
+        "dwieście osiemnaście, siedemset trzydzieści. Na koniec dodam skrót i te pe."
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Test lokalnych modeli")
+        self.setWindowIcon(tray_icon())
+        self.setMinimumSize(580, 700)
+        self.resize(640, 790)
+        self.setStyleSheet(_dialog_style())
+        self._audio_seconds = 0.0
+        self._results = []
+        self._hardware = ""
+        self._restore_error = ""
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 18, 22, 18)
+        root.setSpacing(12)
+        title = QLabel("Porównaj modele na swoim laptopie")
+        title.setObjectName("brandTitle")
+        root.addWidget(title)
+        note = QLabel(
+            "Nagraj próbkę raz; każdy model rozpozna dokładnie to samo audio. "
+            "Porównamy czas i WER (odsetek błędnych słów) względem tekstu wzorcowego. Audio pozostaje tylko w RAM-ie. "
+            "Brakujące modele mogą się pobrać (czas pobrania pokażemy osobno)."
+        )
+        note.setWordWrap(True)
+        note.setObjectName("hint")
+        root.addWidget(note)
+
+        card, box = self._card()
+        box.addWidget(QLabel("Tekst do przeczytania i wzorzec porównania"))
+        self.reference_edit = QPlainTextEdit(self.REFERENCE_TEXT)
+        self.reference_edit.setMinimumHeight(112)
+        box.addWidget(self.reference_edit)
+        root.addWidget(card)
+
+        card, box = self._card()
+        models = QHBoxLayout()
+        models.addWidget(QLabel("Modele:"))
+        self.model_checks = {}
+        for name, label in (("tiny", "Tiny · szybki"), ("base", "Base · balans"), ("small", "Small · dokładniejszy")):
+            check = QCheckBox(label)
+            check.setChecked(name in ("tiny", "base", "small"))
+            self.model_checks[name] = check
+            models.addWidget(check)
+        box.addLayout(models)
+        model_note = QLabel("Testy działają po kolei, nie naraz. Small może zająć więcej pamięci i czasu.")
+        model_note.setObjectName("hint")
+        model_note.setWordWrap(True)
+        box.addWidget(model_note)
+        capture = QHBoxLayout()
+        self.record_button = QPushButton("●  Nagraj próbkę")
+        self.record_button.clicked.connect(lambda _checked=False: self.start_recording_requested.emit())
+        self.stop_button = QPushButton("■  Zakończ nagranie")
+        self.stop_button.setEnabled(False)
+        self.stop_button.clicked.connect(lambda _checked=False: self.stop_recording_requested.emit())
+        self.audio_status = QLabel("Brak nagrania")
+        self.audio_status.setObjectName("hint")
+        capture.addWidget(self.record_button)
+        capture.addWidget(self.stop_button)
+        capture.addWidget(self.audio_status, 1)
+        box.addLayout(capture)
+        root.addWidget(card)
+
+        self.status_label = QLabel("Wybierz modele, nagraj próbkę i uruchom porównanie.")
+        self.status_label.setWordWrap(True)
+        root.addWidget(self.status_label)
+        self.results_edit = QPlainTextEdit()
+        self.results_edit.setReadOnly(True)
+        self.results_edit.setPlaceholderText("Wyniki czasu i dokładności pojawią się tutaj.")
+        root.addWidget(self.results_edit, 1)
+
+        actions = QHBoxLayout()
+        self.include_transcripts = QCheckBox("Dołącz teksty rozpoznań do raportu do skopiowania")
+        self.include_transcripts.toggled.connect(self._render_results)
+        self.copy_report_button = QPushButton("Kopiuj raport")
+        self.copy_report_button.setEnabled(False)
+        self.copy_report_button.clicked.connect(self._copy_report)
+        self.run_button = QPushButton("Porównaj modele")
+        self.run_button.setEnabled(False)
+        self.run_button.clicked.connect(self._run)
+        close_button = QPushButton("Zamknij")
+        close_button.clicked.connect(self.reject)
+        actions.addWidget(self.include_transcripts, 1)
+        actions.addWidget(self.copy_report_button)
+        actions.addWidget(self.run_button)
+        actions.addWidget(close_button)
+        root.addLayout(actions)
+
+    @staticmethod
+    def _card():
+        frame = QFrame()
+        frame.setObjectName("card")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+        return frame, layout
+
+    def selected_models(self):
+        return [name for name, check in self.model_checks.items() if check.isChecked()]
+
+    def set_recording(self, active):
+        self.record_button.setEnabled(not active)
+        self.stop_button.setEnabled(active)
+        if active:
+            self.audio_status.setText("Nagrywam… naciśnij „Zakończ nagranie” po przeczytaniu.")
+            self.run_button.setEnabled(False)
+
+    def set_audio_ready(self, seconds):
+        self._audio_seconds = max(0.0, float(seconds))
+        self.record_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+        self.audio_status.setText(f"Próbka gotowa · {self._audio_seconds:.1f} s · tylko w pamięci")
+        self.run_button.setEnabled(self._audio_seconds >= 1.0 and bool(self.selected_models()))
+
+    def set_status(self, message):
+        self.status_label.setText(message)
+
+    def set_running(self, active):
+        for check in self.model_checks.values():
+            check.setEnabled(not active)
+        self.reference_edit.setEnabled(not active)
+        self.record_button.setEnabled(not active and self._audio_seconds >= 1.0)
+        self.stop_button.setEnabled(False)
+        self.run_button.setEnabled(not active and self._audio_seconds >= 1.0)
+        if active:
+            self.copy_report_button.setEnabled(False)
+
+    def set_results(self, results, hardware, restore_error=""):
+        self._results = results
+        self._hardware = hardware
+        self._restore_error = restore_error
+        self.set_running(False)
+        self.copy_report_button.setEnabled(bool(results))
+        self.run_button.setEnabled(self._audio_seconds >= 1.0 and bool(self.selected_models()))
+        self._render_results()
+
+    def _render_results(self, *_args):
+        if not self._results:
+            return
+        from .benchmark import format_benchmark_report
+        report = format_benchmark_report(
+            self._results, self._audio_seconds, self._hardware,
+            include_transcripts=self.include_transcripts.isChecked(),
+            restore_error=self._restore_error,
+        )
+        self.results_edit.setPlainText(report)
+        self.status_label.setText("Test zakończony. Mniejszy czas i mniejszy WER są lepsze.")
+
+    def _copy_report(self):
+        QApplication.clipboard().setText(self.results_edit.toPlainText())
+        self.status_label.setText("Raport skopiowano. Nie zawiera nagrania audio.")
+
+    def _run(self):
+        reference = self.reference_edit.toPlainText().strip()
+        models = self.selected_models()
+        if not self._audio_seconds or not reference or not models:
+            self.status_label.setText("Dodaj wzorzec, wybierz model i nagraj próbkę.")
+            return
+        self.run_button.setEnabled(False)
+        self.run_requested.emit(reference, models)
+
+
 class SettingsWindow(QDialog):
     hotkey_requested = Signal()
     setting_changed = Signal(str, object)
@@ -292,6 +466,7 @@ class SettingsWindow(QDialog):
     profile_save_requested = Signal()
     profile_delete_requested = Signal()
     retry_model_requested = Signal()
+    benchmark_requested = Signal()
 
     def __init__(self, settings: dict, history: list[dict], devices: list[tuple[str, int]], parent=None):
         super().__init__(parent)
@@ -613,6 +788,9 @@ class SettingsWindow(QDialog):
         layout.addWidget(card)
 
         card, box = self._card()
+        self.benchmark_button = QPushButton("▥  Porównaj szybkość i dokładność modeli")
+        self.benchmark_button.clicked.connect(lambda _checked=False: self.benchmark_requested.emit())
+        box.addWidget(self.benchmark_button)
         self.diagnostics_button = icon_button("▤", "Zapisz raport diagnostyczny")
         self.diagnostics_button.clicked.connect(lambda _checked=False: self.diagnostics_requested.emit())
         self.update_button = icon_button("⬆", "Sprawdź aktualizacje")

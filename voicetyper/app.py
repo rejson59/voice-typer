@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import gc
 import json
 import os
 from ctypes import wintypes
@@ -26,11 +27,12 @@ from . import __version__
 from .audio import AudioCapture
 from .clipboard import ClipboardPaster
 from .config import DEFAULTS, SettingsStore, resolve_capture_options
+from .benchmark import word_error_rate
 from .hotkeys import GlobalHotkey
 from .postprocess import apply_customizations, apply_format, clean_transcript
 from .stt import SpeechEngine
 from .targeting import focused_caret_bounds, focused_text_bounds
-from .ui import Pill, PreviewDialog, SettingsWindow, tray_icon
+from .ui import ModelBenchmarkDialog, Pill, PreviewDialog, SettingsWindow, tray_icon
 from .updater import download_installer, schedule_installer_after_exit
 
 
@@ -47,6 +49,8 @@ class Signals(QObject):
     paste_complete = Signal(str, str)
     update_check = Signal(str, str, str)
     update_progress = Signal(int)
+    benchmark_progress = Signal(str)
+    benchmark_finished = Signal(object, str, str)
 
 
 class _NoopHotkeys:
@@ -84,6 +88,10 @@ class VoiceTyperApp:
         self._transcript_handled = False
         self._partial_busy = threading.Lock()
         self._uia_query_lock = threading.Lock()
+        self._benchmark_capture: AudioCapture | None = None
+        self._benchmark_samples = None
+        self._benchmark_dialog: ModelBenchmarkDialog | None = None
+        self._benchmark_elapsed = 0
         self._update_check_in_progress = False
         self._silent_update_check = False
         self._tray = QSystemTrayIcon(tray_icon(), app)
@@ -115,6 +123,9 @@ class VoiceTyperApp:
         self._partial_timer = QTimer()
         self._partial_timer.setInterval(6000)
         self._partial_timer.timeout.connect(self._make_partial_preview)
+        self._benchmark_record_timer = QTimer()
+        self._benchmark_record_timer.setInterval(1000)
+        self._benchmark_record_timer.timeout.connect(self._benchmark_record_tick)
 
         devices = [] if self.smoke_test else self._devices()
         self.settings = SettingsWindow(self.store.data, self.store.get("history", []), devices)
@@ -134,6 +145,7 @@ class VoiceTyperApp:
         self.settings.profile_save_requested.connect(self._save_profile)
         self.settings.profile_delete_requested.connect(self._delete_profile)
         self.settings.retry_model_requested.connect(self._retry_model)
+        self.settings.benchmark_requested.connect(self._open_benchmark)
 
         self.signals.key_pressed.connect(self._hotkey_pressed, Qt.ConnectionType.QueuedConnection)
         self.signals.key_released.connect(self._hotkey_released, Qt.ConnectionType.QueuedConnection)
@@ -147,6 +159,8 @@ class VoiceTyperApp:
         self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
         self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
         self.signals.update_progress.connect(self._update_progress, Qt.ConnectionType.QueuedConnection)
+        self.signals.benchmark_progress.connect(self._benchmark_progress, Qt.ConnectionType.QueuedConnection)
+        self.signals.benchmark_finished.connect(self._benchmark_finished, Qt.ConnectionType.QueuedConnection)
 
         hotkey_type = _NoopHotkeys if self.smoke_test else GlobalHotkey
         self.hotkeys = hotkey_type(
@@ -569,6 +583,193 @@ class VoiceTyperApp:
             selected = None
             self.store.set("microphone", None)
         self.settings.refresh_devices(devices, selected)
+
+    def _open_benchmark(self):
+        if self.state != "idle":
+            self._show_error("Zakończ bieżące dyktowanie przed testem modeli.")
+            return
+        if not self.engine.ready:
+            self._show_error("Poczekaj, aż bieżący model zakończy ładowanie.")
+            return
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.show()
+            self._benchmark_dialog.raise_()
+            self._benchmark_dialog.activateWindow()
+            return
+        dialog = ModelBenchmarkDialog(self.settings)
+        dialog.start_recording_requested.connect(self._benchmark_start_recording)
+        dialog.stop_recording_requested.connect(self._benchmark_stop_recording)
+        dialog.run_requested.connect(self._run_model_benchmark)
+        dialog.finished.connect(lambda _result, current=dialog: self._benchmark_dialog_closed(current))
+        self._benchmark_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _benchmark_dialog_closed(self, dialog):
+        if self._benchmark_dialog is dialog:
+            if self.state == "benchmark_recording":
+                self._benchmark_stop_recording()
+            self._benchmark_samples = None
+            self._benchmark_dialog = None
+
+    def _benchmark_start_recording(self):
+        if self.state != "idle" or self._benchmark_dialog is None:
+            return
+        self._stop_microphone_test()
+        self._benchmark_samples = None
+        self._benchmark_elapsed = 0
+        try:
+            config = self.store.data
+            capture = AudioCapture(config.get("microphone"), gain=config.get("mic_gain", 1.0),
+                                   noise_gate=config.get("noise_gate", 0.002))
+            capture.start()
+            self._benchmark_capture = capture
+            self.state = "benchmark_recording"
+            self._benchmark_dialog.set_recording(True)
+            self._benchmark_dialog.set_status("Przeczytaj wzorzec naturalnym tempem; nagranie zatrzyma się po 30 sekundach.")
+            self._benchmark_record_timer.start()
+        except Exception as exc:
+            self._benchmark_capture = None
+            self.state = "idle"
+            self._benchmark_dialog.set_status(f"Nie udało się uruchomić mikrofonu: {exc}")
+
+    def _benchmark_record_tick(self):
+        if self.state != "benchmark_recording":
+            self._benchmark_record_timer.stop()
+            return
+        self._benchmark_elapsed += 1
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.set_status(f"Nagrywam próbkę… {self._benchmark_elapsed}/30 s")
+        if self._benchmark_elapsed >= 30:
+            self._benchmark_stop_recording()
+
+    def _benchmark_stop_recording(self):
+        self._benchmark_record_timer.stop()
+        capture = self._benchmark_capture
+        self._benchmark_capture = None
+        if self.state != "benchmark_recording" or capture is None:
+            return
+        try:
+            samples = capture.stop()
+            self._benchmark_samples = samples
+            seconds = len(samples) / AudioCapture.sample_rate
+            self.state = "idle"
+            if self._benchmark_dialog is not None:
+                self._benchmark_dialog.set_audio_ready(seconds)
+                self._benchmark_dialog.set_status("Próbka gotowa. Ten sam dźwięk trafi kolejno do każdego modelu.")
+        except Exception as exc:
+            self.state = "idle"
+            if self._benchmark_dialog is not None:
+                self._benchmark_dialog.set_status(f"Błąd kończenia nagrania: {exc}")
+
+    @staticmethod
+    def _physical_memory_gb():
+        try:
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            status = MemoryStatus()
+            status.dwLength = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return status.ullTotalPhys / (1024 ** 3), status.ullAvailPhys / (1024 ** 3)
+        except Exception:
+            pass
+        return None, None
+
+    @staticmethod
+    def _benchmark_hardware():
+        cpu = os.environ.get("PROCESSOR_IDENTIFIER") or platform.processor() or platform.machine()
+        cores = os.cpu_count() or 0
+        total, available = VoiceTyperApp._physical_memory_gb()
+        memory_text = (f"RAM: {total:.1f} GB łącznie, {available:.1f} GB wolne podczas testu"
+                       if total is not None else "RAM: niedostępna")
+        return f"CPU: {cpu}; wątki logiczne: {cores}; {memory_text}"
+
+    def _run_model_benchmark(self, reference: str, models):
+        if self.state != "idle" or self._benchmark_samples is None or self._benchmark_dialog is None:
+            return
+        if not self.engine.ready:
+            self._benchmark_dialog.set_status("Bieżący model nie jest gotowy; ponów próbę po jego załadowaniu.")
+            return
+        _total_ram, available_ram = self._physical_memory_gb()
+        if "small" in models and available_ram is not None and available_ram < 2.5:
+            answer = QMessageBox.question(
+                self._benchmark_dialog, "Mało wolnej pamięci",
+                f"Windows zgłasza tylko {available_ram:.1f} GB wolnego RAM-u. Test modelu Small może spowolnić komputer. Kontynuować?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        samples = self._benchmark_samples.copy()
+        selected_model = self.engine.model_name
+        self.state = "benchmarking"
+        self._benchmark_dialog.set_running(True)
+
+        def worker():
+            results = []
+            restore_error = ""
+            try:
+                self.engine.unload()
+                gc.collect()
+                for name in models:
+                    self.signals.benchmark_progress.emit(f"Ładowanie modelu {name}… pierwszy test może też pobrać wagi.")
+                    candidate = SpeechEngine(name)
+                    load_started = time.perf_counter()
+                    try:
+                        candidate.load()
+                        load_seconds = time.perf_counter() - load_started
+                        self.signals.benchmark_progress.emit(f"{name}: rozpoznaję tę samą próbkę…")
+                        inference_started = time.perf_counter()
+                        raw = candidate.transcribe(samples, language="pl", vad_filter=True)
+                        inference_seconds = time.perf_counter() - inference_started
+                        text = clean_transcript(raw)
+                        results.append({
+                            "model": name, "load_seconds": load_seconds,
+                            "inference_seconds": inference_seconds,
+                            "wer": word_error_rate(reference, text), "text": text,
+                        })
+                    except Exception as exc:
+                        results.append({"model": name, "error": str(exc)[:300]})
+                    finally:
+                        candidate.unload()
+                        del candidate
+                        gc.collect()
+            except Exception as exc:
+                results.append({"model": "benchmark", "error": str(exc)[:300]})
+            finally:
+                self.signals.benchmark_progress.emit(f"Przywracam wybrany model: {selected_model}…")
+                try:
+                    self.engine.load()
+                except Exception as exc:
+                    restore_error = str(exc)[:300]
+                self.signals.benchmark_finished.emit(results, self._benchmark_hardware(), restore_error)
+
+        thread = threading.Thread(target=worker, name="VoiceTyper-model-benchmark", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            self.state = "idle"
+            self._benchmark_dialog.set_running(False)
+            self._benchmark_dialog.set_status(f"Nie udało się uruchomić testu: {exc}")
+
+    def _benchmark_progress(self, message):
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.set_status(message)
+
+    def _benchmark_finished(self, results, hardware, restore_error):
+        self.state = "idle"
+        self.settings.set_model_status(self.engine.ready, not self.engine.ready)
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.set_results(results, hardware, restore_error)
+        if restore_error:
+            self._show_error("Test zakończony, ale nie udało się przywrócić modelu. Użyj przycisku ponownego ładowania.")
 
     def _retry_model(self):
         self._switch_model(self.store.get("model", "tiny"))

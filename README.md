@@ -25,6 +25,7 @@ Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby 
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
+- Lokalny tryb porównania modeli: nagrywa jedną krótką próbkę w pamięci, porównuje czas i WER dla wybranych modeli oraz kopiuje raport bez audio; raport może opcjonalnie zawierać transkrypcje.
 - Eksport raportu diagnostycznego bez treści dyktowań oraz automatyczne (po starcie) i ręczne sprawdzanie kanału stabilnego/testowego. Po potwierdzeniu aplikacja pobiera instalator, weryfikuje SHA-256, zamyka się, aktualizuje i uruchamia ponownie.
 - Przy pierwszym uruchomieniu otwierają się ustawienia z testem mikrofonu. Sterowanie w mini-oknie jest ikonowe, a opisy pojawiają się po najechaniu kursorem.
 

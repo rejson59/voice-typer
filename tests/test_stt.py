@@ -24,6 +24,13 @@ class SpeechEngineTests(unittest.TestCase):
         self.assertEqual(model.options["beam_size"], 1)
         self.assertIn("do not translate", model.options["initial_prompt"])
 
+    def test_unload_releases_the_active_model(self):
+        engine = SpeechEngine("tiny")
+        engine._model = FakeModel()
+        self.assertTrue(engine.ready)
+        engine.unload()
+        self.assertFalse(engine.ready)
+
     def test_empty_audio_returns_without_loading_model(self):
         engine = SpeechEngine("tiny")
         self.assertEqual(engine.transcribe([], language="pl"), "")
