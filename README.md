@@ -30,7 +30,7 @@ albo kliknij/uruchom `build.bat`. Skrypt tworzy osobne środowisko `.build-venv`
 
 `VoiceTyper.spec` zbiera dynamiczne moduły Faster-Whisper/CTranslate2, PyAV, PortAudio i backendy klawiatury Windows; hooki PyInstallera dołączają pluginy Qt. Inno tworzy skrót **VoiceTyper** w menu Start; po instalacji możesz uruchomić aplikację także z tego skrótu, a właściwy proces działa dyskretnie w zasobniku. Model, ikona i pozostałe artefakty budowania są generowane lokalnie i pomijane przez Git. `build.ps1` generuje również `dist\SHA256SUMS.txt`. Można uruchomić go ponownie, aby przebudować oba pliki. Pierwsze uruchomienie aplikacji tworzy konfigurację obok EXE; wybór innego modelu niż dołączone `tiny` może wymagać pobrania dodatkowych wag.
 
-Workflow `.github/workflows/build-windows.yml` automatycznie buduje paczkę na Windows po aktualizacji tej gałęzi. Pliki `VoiceTyper-Setup.exe`, `VoiceTyper.exe` i sumy SHA-256 są publikowane jako artefakt **VoiceTyper-Windows-x64** na karcie Actions repozytorium przez 30 dni.
+Workflow `.github/workflows/build-windows.yml` automatycznie buduje instalator na Windows po aktualizacji tej gałęzi i publikuje sam plik `VoiceTyper-Setup.exe` jako prerelease GitHub — bez archiwum ZIP. Można pobrać bezpośrednio pojedynczy instalator, uruchomić go i znaleźć VoiceTyper w menu Start.
 
 ## Konfiguracja
 

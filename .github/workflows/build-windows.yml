@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -49,14 +49,12 @@ jobs:
         shell: pwsh
         run: .\build.ps1 -Stage installer
 
-      - name: Publish downloadable Windows files
-        uses: actions/upload-artifact@v4
+      - name: Publish single-file installer download
+        uses: softprops/action-gh-release@v2
         with:
-          name: VoiceTyper-Windows-x64
-          path: |
-            dist/VoiceTyper.exe
-            dist/VoiceTyper-Setup.exe
-            dist/SHA256SUMS.txt
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
+          tag_name: voicetyper-windows-${{ github.run_number }}
+          name: VoiceTyper Windows build ${{ github.run_number }}
+          body: |
+            Standalone per-user installer for Windows x64. Download `VoiceTyper-Setup.exe`, run it, and the app shortcut will appear in the Start menu.
+          prerelease: true
+          files: dist/VoiceTyper-Setup.exe
