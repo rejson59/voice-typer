@@ -8,6 +8,7 @@ if sys.platform != "win32":
 
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon
+from PySide6.QtCore import QTimer
 
 from voicetyper.app import VoiceTyperApp
 
@@ -22,6 +23,8 @@ def main() -> int:
     runtime = VoiceTyperApp(app, smoke_test=smoke_test)
     # Keep runtime alive for the lifetime of QApplication.
     app._voicetyper_runtime = runtime
+    if smoke_test:
+        QTimer.singleShot(2500, runtime.quit)
     return app.exec()
 
 

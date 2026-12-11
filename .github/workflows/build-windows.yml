@@ -13,7 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -94,7 +94,12 @@ jobs:
           if (-not (Test-Path $shortcut)) { throw "Start menu shortcut was not installed: $shortcut" }
           $installedExe = Join-Path $env:LOCALAPPDATA "Programs\VoiceTyper\VoiceTyper.exe"
           if (-not (Test-Path $installedExe)) { throw "Installed executable is missing." }
-          $app = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test" -Wait -PassThru
+          $app = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test" -PassThru
+          if (-not $app.WaitForExit(45000)) {
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            throw "App launch smoke test timed out."
+          }
+          $app.Refresh()
           if ($app.ExitCode -ne 0) { throw "App launch smoke test failed: $($app.ExitCode)" }
           $uninstaller = Join-Path $env:LOCALAPPDATA "Programs\VoiceTyper\unins000.exe"
           if (Test-Path $uninstaller) {

@@ -127,8 +127,8 @@ class VoiceTyperApp:
             self.signals.key_pressed.emit, self.signals.key_released.emit,
             self.signals.escape.emit, self.signals.key_captured.emit,
         )
-        self._warm_model()
         if not self.smoke_test:
+            self._warm_model()
             try:
                 self._write_autostart(bool(self.store.get("autostart", False)), persist=False)
             except OSError:
