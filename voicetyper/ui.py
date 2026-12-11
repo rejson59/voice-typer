@@ -3,19 +3,19 @@ from __future__ import annotations
 
 import math
 from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QPropertyAnimation, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
     QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-BG = "#17191d"
-PANEL = "#202328"
-EDGE = "#30343a"
-TEXT = "#e7e9ec"
-MUTED = "#9299a3"
-ACCENT = "#b5c5b7"
+BG = "#101722"
+PANEL = "#182332"
+EDGE = "#2b3b4d"
+TEXT = "#edf4fb"
+MUTED = "#96a9bf"
+ACCENT = "#79e0cc"
 
 
 def tray_icon() -> QIcon:
@@ -23,8 +23,12 @@ def tray_icon() -> QIcon:
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setBrush(QColor("#24282d"))
-    p.setPen(QPen(QColor("#454b53"), 2))
+    tile = QLinearGradient(4, 4, 60, 60)
+    tile.setColorAt(0.0, QColor("#24526a"))
+    tile.setColorAt(0.55, QColor("#283a58"))
+    tile.setColorAt(1.0, QColor("#463568"))
+    p.setBrush(tile)
+    p.setPen(QPen(QColor("#68b9c5"), 2))
     p.drawRoundedRect(3, 3, 58, 58, 18, 18)
     p.setPen(QPen(QColor("#d7ded8"), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
     p.drawRoundedRect(25, 15, 14, 24, 7, 7)
@@ -147,11 +151,15 @@ class Pill(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setBrush(QColor(24, 27, 31, 246))
-        p.setPen(QPen(QColor(65, 71, 78, 230), 1))
+        pill_gradient = QLinearGradient(0, 0, self.width(), self.height())
+        pill_gradient.setColorAt(0.0, QColor(25, 65, 79, 248))
+        pill_gradient.setColorAt(0.55, QColor(34, 47, 73, 248))
+        pill_gradient.setColorAt(1.0, QColor(58, 42, 80, 248))
+        p.setBrush(pill_gradient)
+        p.setPen(QPen(QColor(94, 152, 174, 230), 1))
         p.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2), 27, 27)
         cx, cy = 30, 29
-        color = QColor(184, 202, 188)
+        color = QColor(126, 226, 207)
         if self.state == "processing":
             p.setPen(QPen(QColor(190, 197, 207), 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(QRectF(cx - 9, cy - 9, 18, 18), int(self.phase * 40) * 16, 250 * 16)
@@ -228,21 +236,21 @@ class PreviewDialog(QDialog):
 
 def _dialog_style():
     return f"""
-        QDialog {{ background: {BG}; color: {TEXT}; }}
+        QDialog {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #101722, stop:0.56 #172638, stop:1 #241d37); color:{TEXT}; }}
         QLabel {{ color: {TEXT}; }}
-        QFrame#card {{ background: {PANEL}; border: 1px solid {EDGE}; border-radius: 11px; }}
-        QToolButton, QPushButton {{ background:#292d33; color:{TEXT}; border:1px solid {EDGE}; border-radius:9px; padding:6px; }}
-        QToolButton:hover, QPushButton:hover {{ background:#343941; }}
-        QToolButton:checked {{ background:#39423c; border-color:#687b6b; }}
-        QComboBox, QLineEdit, QPlainTextEdit {{ background:#202328; border:1px solid {EDGE}; border-radius:8px; padding:6px; color:{TEXT}; }}
+        QFrame#card {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #1d3040, stop:1 #24243b); border:1px solid {EDGE}; border-radius:13px; }}
+        QToolButton, QPushButton {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #29465a, stop:1 #30334f); color:{TEXT}; border:1px solid #3d5268; border-radius:10px; padding:6px; }}
+        QToolButton:hover, QPushButton:hover {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #306c78, stop:1 #514578); border-color:#6ab4bb; }}
+        QToolButton:checked {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #216e71, stop:1 #4f4b83); border-color:#70d4c4; color:#ffffff; }}
+        QComboBox, QLineEdit, QPlainTextEdit {{ background:#15212f; border:1px solid #334b60; border-radius:9px; padding:6px; color:{TEXT}; selection-background-color:#287c86; }}
         QScrollArea {{ border:0; background:transparent; }}
-        QProgressBar {{ border:0; border-radius:4px; background:#30343a; height:8px; }}
-        QProgressBar::chunk {{ background:#8fae97; border-radius:4px; }}
-        QSlider::groove:horizontal {{ height:4px; background:#3a3f46; }}
-        QSlider::handle:horizontal {{ background:#a8b9aa; width:12px; margin:-5px 0; border-radius:6px; }}
+        QProgressBar {{ border:0; border-radius:4px; background:#26374a; height:8px; }}
+        QProgressBar::chunk {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #54c9b6, stop:1 #8976ce); border-radius:4px; }}
+        QSlider::groove:horizontal {{ height:4px; background:#34465a; border-radius:2px; }}
+        QSlider::handle:horizontal {{ background:#80e0d0; border:1px solid #b5fff1; width:13px; margin:-5px 0; border-radius:7px; }}
         QCheckBox {{ color:{TEXT}; spacing:8px; }}
-        QCheckBox::indicator {{ width:32px; height:18px; border-radius:9px; background:#41464d; }}
-        QCheckBox::indicator:checked {{ background:#829486; }}
+        QCheckBox::indicator {{ width:32px; height:18px; border:1px solid #53667b; border-radius:9px; background:#263548; }}
+        QCheckBox::indicator:checked {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #42bfae, stop:1 #7766ba); border-color:#80e0d0; }}
     """
 
 
@@ -421,9 +429,11 @@ class SettingsWindow(QDialog):
         modelrow.addWidget(self._section_label("◌", "Model lokalny"))
         modelrow.addStretch()
         self.model_combo = QComboBox()
-        self.model_combo.addItem("tiny", "tiny")
-        self.model_combo.addItem("base", "base")
-        self.model_combo.setToolTip("tiny: szybciej · base: dokładniej")
+        self.model_combo.addItem("⚡ tiny", "tiny")
+        self.model_combo.addItem("✦ base", "base")
+        self.model_combo.setItemData(0, "Najszybszy model — najlepszy dla słabszego CPU", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(1, "Dokładniejsze rozpoznawanie, ale wolniejsze i większe", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setToolTip("tiny: szybciej · base: dokładniej, ale wolniej")
         self.model_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("model", self.model_combo.currentData()))
         modelrow.addWidget(self.model_combo)
         box.addLayout(modelrow)

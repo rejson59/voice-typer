@@ -41,7 +41,7 @@ def clean_transcript(text: str, code_mode: bool = False) -> str:
     # Spoken punctuation is a command at the end of a sentence or before an
     # explicit line break; leave it intact in normal running prose.
     for pattern, replacement in _PUNCTUATION:
-        text = pattern.sub(lambda m: replacement if _is_command_position(text, m.end()) else m.group(0), text)
+        text = pattern.sub(lambda m: replacement if _is_command_position(text, m.end(), replacement) else m.group(0), text)
 
     # Repair spaces around punctuation and normalize whitespace per line.
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n")]
@@ -92,6 +92,11 @@ def apply_format(text: str, mode: str = "plain") -> str:
     return text
 
 
-def _is_command_position(text: str, end: int) -> bool:
-    remainder = text[end:]
-    return not remainder.strip() or remainder.lstrip().startswith("\n")
+def _is_command_position(text: str, end: int, replacement: str) -> bool:
+    remainder = text[end:].lstrip()
+    if not remainder or remainder.startswith("\n"):
+        return True
+    if replacement == ",":
+        next_word = re.match(r"[\wąćęłńóśźż]+", remainder, re.IGNORECASE)
+        return bool(next_word and next_word.group(0).casefold() in {"i", "oraz", "ale", "lecz", "a", "więc"})
+    return False

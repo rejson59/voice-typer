@@ -15,9 +15,21 @@ DEFAULTS: dict[str, Any] = {
     "model": "tiny", "autostart": False, "history": [], "history_enabled": True,
     "history_retention_days": 30, "encrypt_history": False, "preview_before_paste": False,
     "live_preview": False, "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
-    "mic_gain": 1.0, "noise_gate": 0.006, "pill_preview": False, "pill_duration": 1.1,
+    "mic_gain": 1.0, "noise_gate": 0.002, "pill_preview": False, "pill_duration": 1.1,
     "onboarded": False, "release_channel": "preview",
 }
+
+
+def resolve_capture_options(settings: dict[str, Any], profile: dict[str, Any] | None = None) -> tuple[str, str]:
+    """The explicitly selected language is global; app profiles may only change formatting."""
+    profile = profile or {}
+    language = settings.get("language", "pl")
+    if language not in ("pl", "en", "auto"):
+        language = "pl"
+    format_mode = profile.get("format_mode", settings.get("format_mode", "plain"))
+    if format_mode not in ("plain", "bullets", "code"):
+        format_mode = settings.get("format_mode", "plain")
+    return language, format_mode
 
 
 def app_directory() -> Path:
@@ -90,7 +102,10 @@ class SettingsStore:
                 self.data[key] = {}
         self.data["history_retention_days"] = self._clamp_int(self.data.get("history_retention_days"), 30, 0, 365)
         self.data["mic_gain"] = self._clamp_float(self.data.get("mic_gain"), 1.0, 0.5, 3.0)
-        self.data["noise_gate"] = self._clamp_float(self.data.get("noise_gate"), 0.006, 0.0, 0.08)
+        gate = self._clamp_float(self.data.get("noise_gate"), 0.002, 0.0, 0.08)
+        if abs(gate - 0.006) < 1e-9:
+            gate = 0.002  # Replace the older aggressive default that clipped quiet syllables.
+        self.data["noise_gate"] = gate
         self.data["pill_duration"] = self._clamp_float(self.data.get("pill_duration"), 1.1, 0.3, 5.0)
         self._prune_history()
 

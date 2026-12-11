@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSy
 from . import __version__
 from .audio import AudioCapture
 from .clipboard import ClipboardPaster
-from .config import DEFAULTS, SettingsStore
+from .config import DEFAULTS, SettingsStore, resolve_capture_options
 from .hotkeys import GlobalHotkey
 from .postprocess import apply_customizations, apply_format, clean_transcript
 from .stt import SpeechEngine
@@ -287,8 +287,7 @@ class VoiceTyperApp:
         self._stop_microphone_test()
         self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
         profile = self._profile_for(self._last_app_key)
-        self._capture_language = profile.get("language", self.store.get("language", "pl"))
-        self._capture_format = profile.get("format_mode", self.store.get("format_mode", "plain"))
+        self._capture_language, self._capture_format = resolve_capture_options(self.store.data, profile)
         try:
             self._hide_timer.stop()
             settings = self.store.data
@@ -564,7 +563,6 @@ class VoiceTyperApp:
             return
         profiles = dict(self.store.get("profiles", {}))
         profiles[self._last_app_key] = {
-            "language": self.store.get("language", "pl"),
             "format_mode": self.store.get("format_mode", "plain"),
         }
         self.store.set("profiles", profiles)

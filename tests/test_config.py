@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voicetyper.config import SettingsStore
+from voicetyper.config import SettingsStore, resolve_capture_options
 
 
 class SettingsStoreTests(unittest.TestCase):
@@ -30,6 +30,23 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(store.get("mode"), "push_to_talk")
             self.assertEqual(store.get("language"), "pl")
             self.assertEqual(store.get("history"), [])
+
+    def test_previous_noise_gate_default_is_migrated_to_preserve_quiet_syllables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(json.dumps({"noise_gate": 0.006}), encoding="utf-8")
+            store = SettingsStore(path)
+            self.assertEqual(store.get("noise_gate"), 0.002)
+
+    def test_language_setting_cannot_be_overridden_by_an_old_app_profile(self):
+        self.assertEqual(resolve_capture_options(
+            {"language": "pl", "format_mode": "plain"},
+            {"language": "en", "format_mode": "bullets"},
+        ), ("pl", "bullets"))
+        self.assertEqual(resolve_capture_options(
+            {"language": "en", "format_mode": "code"},
+            {"language": "pl", "format_mode": "plain"},
+        ), ("en", "plain"))
 
     def test_history_can_be_disabled(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -53,14 +53,20 @@ class SpeechEngine:
         with self._lock:
             if self._model is None:
                 self.load()
+            prompts = {
+                "pl": "Polska transkrypcja dyktowanej wypowiedzi. Zachowaj polskie słowa, znaki diakrytyczne i naturalną interpunkcję; nie tłumacz.",
+                "en": "English transcription of the spoken words. Preserve natural punctuation and do not translate.",
+            }
+            prompt = prompts.get(language, "Transcribe exactly in the language spoken; preserve natural punctuation and do not translate.")
             segments, _info = self._model.transcribe(
                 audio,
                 language=language,
-                beam_size=1,
+                beam_size=3,
                 best_of=1,
                 temperature=0.0,
+                initial_prompt=prompt,
                 vad_filter=vad_filter,
-                vad_parameters={"min_silence_duration_ms": 350, "speech_pad_ms": 120},
+                vad_parameters={"min_silence_duration_ms": 350, "speech_pad_ms": 180},
                 condition_on_previous_text=False,
             )
             return " ".join(segment.text.strip() for segment in segments).strip()

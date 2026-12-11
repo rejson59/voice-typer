@@ -13,6 +13,9 @@ class TranscriptCleanupTests(unittest.TestCase):
     def test_punctuation_word_inside_sentence_is_preserved(self):
         self.assertEqual(clean_transcript("kropka leży na stole"), "Kropka leży na stole.")
 
+    def test_spoken_comma_before_conjunction_is_converted(self):
+        self.assertEqual(clean_transcript("Ala ma kota przecinek i psa kropka"), "Ala ma kota, i psa.")
+
     def test_spoken_line_break(self):
         self.assertEqual(clean_transcript("pierwsza część nowa linia druga część"), "Pierwsza część\nDruga część.")
 
