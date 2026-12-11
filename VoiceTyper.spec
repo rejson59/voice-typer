@@ -1,5 +1,5 @@
-# PyInstaller one-file build. Runtime dependencies and the default tiny model
-# are bundled so the target Windows computer needs no Python installation.
+# PyInstaller onedir build. Runtime dependencies and the default tiny model
+# are installed together so the target Windows computer needs no Python installation.
 from pathlib import Path
 import os
 import sys
@@ -126,12 +126,15 @@ a = Analysis(
     optimize=1,
 )
 pyz = PYZ(a.pure)
+# Install as an onedir bundle instead of extracting every launch into a random
+# %TEMP%\\_MEI... folder. That avoids Python DLL loading failures on systems
+# whose temp-directory policy, antivirus, or loader search path blocks a DLL's
+# dependencies; all native DLLs sit beside the app in the installed _internal dir.
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name="VoiceTyper",
     debug=False,
     bootloader_ignore_signals=False,
@@ -144,4 +147,12 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(project / "assets" / "voicetyper.ico"),
+)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name="VoiceTyper",
 )

@@ -42,9 +42,19 @@ jobs:
         shell: pwsh
         run: .\build.ps1 -Stage model
 
-      - name: Package standalone VoiceTyper.exe
+      - name: Package standalone VoiceTyper bundle
         shell: pwsh
         run: .\build.ps1 -Stage exe
+
+      - name: Verify Python and Microsoft runtime DLLs are installed beside the app
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $PWD "dist\VoiceTyper\_internal"
+          foreach ($dll in @("python311.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            $path = Join-Path $bundle $dll
+            if (-not (Test-Path $path)) { throw "Required bundled runtime DLL is missing: $path" }
+          }
+          Get-ChildItem $bundle -Filter "*.dll" | Measure-Object | Format-List
 
       - name: Sign application executable when a certificate is configured
         shell: pwsh
@@ -60,7 +70,7 @@ jobs:
           [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "Windows SDK SignTool not found." }
-          & $signtool.FullName sign /f $cert /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\VoiceTyper.exe
+          & $signtool.FullName sign /f $cert /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\VoiceTyper\VoiceTyper.exe
           if ($LASTEXITCODE -ne 0) { throw "Executable signing failed." }
           Remove-Item $cert -Force
 

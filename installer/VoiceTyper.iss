@@ -29,7 +29,7 @@ Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
 Name: "desktopicon"; Description: "Utwórz skrót na pulpicie"; GroupDescription: "Skróty:"; Flags: unchecked
 
 [Files]
-Source: "..\dist\VoiceTyper.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\VoiceTyper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; IconFilename: "{app}\VoiceTyper.exe"

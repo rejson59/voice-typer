@@ -103,7 +103,7 @@ if ($Stage -in @("all", "exe")) {
     if (-not (Test-Path $Python)) {
         throw "Brak środowiska kompilacyjnego. Uruchom najpierw: .\build.ps1 -Stage prepare"
     }
-    Write-Host "Budowanie VoiceTyper.exe (one-file, bez konsoli)..." -ForegroundColor Cyan
+    Write-Host "Budowanie VoiceTyper (onedir bundle, bez konsoli)..." -ForegroundColor Cyan
     Push-Location $Project
     try {
         & $Python -m PyInstaller --clean --noconfirm (Join-Path $Project "VoiceTyper.spec")
@@ -117,8 +117,8 @@ if ($Stage -in @("all", "exe")) {
 if ($Stage -eq "exe") { return }
 
 if ($Stage -in @("all", "installer")) {
-    $Output = Join-Path $Project "dist\VoiceTyper.exe"
-    if (-not (Test-Path $Output)) { throw "Brak dist\VoiceTyper.exe. Najpierw zbuduj aplikację." }
+    $Output = Join-Path $Project "dist\VoiceTyper\VoiceTyper.exe"
+    if (-not (Test-Path $Output)) { throw "Brak dist\VoiceTyper\VoiceTyper.exe. Najpierw zbuduj aplikację." }
     Write-Host "Budowanie instalatora z menu Start..." -ForegroundColor Cyan
     & $IsccPath (Join-Path $Project "installer\VoiceTyper.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup nie zbudował instalatora." }
