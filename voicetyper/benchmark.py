@@ -73,7 +73,7 @@ def format_benchmark_report(results: list[dict], audio_seconds: float, hardware:
         f"Długość próbki: {audio_seconds:.1f} s",
         "Audio nie jest zapisywane ani wysyłane.",
         "WER ignoruje interpunkcję, wielkość liter i różne zapisy tej samej liczby.",
-        "Dekodowanie: beam search 5 — może poprawić dobór słów kosztem czasu.",
+        "Dekodowanie: Large Turbo używa beam 1 dla szybkości; pozostałe modele beam 5.",
         "",
     ]
     successful = []
@@ -88,7 +88,7 @@ def format_benchmark_report(results: list[dict], audio_seconds: float, hardware:
         rtf = inference / audio_seconds if audio_seconds > 0 else 0.0
         lines.append(
             f"{name}: ładowanie/pobieranie {load:.1f} s; rozpoznawanie {inference:.1f} s; "
-            f"RTF {rtf:.2f}; WER {wer * 100:.1f}%"
+            f"RTF {rtf:.2f}; beam {result.get('beam_size', 5)}; WER {wer * 100:.1f}%"
         )
         successful.append(result)
         if include_transcripts and result.get("text"):

@@ -28,11 +28,12 @@ class ModelBenchmarkTests(unittest.TestCase):
     def test_report_can_exclude_transcripts(self):
         report = format_benchmark_report(
             [{"model": "base", "load_seconds": 2, "inference_seconds": 4,
-              "wer": 0.25, "text": "testowy tekst"}], 8, "Intel CPU, RAM 16 GB",
+              "beam_size": 5, "wer": 0.25, "text": "testowy tekst"}], 8, "Intel CPU, RAM 16 GB",
         )
         self.assertIn("WER 25.0%", report)
         self.assertNotIn("testowy tekst", report)
         self.assertIn("RTF 0.50", report)
+        self.assertIn("beam 5", report)
 
 
 if __name__ == "__main__":

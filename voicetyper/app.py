@@ -743,6 +743,7 @@ class VoiceTyperApp:
                         results.append({
                             "model": name, "load_seconds": load_seconds,
                             "inference_seconds": inference_seconds,
+                            "beam_size": candidate.beam_size,
                             "wer": word_error_rate(reference, text), "text": text,
                         })
                     except Exception as exc:

@@ -25,6 +25,14 @@ class SpeechEngineTests(unittest.TestCase):
         self.assertEqual(model.options["best_of"], 5)
         self.assertIn("do not translate", model.options["initial_prompt"])
 
+    def test_large_turbo_uses_fast_single_beam_decode(self):
+        engine = SpeechEngine("large-v3-turbo")
+        model = FakeModel()
+        engine._model = model
+        self.assertEqual(engine.transcribe([0.1, 0.0], language="pl"), "Dyktowanie działa.")
+        self.assertEqual(model.options["beam_size"], 1)
+        self.assertEqual(model.options["best_of"], 1)
+
     def test_unload_releases_the_active_model(self):
         engine = SpeechEngine("tiny")
         engine._model = FakeModel()

@@ -10,7 +10,9 @@ from pathlib import Path
 class SpeechEngine:
     def __init__(self, model_name: str = "tiny", cpu_threads: int | None = None):
         self.model_name = model_name
-        self.cpu_threads = cpu_threads or max(1, min(4, (os.cpu_count() or 2) - 1))
+        default_threads = min(8, os.cpu_count() or 2) if model_name == "large-v3-turbo" else max(1, min(4, (os.cpu_count() or 2) - 1))
+        self.cpu_threads = cpu_threads or default_threads
+        self.beam_size = 1 if model_name == "large-v3-turbo" else 5
         self._model = None
         self._lock = threading.RLock()
         self._error: Exception | None = None
@@ -69,8 +71,8 @@ class SpeechEngine:
                 language=language,
                 # Use the standard Whisper beam search rather than greedy decoding.
                 # This can improve word choice at the cost of extra CPU time.
-                beam_size=5,
-                best_of=5,
+                beam_size=self.beam_size,
+                best_of=self.beam_size,
                 temperature=0.0,
                 initial_prompt=prompt,
                 vad_filter=vad_filter,

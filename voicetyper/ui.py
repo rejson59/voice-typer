@@ -254,7 +254,8 @@ class PreviewDialog(QDialog):
 def _dialog_style():
     return f"""
         QDialog {{ background:{BG}; color:{TEXT}; font-size:13px; }}
-        QLabel {{ color:{TEXT}; font-size:13px; }}
+        QWidget {{ color:{TEXT}; background:transparent; }}
+        QLabel {{ color:{TEXT}; font-size:13px; background:transparent; }}
         QLabel#brandTitle {{ color:#111827; font-size:25px; font-weight:750; }}
         QLabel#brandSubtitle {{ color:{MUTED}; font-size:10px; font-weight:650; letter-spacing:1px; }}
         QLabel#sectionLabel {{ color:#334155; font-size:13px; font-weight:700; }}
@@ -269,7 +270,9 @@ def _dialog_style():
         QPushButton#navButton:checked {{ background:#e8f0ff; color:#1d4ed8; border-color:#ccdcff; }}
         QComboBox, QLineEdit, QPlainTextEdit {{ background:#ffffff; border:1px solid #cfd9e5; border-radius:9px; padding:8px; color:#1f2937; selection-background-color:#cfe0ff; min-height:20px; }}
         QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border:1px solid #6d9ff0; }}
+        QComboBox QAbstractItemView {{ background:#ffffff; color:#1f2937; border:1px solid #d6deea; selection-background-color:#e8f0ff; selection-color:#1746a2; outline:0; padding:4px; }}
         QScrollArea {{ border:0; background:transparent; }}
+        QScrollArea::viewport, QStackedWidget {{ background:transparent; }}
         QProgressBar {{ border:0; border-radius:4px; background:#e8edf4; height:9px; }}
         QProgressBar::chunk {{ background:{ACCENT}; border-radius:4px; }}
         QSlider::groove:horizontal {{ height:5px; background:#d8e0eb; border-radius:3px; }}
@@ -568,8 +571,11 @@ class SettingsWindow(QDialog):
         outer.setSpacing(12)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setStyleSheet("background: transparent;")
         body = QWidget()
+        body.setStyleSheet("background: transparent;")
         layout = QVBoxLayout(body)
         layout.setContentsMargins(1, 2, 10, 10)
         layout.setSpacing(12)
@@ -664,7 +670,7 @@ class SettingsWindow(QDialog):
         self.model_status_label.setObjectName("hint")
         self.model_status_label.setWordWrap(True)
         box.addWidget(self.model_status_label)
-        model_hint = QLabel("Large Turbo to mocniejsza lokalna próba jakości, ale wymaga pobrania i dużo RAM-u. Po wyborze poczekaj na zakończenie ładowania; ustawienie zapisze się dopiero po sukcesie, a w razie błędu zostanie poprzedni model.")
+        model_hint = QLabel("Large Turbo to mocniejsza lokalna próba jakości; używa szybszego dekodowania beam 1, ale nadal może być wolny na CPU. Wymaga pobrania i dużo RAM-u. Po wyborze poczekaj na zakończenie ładowania.")
         model_hint.setObjectName("hint")
         model_hint.setWordWrap(True)
         box.addWidget(model_hint)
@@ -717,8 +723,11 @@ class SettingsWindow(QDialog):
         layout.addLayout(tools)
         self.history_scroll = QScrollArea()
         self.history_scroll.setWidgetResizable(True)
+        self.history_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.history_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.history_scroll.viewport().setStyleSheet("background: transparent;")
         self.history_content = QWidget()
+        self.history_content.setStyleSheet("background: transparent;")
         self.history_rows = QVBoxLayout(self.history_content)
         self.history_rows.setContentsMargins(0, 0, 3, 0)
         self.history_rows.setSpacing(5)
@@ -751,8 +760,11 @@ class SettingsWindow(QDialog):
         layout.addWidget(card)
         self.phrase_scroll = QScrollArea()
         self.phrase_scroll.setWidgetResizable(True)
+        self.phrase_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.phrase_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.phrase_scroll.viewport().setStyleSheet("background: transparent;")
         self.phrase_content = QWidget()
+        self.phrase_content.setStyleSheet("background: transparent;")
         self.phrase_rows = QVBoxLayout(self.phrase_content)
         self.phrase_rows.setContentsMargins(0, 0, 3, 0)
         self.phrase_rows.setSpacing(5)
