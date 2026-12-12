@@ -18,12 +18,15 @@ class SpeechEngineTests(unittest.TestCase):
         engine = SpeechEngine("tiny")
         model = FakeModel()
         engine._model = model
-        self.assertEqual(engine.transcribe([0.1, 0.0], language=None, vad_filter=False), "Dyktowanie działa.")
+        self.assertEqual(engine.transcribe(
+            [0.1, 0.0], language=None, vad_filter=False, context_terms=["Małgorzata Żółć"]
+        ), "Dyktowanie działa.")
         self.assertIsNone(model.options["language"])
         self.assertFalse(model.options["vad_filter"])
-        self.assertEqual(model.options["beam_size"], 5)
-        self.assertEqual(model.options["best_of"], 5)
+        self.assertEqual(model.options["beam_size"], 1)
+        self.assertEqual(model.options["best_of"], 1)
         self.assertIn("do not translate", model.options["initial_prompt"])
+        self.assertIn("Małgorzata Żółć", model.options["initial_prompt"])
 
     def test_large_turbo_uses_fast_single_beam_decode(self):
         engine = SpeechEngine("large-v3-turbo")

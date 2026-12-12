@@ -12,7 +12,9 @@ class SpeechEngine:
         self.model_name = model_name
         default_threads = min(8, os.cpu_count() or 2) if model_name == "large-v3-turbo" else max(1, min(4, (os.cpu_count() or 2) - 1))
         self.cpu_threads = cpu_threads or default_threads
-        self.beam_size = 1 if model_name == "large-v3-turbo" else 5
+        # Tiny is used for fast live previews; Large Turbo already has strong
+        # capacity and uses greedy decoding to avoid spending CPU on extra beams.
+        self.beam_size = 1 if model_name in {"tiny", "large-v3-turbo"} else 5
         self._model = None
         self._lock = threading.RLock()
         self._error: Exception | None = None
@@ -55,7 +57,8 @@ class SpeechEngine:
             self._model = None
             self._error = None
 
-    def transcribe(self, audio, language: str | None = "pl", vad_filter: bool = True) -> str:
+    def transcribe(self, audio, language: str | None = "pl", vad_filter: bool = True,
+                   context_terms: list[str] | None = None) -> str:
         if audio is None or len(audio) == 0:
             return ""
         with self._lock:
@@ -66,6 +69,17 @@ class SpeechEngine:
                 "en": "English transcription of the spoken words. Preserve natural punctuation and do not translate.",
             }
             prompt = prompts.get(language, "Transcribe exactly in the language spoken; preserve natural punctuation and do not translate.")
+            terms = []
+            for term in context_terms or []:
+                term = " ".join(str(term).split())
+                if term and term.casefold() not in {item.casefold() for item in terms}:
+                    if sum(len(item) for item in terms) + len(term) > 180:
+                        break
+                    terms.append(term)
+                if len(terms) >= 12:
+                    break
+            if terms:
+                prompt += " Possible names and terms: " + ", ".join(terms) + "."
             segments, _info = self._model.transcribe(
                 audio,
                 language=language,

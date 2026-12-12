@@ -75,6 +75,7 @@ class VoiceTyperApp:
         self.store = SettingsStore()
         self.signals = Signals()
         self.engine = SpeechEngine(self.store.get("model", "tiny"))
+        self.preview_engine: SpeechEngine | None = None
         self.audio: AudioCapture | None = None
         self.test_audio: AudioCapture | None = None
         self.paster = ClipboardPaster()
@@ -121,7 +122,7 @@ class VoiceTyperApp:
         self._undo_timer.setSingleShot(True)
         self._undo_timer.timeout.connect(self._expire_undo)
         self._partial_timer = QTimer()
-        self._partial_timer.setInterval(6000)
+        self._partial_timer.setInterval(3000)
         self._partial_timer.timeout.connect(self._make_partial_preview)
         self._benchmark_record_timer = QTimer()
         self._benchmark_record_timer.setInterval(1000)
@@ -424,20 +425,46 @@ class VoiceTyperApp:
         self.pill.set_state("processing")
         language = self._capture_language
         engine = self.engine
-        threading.Thread(target=self._transcribe, args=(engine, samples, language), daemon=True).start()
+        context_terms = self._speech_context_terms()
+        threading.Thread(
+            target=self._transcribe, args=(engine, samples, language, context_terms), daemon=True
+        ).start()
+
+    def _speech_context_terms(self):
+        """Return the user's preferred spellings for local ASR context."""
+        terms = []
+        for mapping in (self.store.get("dictionary", {}), self.store.get("replacements", {})):
+            for target in mapping.values():
+                value = " ".join(str(target).split())
+                if value and value.casefold() not in {term.casefold() for term in terms}:
+                    terms.append(value)
+        return terms[:12]
 
     def _make_partial_preview(self):
         if self.state != "recording" or self.audio is None or not self._partial_busy.acquire(blocking=False):
             return
-        samples = self.audio.snapshot_tail(9.0)
+        samples = self.audio.snapshot_tail(8.0)
         if len(samples) < 16000 * 2:
             self._partial_busy.release()
             return
-        engine = self.engine
         language = self._capture_language
+        context_terms = self._speech_context_terms()
+        if self.engine.model_name == "tiny":
+            preview_engine = self.engine
+        else:
+            if self.preview_engine is None:
+                self.preview_engine = SpeechEngine("tiny")
+            preview_engine = self.preview_engine
+
         def worker():
             try:
-                text = engine.transcribe(samples, None if language == "auto" else language)
+                # A tiny int8 model supplies quick interim text; the selected model
+                # still performs the final transcript after recording stops.
+                preview_engine.load()
+                text = preview_engine.transcribe(
+                    samples, None if language == "auto" else language,
+                    context_terms=context_terms,
+                )
                 self.signals.partial_text.emit(text)
             except Exception:
                 pass
@@ -449,9 +476,14 @@ class VoiceTyperApp:
         if self.state == "recording" and raw.strip():
             self.pill.set_preview_text(clean_transcript(raw)[:120])
 
-    def _transcribe(self, engine, samples, language):
+    def _transcribe(self, engine, samples, language, context_terms=None):
         try:
-            text = engine.transcribe(samples, None if language == "auto" else language)
+            # Do not let a preview decode compete with the final recognition pass.
+            with self._partial_busy:
+                text = engine.transcribe(
+                    samples, None if language == "auto" else language,
+                    context_terms=context_terms,
+                )
             self.signals.transcript.emit(text, "")
         except Exception as exc:
             self.signals.transcript.emit("", str(exc))
@@ -718,6 +750,7 @@ class VoiceTyperApp:
                 if answer != QMessageBox.StandardButton.Yes:
                     return
         samples = self._benchmark_samples.copy()
+        context_terms = self._speech_context_terms()
         selected_model = self.engine.model_name
         self.state = "benchmarking"
         self._benchmark_dialog.set_running(True)
@@ -737,7 +770,9 @@ class VoiceTyperApp:
                         load_seconds = time.perf_counter() - load_started
                         self.signals.benchmark_progress.emit(f"{name}: rozpoznaję tę samą próbkę…")
                         inference_started = time.perf_counter()
-                        raw = candidate.transcribe(samples, language="pl", vad_filter=True)
+                        raw = candidate.transcribe(
+                            samples, language="pl", vad_filter=True, context_terms=context_terms
+                        )
                         inference_seconds = time.perf_counter() - inference_started
                         text = clean_transcript(raw)
                         results.append({
