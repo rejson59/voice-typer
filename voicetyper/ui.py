@@ -182,9 +182,12 @@ class Pill(QWidget):
             p.drawLine(cx - 7, cy, cx - 2, cy + 5)
             p.drawLine(cx - 2, cy + 5, cx + 8, cy - 6)
         elif self.state == "error":
-            p.setPen(QPen(QColor("#d19a93"), 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawLine(cx - 5, cy - 5, cx + 5, cy + 5)
-            p.drawLine(cx + 5, cy - 5, cx - 5, cy + 5)
+            p.setPen(QPen(QColor("#ffb4a9"), 2.2))
+            p.setBrush(QColor(112, 42, 43, 220))
+            p.drawEllipse(QRectF(cx - 10, cy - 10, 20, 20))
+            p.setPen(QColor("#fff1ed"))
+            p.setFont(QFont(p.font().family(), 12, QFont.Weight.Bold))
+            p.drawText(QRectF(cx - 7, cy - 9, 14, 18), Qt.AlignmentFlag.AlignCenter, "!")
         else:
             p.setPen(QPen(color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawRoundedRect(QRectF(cx - 4.5, cy - 11, 9, 18), 5, 5)
@@ -654,6 +657,10 @@ class SettingsWindow(QDialog):
         self.model_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("model", self.model_combo.currentData()))
         modelrow.addWidget(self.model_combo)
         box.addLayout(modelrow)
+        self.model_status_label = QLabel("Sprawdzam stan modelu…")
+        self.model_status_label.setObjectName("hint")
+        self.model_status_label.setWordWrap(True)
+        box.addWidget(self.model_status_label)
         model_hint = QLabel("Large Turbo to mocniejsza lokalna próba jakości, ale wymaga pobrania i dużo RAM-u. Po wyborze poczekaj na zakończenie ładowania; ustawienie zapisze się dopiero po sukcesie, a w razie błędu zostanie poprzedni model.")
         model_hint.setObjectName("hint")
         model_hint.setWordWrap(True)
@@ -977,7 +984,14 @@ class SettingsWindow(QDialog):
     def set_model_status(self, ready, error=False):
         self._model_ready = ready
         self.status_button.setText("●" if ready else ("!" if error else "◌"))
-        self.status_button.setToolTip("Model gotowy" if ready else ("Błąd modelu — kliknij, aby sprawdzić" if error else "Ładowanie modelu w tle"))
+        self.status_button.setToolTip("Model gotowy" if ready else ("Błąd modelu — kliknij, aby ponowić" if error else "Ładowanie modelu w tle"))
+        if hasattr(self, "model_status_label"):
+            if ready:
+                self.model_status_label.setText("✓  Model gotowy do dyktowania")
+            elif error:
+                self.model_status_label.setText("!  Model nie jest gotowy — kliknij kółko u góry, aby ponowić ładowanie")
+            else:
+                self.model_status_label.setText("◌  Pobieranie lub ładowanie modelu… poczekaj przed dyktowaniem")
 
     def set_update_available(self, available):
         self.update_button.setText("⬆●" if available else "⬆")

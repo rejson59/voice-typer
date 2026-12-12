@@ -1042,7 +1042,7 @@ class VoiceTyperApp:
 
     def _show_error(self, message: str):
         self.state = "idle"
-        self.pill.set_preview_text("")
+        self.pill.set_preview_text("Błąd")
         self.pill.set_state("error")
         self.pill.reveal()
         self._hide_timer.start(1700)
