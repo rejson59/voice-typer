@@ -828,7 +828,18 @@ class VoiceTyperApp:
         if error:
             self.settings._load_settings(self.store.data)
             self.settings.set_model_status(self.engine.ready, not self.engine.ready)
-            self._show_error("Nie udało się załadować modelu.")
+            message = (
+                f"Nie udało się uruchomić modelu {name}; pozostawiono poprzedni model.\n\n"
+                f"Szczegóły: {error[:1200]}"
+            )
+            if self.settings.isVisible():
+                QMessageBox.warning(self.settings, "Nie udało się zmienić modelu", message)
+            else:
+                self._tray.showMessage(
+                    "VoiceTyper — zmiana modelu nieudana", message,
+                    QSystemTrayIcon.MessageIcon.Warning, 12000,
+                )
+            self._show_error(f"Nie udało się załadować {name}; poprzedni model został przywrócony.")
             return
         self.engine = engine
         self.store.set("model", name)

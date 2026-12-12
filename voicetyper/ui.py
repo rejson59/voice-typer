@@ -654,7 +654,7 @@ class SettingsWindow(QDialog):
         self.model_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("model", self.model_combo.currentData()))
         modelrow.addWidget(self.model_combo)
         box.addLayout(modelrow)
-        model_hint = QLabel("Do zwykłego użycia wybierz Small. Large Turbo to mocniejsza lokalna próba jakości; wymaga dużego pobrania i może potrzebować więcej RAM-u niż jest wolne.")
+        model_hint = QLabel("Large Turbo to mocniejsza lokalna próba jakości, ale wymaga pobrania i dużo RAM-u. Po wyborze poczekaj na zakończenie ładowania; ustawienie zapisze się dopiero po sukcesie, a w razie błędu zostanie poprzedni model.")
         model_hint.setObjectName("hint")
         model_hint.setWordWrap(True)
         box.addWidget(model_hint)
