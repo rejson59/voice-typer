@@ -10,12 +10,12 @@ from PySide6.QtWidgets import (
     QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-BG = "#101722"
-PANEL = "#182332"
-EDGE = "#2b3b4d"
-TEXT = "#edf4fb"
-MUTED = "#96a9bf"
-ACCENT = "#79e0cc"
+BG = "#f4f7fb"
+PANEL = "#ffffff"
+EDGE = "#e2e8f0"
+TEXT = "#172033"
+MUTED = "#64748b"
+ACCENT = "#2563eb"
 
 
 def tray_icon() -> QIcon:
@@ -253,28 +253,31 @@ class PreviewDialog(QDialog):
 
 def _dialog_style():
     return f"""
-        QDialog {{ background:#101720; color:{TEXT}; font-size:13px; }}
+        QDialog {{ background:{BG}; color:{TEXT}; font-size:13px; }}
         QLabel {{ color:{TEXT}; font-size:13px; }}
-        QLabel#brandTitle {{ color:#f3f7fb; font-size:23px; font-weight:750; }}
-        QLabel#brandSubtitle {{ color:#91a5ba; font-size:10px; font-weight:650; letter-spacing:1px; }}
-        QLabel#sectionLabel {{ color:#b8c8d8; font-size:13px; font-weight:650; }}
-        QLabel#hint {{ color:#9aafc2; font-size:11px; }}
-        QFrame#card {{ background:#182431; border:1px solid #2b3d4e; border-radius:15px; }}
-        QToolButton, QPushButton {{ background:#223243; color:{TEXT}; border:1px solid #344b60; border-radius:11px; padding:8px 10px; }}
-        QToolButton:hover, QPushButton:hover {{ background:#2a4558; border-color:#5da8ad; }}
-        QToolButton:checked {{ background:#165d60; border-color:#66d4c1; color:#ffffff; }}
-        QPushButton#navButton {{ background:transparent; color:#9fb1c4; border:1px solid transparent; border-radius:10px; padding:9px 12px; font-size:13px; font-weight:600; }}
-        QPushButton#navButton:hover {{ background:#1c2b39; color:#e7f1f7; }}
-        QPushButton#navButton:checked {{ background:#1a3a43; color:#9ff0df; border-color:#2e6f70; }}
-        QComboBox, QLineEdit, QPlainTextEdit {{ background:#111c27; border:1px solid #344b60; border-radius:9px; padding:8px; color:{TEXT}; selection-background-color:#287c86; min-height:20px; }}
+        QLabel#brandTitle {{ color:#111827; font-size:25px; font-weight:750; }}
+        QLabel#brandSubtitle {{ color:{MUTED}; font-size:10px; font-weight:650; letter-spacing:1px; }}
+        QLabel#sectionLabel {{ color:#334155; font-size:13px; font-weight:700; }}
+        QLabel#hint {{ color:{MUTED}; font-size:11px; }}
+        QFrame#card {{ background:{PANEL}; border:1px solid {EDGE}; border-radius:16px; }}
+        QToolButton, QPushButton {{ background:#ffffff; color:#233047; border:1px solid #d7e0ea; border-radius:10px; padding:8px 11px; }}
+        QToolButton:hover, QPushButton:hover {{ background:#f1f6fd; border-color:#9bbcf4; }}
+        QToolButton:pressed, QPushButton:pressed {{ background:#e8f0fc; }}
+        QToolButton:checked {{ background:#eaf1ff; border-color:#91b5f5; color:#1746a2; }}
+        QPushButton#navButton {{ background:transparent; color:#596579; border:1px solid transparent; border-radius:10px; padding:10px 12px; font-size:13px; font-weight:650; }}
+        QPushButton#navButton:hover {{ background:#eaf0f8; color:#24344d; }}
+        QPushButton#navButton:checked {{ background:#e8f0ff; color:#1d4ed8; border-color:#ccdcff; }}
+        QComboBox, QLineEdit, QPlainTextEdit {{ background:#ffffff; border:1px solid #cfd9e5; border-radius:9px; padding:8px; color:#1f2937; selection-background-color:#cfe0ff; min-height:20px; }}
+        QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border:1px solid #6d9ff0; }}
         QScrollArea {{ border:0; background:transparent; }}
-        QProgressBar {{ border:0; border-radius:4px; background:#26374a; height:9px; }}
-        QProgressBar::chunk {{ background:#59cbb8; border-radius:4px; }}
-        QSlider::groove:horizontal {{ height:5px; background:#34465a; border-radius:3px; }}
-        QSlider::handle:horizontal {{ background:#80e0d0; border:1px solid #b5fff1; width:15px; margin:-6px 0; border-radius:8px; }}
+        QProgressBar {{ border:0; border-radius:4px; background:#e8edf4; height:9px; }}
+        QProgressBar::chunk {{ background:{ACCENT}; border-radius:4px; }}
+        QSlider::groove:horizontal {{ height:5px; background:#d8e0eb; border-radius:3px; }}
+        QSlider::handle:horizontal {{ background:#ffffff; border:2px solid {ACCENT}; width:15px; margin:-6px 0; border-radius:8px; }}
         QCheckBox {{ color:{TEXT}; spacing:9px; font-size:13px; }}
-        QCheckBox::indicator {{ width:36px; height:20px; border:1px solid #53667b; border-radius:10px; background:#263548; }}
-        QCheckBox::indicator:checked {{ background:#39a995; border-color:#80e0d0; }}
+        QCheckBox::indicator {{ width:36px; height:20px; border:1px solid #bdc9d8; border-radius:10px; background:#e8edf4; }}
+        QCheckBox::indicator:checked {{ background:{ACCENT}; border-color:{ACCENT}; }}
+        QCheckBox::indicator:hover {{ border-color:#7da6e8; }}
     """
 
 
