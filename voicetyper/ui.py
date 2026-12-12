@@ -325,13 +325,15 @@ class ModelBenchmarkDialog(QDialog):
         models = QHBoxLayout()
         models.addWidget(QLabel("Modele:"))
         self.model_checks = {}
-        for name, label in (("tiny", "Tiny · szybki"), ("base", "Base · balans"), ("small", "Small · dokładniejszy")):
+        for name, label in (("tiny", "Tiny · szybki"), ("base", "Base · balans"),
+                            ("small", "Small · dokładniejszy"),
+                            ("large-v3-turbo", "Large Turbo · mocniejszy, duży")):
             check = QCheckBox(label)
             check.setChecked(name in ("tiny", "base", "small"))
             self.model_checks[name] = check
             models.addWidget(check)
         box.addLayout(models)
-        model_note = QLabel("Testy działają po kolei, nie naraz. Small może zająć więcej pamięci i czasu.")
+        model_note = QLabel("Testy działają po kolei. Large Turbo pobiera kilka GB i może wymagać zamknięcia innych programów; raportuje się tylko wynik testu, audio zostaje lokalnie.")
         model_note.setObjectName("hint")
         model_note.setWordWrap(True)
         box.addWidget(model_note)
@@ -643,14 +645,16 @@ class SettingsWindow(QDialog):
         self.model_combo.addItem("⚡ Tiny · najszybszy", "tiny")
         self.model_combo.addItem("Base · zrównoważony", "base")
         self.model_combo.addItem("✦ Small · dokładniejszy", "small")
+        self.model_combo.addItem("★ Large Turbo · najwyższa dokładność", "large-v3-turbo")
         self.model_combo.setItemData(0, "Najszybszy model — dla słabszego komputera", Qt.ItemDataRole.ToolTipRole)
         self.model_combo.setItemData(1, "Większa dokładność kosztem czasu", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(2, "Najlepsza dokładność z dostępnych modeli; większe pobranie i wolniejsza praca", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setToolTip("Small: lepsze rozpoznawanie polskich słów, ale wymaga pobrania i wolniejszego CPU")
+        self.model_combo.setItemData(2, "Dobry kompromis szybkości i dokładności", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(3, "Znacznie większy model wielojęzyczny; pierwsze pobranie i wysokie zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setToolTip("Large Turbo: największy z dostępnych modeli, wymaga dużo RAM-u i dłuższego pobrania")
         self.model_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("model", self.model_combo.currentData()))
         modelrow.addWidget(self.model_combo)
         box.addLayout(modelrow)
-        model_hint = QLabel("Masz problem z przekręcanymi słowami? Wypróbuj Small. Przy pierwszym wyborze pobierze dodatkowy model.")
+        model_hint = QLabel("Do zwykłego użycia wybierz Small. Large Turbo to mocniejsza lokalna próba jakości; wymaga dużego pobrania i może potrzebować więcej RAM-u niż jest wolne.")
         model_hint.setObjectName("hint")
         model_hint.setWordWrap(True)
         box.addWidget(model_hint)

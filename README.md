@@ -14,13 +14,13 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Przy uruchamianiu z Pythona pierwszy start pobiera model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Instalator z sekcji poniżej zawiera model `tiny` i działa offline. W ustawieniach można wybrać `tiny`, `base` albo dokładniejszy `small`; model `small` wymaga dodatkowego pobrania i wolniejszego CPU. Domyślne `tiny` jest najszybsze na słabszym komputerze.
+Przy uruchamianiu z Pythona pierwszy start pobiera model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Instalator z sekcji poniżej zawiera model `tiny` i działa offline. W ustawieniach można wybrać `tiny`, `base`, `small` albo opcjonalny `large-v3-turbo`. `small` i `large-v3-turbo` wymagają dodatkowego pobrania; Turbo jest dużo większy, zużywa więcej pamięci i przed załadowaniem wyświetla ostrzeżenie, gdy wolnego RAM-u jest mało. Domyślne `tiny` jest najszybsze na słabszym komputerze.
 
 Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby otworzyć przeprojektowane ustawienia z czytelnymi zakładkami i sekcjami. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie. W trybie przełączania naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć; pozycja zapisuje się automatycznie.
 
 ## Funkcje
 
-- PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny`, `base` lub dokładniejszego `small`.
+- PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny`, `base`, `small` lub dużego wielojęzycznego `large-v3-turbo`.
 - Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i prosty filtr ciszy; pozycjonowanie pigułki korzysta z caret Win32 lub UI Automation dla edytorów przeglądarkowych.
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.

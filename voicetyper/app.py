@@ -698,15 +698,25 @@ class VoiceTyperApp:
             self._benchmark_dialog.set_status("Bieżący model nie jest gotowy; ponów próbę po jego załadowaniu.")
             return
         _total_ram, available_ram = self._physical_memory_gb()
-        if "small" in models and available_ram is not None and available_ram < 2.5:
-            answer = QMessageBox.question(
-                self._benchmark_dialog, "Mało wolnej pamięci",
-                f"Windows zgłasza tylko {available_ram:.1f} GB wolnego RAM-u. Test modelu Small może spowolnić komputer. Kontynuować?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        if available_ram is not None:
+            large_selected = "large-v3-turbo" in models
+            small_selected = "small" in models
+            if large_selected and available_ram < 5.0:
+                warning = (f"Dostępne jest {available_ram:.1f} GB RAM-u, a Large Turbo może wymagać kilku GB więcej. "
+                           "Test może mocno spowolnić komputer lub zakończyć się błędem pamięci. Kontynuować?")
+            elif small_selected and available_ram < 2.5:
+                warning = (f"Windows zgłasza tylko {available_ram:.1f} GB wolnego RAM-u. "
+                           "Test modelu Small może spowolnić komputer. Kontynuować?")
+            else:
+                warning = ""
+            if warning:
+                answer = QMessageBox.question(
+                    self._benchmark_dialog, "Mało wolnej pamięci", warning,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
         samples = self._benchmark_samples.copy()
         selected_model = self.engine.model_name
         self.state = "benchmarking"
@@ -779,20 +789,42 @@ class VoiceTyperApp:
             self.settings._load_settings(self.store.data)
             self._show_error("Zmień model po zakończeniu dyktowania.")
             return
+        if name == "large-v3-turbo":
+            _total_ram, available_ram = self._physical_memory_gb()
+            if available_ram is not None and available_ram < 5.0:
+                answer = QMessageBox.question(
+                    self.settings, "Duży model lokalny",
+                    f"Dostępne jest tylko {available_ram:.1f} GB RAM-u. Large Turbo może wymagać kilku GB więcej i spowolnić lub zatrzymać system. Pobiera się tylko po wybraniu. Kontynuować?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.settings._load_settings(self.store.data)
+                    return
         if name == self.engine.model_name and self.engine.ready:
             self.store.set("model", name)
             return
         self.settings.set_model_status(False, False)
+        self.state = "loading_model"
+        previous_engine = self.engine
         candidate = SpeechEngine(name)
         def worker():
             try:
+                # Avoid holding both sets of weights in RAM while switching to a large model.
+                previous_engine.unload()
                 candidate.load()
                 self.signals.model_switched.emit(candidate, name, "")
             except Exception as exc:
-                self.signals.model_switched.emit(candidate, name, str(exc))
+                error = str(exc)
+                try:
+                    previous_engine.load()
+                except Exception as restore_exc:
+                    error += f"; nie udało się przywrócić poprzedniego modelu: {restore_exc}"
+                self.signals.model_switched.emit(candidate, name, error)
         threading.Thread(target=worker, name="VoiceTyper-model-switch", daemon=True).start()
 
     def _model_switched(self, engine, name, error):
+        self.state = "idle"
         if error:
             self.settings._load_settings(self.store.data)
             self.settings.set_model_status(self.engine.ready, not self.engine.ready)
