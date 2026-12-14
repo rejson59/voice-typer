@@ -1,5 +1,7 @@
 #define AppName "VoiceTyper"
-#define AppVersion "1.0.0"
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
 #define AppPublisher "VoiceTyper"
 
 [Setup]
@@ -7,6 +9,9 @@ AppId={{A7C231D8-96CE-4E57-8D14-7C0C39D58711}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
+AppMutex=Local\VoiceTyper.Singleton.v1
+CloseApplications=yes
+RestartApplications=no
 DefaultDirName={localappdata}\Programs\VoiceTyper
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -39,11 +44,8 @@ Name: "{autodesktop}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; Tasks: deskt
 [Run]
 Filename: "{app}\VoiceTyper.exe"; Description: "Uruchom VoiceTyper"; Flags: postinstall nowait skipifsilent
 
-[UninstallRun]
-Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v VoiceTyper /f"; Flags: runhidden; RunOnceId: "RemoveVoiceTyperAutostart"
-
 [Code]
-function InitializeSetup(): Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   UninstallString: String;
   UninstallKey: String;
@@ -51,7 +53,7 @@ var
   UserConfig: String;
   ResultCode: Integer;
 begin
-  Result := True;
+  Result := '';
   UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A7C231D8-96CE-4E57-8D14-7C0C39D58711}_is1';
   if RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString) then begin
     UninstallString := RemoveQuotes(UninstallString);
@@ -60,15 +62,20 @@ begin
       UserConfig := ExpandConstant('{localappdata}\VoiceTyper\config.json');
       if FileExists(LegacyConfig) and not FileExists(UserConfig) then begin
         if not ForceDirectories(ExtractFileDir(UserConfig)) or not FileCopy(LegacyConfig, UserConfig, False) then begin
-          MsgBox('Nie udało się zabezpieczyć zapisanych ustawień. Instalacja została przerwana, aby ich nie utracić.', mbError, MB_OK);
-          Result := False;
+          Result := 'Nie udało się zabezpieczyć zapisanych ustawień. Instalacja została przerwana, aby ich nie utracić.';
           Exit;
         end;
       end;
-      if not Exec(UninstallString, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
-        MsgBox('Nie udało się usunąć poprzedniej wersji VoiceTyper. Zamknij aplikację i spróbuj ponownie.', mbError, MB_OK);
-        Result := False;
+      if not Exec(UninstallString, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /UPGRADE=1', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
+        Result := 'Nie udało się usunąć poprzedniej wersji VoiceTyper. Zamknij aplikację i spróbuj ponownie.';
       end;
     end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and (ExpandConstant('{param:UPGRADE|0}') <> '1') then begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VoiceTyper');
   end;
 end;

@@ -18,12 +18,15 @@ SPEC.loader.exec_module(msix)
 
 
 class MsixStagingTests(unittest.TestCase):
-    def test_manifest_and_assets_are_generated(self):
+    def test_manifest_and_onedir_bundle_are_staged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "dist").mkdir()
+            bundle = root / "dist" / "VoiceTyper"
+            internal = bundle / "_internal"
+            internal.mkdir(parents=True)
             (root / "assets").mkdir()
-            (root / "dist" / "VoiceTyper.exe").write_bytes(b"sample exe")
+            (bundle / "VoiceTyper.exe").write_bytes(b"sample exe")
+            (internal / "python311.dll").write_bytes(b"sample dll")
             Image.new("RGBA", (64, 64), (35, 40, 45, 255)).save(root / "assets" / "voicetyper.ico")
             with patch.object(msix, "ROOT", root), patch.object(msix, "STAGING", root / "dist" / "msix"):
                 manifest = msix.build("CN=VoiceTyper Test", 73)
@@ -44,6 +47,19 @@ class MsixStagingTests(unittest.TestCase):
                 self.assertEqual(xml.find("a:Capabilities/a:DeviceCapability", namespaces).attrib["Name"], "microphone")
                 self.assertTrue((root / "dist" / "msix" / "Assets" / "StoreLogo.png").is_file())
                 self.assertTrue((root / "dist" / "msix" / "VoiceTyper.exe").is_file())
+                self.assertTrue((root / "dist" / "msix" / "_internal" / "python311.dll").is_file())
+
+    def test_missing_internal_dir_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "dist" / "VoiceTyper"
+            bundle.mkdir(parents=True)
+            (root / "assets").mkdir()
+            (bundle / "VoiceTyper.exe").write_bytes(b"sample exe")
+            Image.new("RGBA", (64, 64), (35, 40, 45, 255)).save(root / "assets" / "voicetyper.ico")
+            with patch.object(msix, "ROOT", root), patch.object(msix, "STAGING", root / "dist" / "msix"):
+                with self.assertRaises(FileNotFoundError):
+                    msix.build("CN=VoiceTyper Test", 73)
 
     def test_publisher_and_version_are_validated(self):
         with self.assertRaises(ValueError):

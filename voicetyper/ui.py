@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import math
 from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QPropertyAnimation, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+    QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
     QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -66,8 +66,8 @@ class Pill(QWidget):
         self._drag = self._anim = self._fade = self._rest_position = None
         self._dismissing = False
         self._timer = QTimer(self)
+        self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
-        self._timer.start(33)
         self.setWindowOpacity(0.0)
         if initial_position and len(initial_position) == 2:
             self.move(int(initial_position[0]), int(initial_position[1]))
@@ -114,9 +114,13 @@ class Pill(QWidget):
         if self.isVisible():
             if self._dismissing:
                 self._dismissing = False
-                if self._anim: self._anim.stop()
-                if self._fade: self._fade.stop()
+                if self._anim:
+                    self._anim.stop()
+                if self._fade:
+                    self._fade.stop()
                 self.setWindowOpacity(1.0)
+            if not self._timer.isActive():
+                self._timer.start()
             if preferred:
                 self.move(target)
             return
@@ -124,6 +128,8 @@ class Pill(QWidget):
         self._dismissing = False
         self.move(target.x(), target.y() + 24)
         self.setWindowOpacity(0.0)
+        if not self._timer.isActive():
+            self._timer.start()
         self.show()
         self.raise_()
         self._anim = QPropertyAnimation(self, b"pos", self)
@@ -158,53 +164,60 @@ class Pill(QWidget):
     def _finish_dismiss(self):
         if self._dismissing:
             self._dismissing = False
+            self._timer.stop()
             self.hide()
             if self._rest_position:
                 self.move(self._rest_position)
 
+    def hideEvent(self, event):
+        self._timer.stop()
+        super().hideEvent(event)
+
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pill_gradient = QLinearGradient(0, 0, self.width(), self.height())
-        pill_gradient.setColorAt(0.0, QColor(25, 65, 79, 248))
-        pill_gradient.setColorAt(0.55, QColor(34, 47, 73, 248))
-        pill_gradient.setColorAt(1.0, QColor(58, 42, 80, 248))
-        p.setBrush(pill_gradient)
-        p.setPen(QPen(QColor(94, 152, 174, 230), 1))
-        p.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2), 27, 27)
-        cx, cy = 30, 29
-        color = QColor(126, 226, 207)
-        if self.state == "processing":
-            p.setPen(QPen(QColor(190, 197, 207), 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawArc(QRectF(cx - 9, cy - 9, 18, 18), int(self.phase * 40) * 16, 250 * 16)
-        elif self.state == "done":
-            p.setPen(QPen(color, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawLine(cx - 7, cy, cx - 2, cy + 5)
-            p.drawLine(cx - 2, cy + 5, cx + 8, cy - 6)
-        elif self.state == "error":
-            p.setPen(QPen(QColor("#ffb4a9"), 2.2))
-            p.setBrush(QColor(112, 42, 43, 220))
-            p.drawEllipse(QRectF(cx - 10, cy - 10, 20, 20))
-            p.setPen(QColor("#fff1ed"))
-            p.setFont(QFont(p.font().family(), 12, QFont.Weight.Bold))
-            p.drawText(QRectF(cx - 7, cy - 9, 14, 18), Qt.AlignmentFlag.AlignCenter, "!")
-        else:
-            p.setPen(QPen(color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawRoundedRect(QRectF(cx - 4.5, cy - 11, 9, 18), 5, 5)
-            p.drawArc(QRectF(cx - 9, cy - 3, 18, 17), 180 * 16, 180 * 16)
-            p.drawLine(cx, cy + 14, cx, cy + 18)
-            p.drawLine(cx - 5, cy + 18, cx + 5, cy + 18)
-            for i in range(5):
-                h = 2 + (self.level * 10 + abs(math.sin(self.phase + i * .9)) * 2.7)
-                p.setPen(QPen(QColor(153, 170, 157, 150 + int(90 * i / 5)), 3,
-                              Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawLine(83 + i * 10, int(29 - h), 83 + i * 10, int(29 + h))
-        if self.preview_text:
-            p.setPen(QColor("#c8d0ca"))
-            rect = QRectF(132, 8, self.width() - 145, self.height() - 16)
-            snippet = QFontMetrics(p.font()).elidedText(self.preview_text, Qt.TextElideMode.ElideRight, int(rect.width()))
-            p.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, snippet)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            pill_gradient = QLinearGradient(0, 0, self.width(), self.height())
+            pill_gradient.setColorAt(0.0, QColor(25, 65, 79, 248))
+            pill_gradient.setColorAt(0.55, QColor(34, 47, 73, 248))
+            pill_gradient.setColorAt(1.0, QColor(58, 42, 80, 248))
+            p.setBrush(pill_gradient)
+            p.setPen(QPen(QColor(94, 152, 174, 230), 1))
+            p.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2), 27, 27)
+            cx, cy = 30, 29
+            color = QColor(126, 226, 207)
+            if self.state == "processing":
+                p.setPen(QPen(QColor(190, 197, 207), 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawArc(QRectF(cx - 9, cy - 9, 18, 18), int(self.phase * 40) * 16, 250 * 16)
+            elif self.state == "done":
+                p.setPen(QPen(color, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawLine(cx - 7, cy, cx - 2, cy + 5)
+                p.drawLine(cx - 2, cy + 5, cx + 8, cy - 6)
+            elif self.state == "error":
+                p.setPen(QPen(QColor("#ffb4a9"), 2.2))
+                p.setBrush(QColor(112, 42, 43, 220))
+                p.drawEllipse(QRectF(cx - 10, cy - 10, 20, 20))
+                p.setPen(QColor("#fff1ed"))
+                p.setFont(QFont(p.font().family(), 12, QFont.Weight.Bold))
+                p.drawText(QRectF(cx - 7, cy - 9, 14, 18), Qt.AlignmentFlag.AlignCenter, "!")
+            else:
+                p.setPen(QPen(color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawRoundedRect(QRectF(cx - 4.5, cy - 11, 9, 18), 5, 5)
+                p.drawArc(QRectF(cx - 9, cy - 3, 18, 17), 180 * 16, 180 * 16)
+                p.drawLine(cx, cy + 14, cx, cy + 18)
+                p.drawLine(cx - 5, cy + 18, cx + 5, cy + 18)
+                for i in range(5):
+                    h = 2 + (self.level * 10 + abs(math.sin(self.phase + i * .9)) * 2.7)
+                    p.setPen(QPen(QColor(153, 170, 157, 150 + int(90 * i / 5)), 3,
+                                  Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                    p.drawLine(83 + i * 10, int(29 - h), 83 + i * 10, int(29 + h))
+            if self.preview_text:
+                p.setPen(QColor("#c8d0ca"))
+                rect = QRectF(132, 8, self.width() - 145, self.height() - 16)
+                snippet = QFontMetrics(p.font()).elidedText(self.preview_text, Qt.TextElideMode.ElideRight, int(rect.width()))
+                p.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, snippet)
+        finally:
+            p.end()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -290,6 +303,7 @@ class ModelBenchmarkDialog(QDialog):
     start_recording_requested = Signal()
     stop_recording_requested = Signal()
     run_requested = Signal(str, object)
+    cancel_requested = Signal()
 
     REFERENCE_TEXT = (
         "Dalej jest ten sam stary interfejs. W piątek o 8:45 spotkam się z Małgorzatą Żółć "
@@ -306,6 +320,7 @@ class ModelBenchmarkDialog(QDialog):
         self.resize(640, 790)
         self.setStyleSheet(_dialog_style())
         self._audio_seconds = 0.0
+        self._running = False
         self._results = []
         self._hardware = ""
         self._restore_error = ""
@@ -341,6 +356,7 @@ class ModelBenchmarkDialog(QDialog):
                             ("large-v3-turbo", "Large Turbo · mocniejszy, duży")):
             check = QCheckBox(label)
             check.setChecked(name in ("tiny", "base", "small"))
+            check.toggled.connect(self._update_run_enabled)
             self.model_checks[name] = check
             models.addWidget(check)
         box.addLayout(models)
@@ -406,25 +422,37 @@ class ModelBenchmarkDialog(QDialog):
             self.audio_status.setText("Nagrywam… naciśnij „Zakończ nagranie” po przeczytaniu.")
             self.run_button.setEnabled(False)
 
+    def _update_run_enabled(self, *_args):
+        if hasattr(self, "run_button"):
+            self.run_button.setEnabled(
+                not self._running and self._audio_seconds >= 1.0 and bool(self.selected_models()),
+            )
+
     def set_audio_ready(self, seconds):
         self._audio_seconds = max(0.0, float(seconds))
-        self.record_button.setEnabled(True)
+        self.record_button.setEnabled(not self._running)
         self.stop_button.setEnabled(False)
         self.audio_status.setText(f"Próbka gotowa · {self._audio_seconds:.1f} s · tylko w pamięci")
-        self.run_button.setEnabled(self._audio_seconds >= 1.0 and bool(self.selected_models()))
+        self._update_run_enabled()
 
     def set_status(self, message):
         self.status_label.setText(message)
 
     def set_running(self, active):
+        self._running = bool(active)
         for check in self.model_checks.values():
             check.setEnabled(not active)
         self.reference_edit.setEnabled(not active)
-        self.record_button.setEnabled(not active and self._audio_seconds >= 1.0)
+        self.record_button.setEnabled(not active)
         self.stop_button.setEnabled(False)
-        self.run_button.setEnabled(not active and self._audio_seconds >= 1.0)
+        self._update_run_enabled()
         if active:
             self.copy_report_button.setEnabled(False)
+
+    def reject(self):
+        if self._running:
+            self.cancel_requested.emit()
+        super().reject()
 
     def set_results(self, results, hardware, restore_error=""):
         self._results = results
@@ -432,7 +460,7 @@ class ModelBenchmarkDialog(QDialog):
         self._restore_error = restore_error
         self.set_running(False)
         self.copy_report_button.setEnabled(bool(results))
-        self.run_button.setEnabled(self._audio_seconds >= 1.0 and bool(self.selected_models()))
+        self._update_run_enabled()
         self._render_results()
 
     def _render_results(self, *_args):
@@ -479,6 +507,7 @@ class SettingsWindow(QDialog):
     profile_delete_requested = Signal()
     retry_model_requested = Signal()
     benchmark_requested = Signal()
+    closed = Signal()
 
     def __init__(self, settings: dict, history: list[dict], devices: list[tuple[str, int]], parent=None):
         super().__init__(parent)
@@ -493,6 +522,11 @@ class SettingsWindow(QDialog):
         self._test_on = False
         self._model_ready = False
         self._undo_enabled = False
+        self._pending_slider_settings: dict[str, object] = {}
+        self._slider_timer = QTimer(self)
+        self._slider_timer.setSingleShot(True)
+        self._slider_timer.setInterval(180)
+        self._slider_timer.timeout.connect(self._flush_slider_settings)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 20)
@@ -638,15 +672,15 @@ class SettingsWindow(QDialog):
         gainrow = QHBoxLayout()
         gainrow.addWidget(self._section_label("◖", "Wzmocnienie"))
         self.gain_slider = QSlider(Qt.Orientation.Horizontal)
-        self.gain_slider.setRange(50, 250)
-        self.gain_slider.valueChanged.connect(lambda value: self.setting_changed.emit("mic_gain", value / 100.0))
+        self.gain_slider.setRange(50, 300)
+        self.gain_slider.valueChanged.connect(lambda value: self._queue_slider_setting("mic_gain", value / 100.0))
         gainrow.addWidget(self.gain_slider, 1)
         box.addLayout(gainrow)
         gaterow = QHBoxLayout()
         gaterow.addWidget(self._section_label("⏚", "Filtr ciszy"))
         self.gate_slider = QSlider(Qt.Orientation.Horizontal)
-        self.gate_slider.setRange(0, 40)
-        self.gate_slider.valueChanged.connect(lambda value: self.setting_changed.emit("noise_gate", value / 1000.0))
+        self.gate_slider.setRange(0, 80)
+        self.gate_slider.valueChanged.connect(lambda value: self._queue_slider_setting("noise_gate", value / 1000.0))
         gaterow.addWidget(self.gate_slider, 1)
         box.addLayout(gaterow)
         layout.addWidget(card)
@@ -706,7 +740,9 @@ class SettingsWindow(QDialog):
         self.pill_duration_slider = QSlider(Qt.Orientation.Horizontal)
         self.pill_duration_slider.setRange(3, 50)
         self.pill_duration_slider.setToolTip("Czas ukrycia po wklejeniu")
-        self.pill_duration_slider.valueChanged.connect(lambda value: self.setting_changed.emit("pill_duration", value / 10.0))
+        self.pill_duration_slider.valueChanged.connect(
+            lambda value: self._queue_slider_setting("pill_duration", value / 10.0),
+        )
         duration_row.addWidget(self.pill_duration_slider, 1)
         box.addLayout(duration_row)
         layout.addWidget(card)
@@ -861,7 +897,30 @@ class SettingsWindow(QDialog):
         layout.addStretch()
         return page
 
+    def _queue_slider_setting(self, key: str, value):
+        self._pending_slider_settings[key] = value
+        self._slider_timer.start()
+
+    def _flush_slider_settings(self):
+        pending = dict(self._pending_slider_settings)
+        self._pending_slider_settings.clear()
+        for key, value in pending.items():
+            self.setting_changed.emit(key, value)
+
+    def hideEvent(self, event):
+        if self._slider_timer.isActive():
+            self._slider_timer.stop()
+            self._flush_slider_settings()
+        self.closed.emit()
+        super().hideEvent(event)
+
+    def load_settings(self, settings):
+        self.settings = settings
+        self._load_settings(settings)
+
     def _load_settings(self, settings):
+        self._slider_timer.stop()
+        self._pending_slider_settings.clear()
         controls = (self.mic_combo, self.model_combo, self.gain_slider, self.gate_slider,
                     self.preview_check, self.live_preview_check, self.pill_preview_check, self.history_enabled,
                     self.encrypt_check, self.autostart_check, self.retention_combo,
@@ -874,7 +933,7 @@ class SettingsWindow(QDialog):
             self._fill_devices(settings.get("microphone"))
             self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(settings.get("model", "tiny"))))
             self.gain_slider.setValue(int(float(settings.get("mic_gain", 1.0)) * 100))
-            self.gate_slider.setValue(int(float(settings.get("noise_gate", 0.006)) * 1000))
+            self.gate_slider.setValue(int(float(settings.get("noise_gate", 0.002)) * 1000))
             self.preview_check.setChecked(settings.get("preview_before_paste", False))
             self.live_preview_check.setChecked(settings.get("live_preview", False))
             self.pill_preview_check.setChecked(settings.get("pill_preview", False))
@@ -893,7 +952,7 @@ class SettingsWindow(QDialog):
     def _fill_devices(self, selected):
         self.mic_combo.blockSignals(True)
         self.mic_combo.clear()
-        self.mic_combo.addItem("System default", None)
+        self.mic_combo.addItem("Domyślny (systemowy)", None)
         for name, _idx in self.devices:
             self.mic_combo.addItem(name, name)
         idx = self.mic_combo.findData(selected)
@@ -949,12 +1008,18 @@ class SettingsWindow(QDialog):
             self.from_edit.clear()
             self.to_edit.clear()
 
+    def set_phrases(self, dictionary: dict, replacements: dict):
+        self.settings["dictionary"] = dict(dictionary)
+        self.settings["replacements"] = dict(replacements)
+        self._refresh_phrases()
+
     def _refresh_phrases(self):
         if not hasattr(self, "phrase_rows"):
             return
         while self.phrase_rows.count():
             item = self.phrase_rows.takeAt(0)
-            if item.widget(): item.widget().deleteLater()
+            if item.widget():
+                item.widget().deleteLater()
         mapping = dict(self.settings.get("dictionary", {}))
         mapping.update(self.settings.get("replacements", {}))
         for source, target in mapping.items():
@@ -963,6 +1028,7 @@ class SettingsWindow(QDialog):
             line = QHBoxLayout(row)
             line.setContentsMargins(8, 4, 4, 4)
             label = QLabel(f"{source}  →  {target}")
+            label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             remove = icon_button("×", "Usuń zamianę")
             remove.clicked.connect(lambda checked=False, value=source: self.dictionary_removed.emit(value))
@@ -977,7 +1043,8 @@ class SettingsWindow(QDialog):
             return
         while self.history_rows.count():
             item = self.history_rows.takeAt(0)
-            if item.widget(): item.widget().deleteLater()
+            if item.widget():
+                item.widget().deleteLater()
         for index, entry in enumerate(self._history[:20]):
             text = entry.get("text", "") if isinstance(entry, dict) else str(entry)
             row = QFrame()
@@ -985,8 +1052,8 @@ class SettingsWindow(QDialog):
             line = QHBoxLayout(row)
             line.setContentsMargins(8, 5, 4, 5)
             label = QLabel(text)
+            label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
-            label.setMaximumWidth(270)
             copy = icon_button("⧉", "Kopiuj")
             copy.clicked.connect(lambda checked=False, value=text: self.copy_requested.emit(value))
             delete = icon_button("×", "Usuń wpis")
@@ -1032,6 +1099,14 @@ class SettingsWindow(QDialog):
 
     def set_update_available(self, available):
         self.update_button.setText("⬆  Aktualizacja dostępna" if available else "⬆  Sprawdź aktualizacje")
+
+    def set_update_busy(self, busy: bool, status_text: str | None = None):
+        self.update_button.setEnabled(not busy)
+        if status_text is not None:
+            self.update_status_label.setText(status_text)
+
+    def set_update_status(self, status_text: str):
+        self.update_status_label.setText(status_text)
 
     def set_undo_available(self, available):
         self._undo_enabled = available

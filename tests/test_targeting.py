@@ -1,6 +1,11 @@
 import unittest
 
-from voicetyper.targeting import focused_caret_bounds, focused_text_bounds
+from voicetyper.targeting import (
+    focused_caret_bounds,
+    focused_text_bounds,
+    physical_point_to_logical,
+    physical_rect_to_logical,
+)
 
 
 class FakeRect:
@@ -39,7 +44,8 @@ class FakeAutomation:
     class PatternId:
         TextPattern2 = 10024
 
-    TextRange = lambda self, textRange: textRange
+    def TextRange(self, textRange):
+        return textRange
 
 
 class FakeCaretControl(FakeControl):
@@ -73,6 +79,22 @@ class FocusedTextBoundsTests(unittest.TestCase):
         offscreen = FakeControl(50004, (1100, 200, 1400, 250))
         self.assertIsNone(focused_text_bounds(desktop, (100, 100, 900, 700)))
         self.assertIsNone(focused_text_bounds(offscreen, (100, 100, 900, 700)))
+
+    def test_physical_to_logical_maps_high_dpi_and_secondary_monitor(self):
+        # 150% scaled primary display (2880x1800 physical -> 1920x1200 logical)
+        self.assertEqual(
+            physical_point_to_logical((1500, 900), (0, 0, 2880, 1800), (0, 0, 1920, 1200)),
+            (1000, 600),
+        )
+        # 125% scaled secondary monitor placed to the right of primary monitor
+        self.assertEqual(
+            physical_rect_to_logical(
+                (3840 + 250, 125, 3840 + 750, 250),
+                (3840, 0, 3840 + 2560, 1440),
+                (1920, 0, 1920 + 2048, 1152),
+            ),
+            (1920 + 200, 100, 1920 + 600, 200),
+        )
 
 
 if __name__ == "__main__":

@@ -73,7 +73,7 @@ def format_benchmark_report(results: list[dict], audio_seconds: float, hardware:
         f"Długość próbki: {audio_seconds:.1f} s",
         "Audio nie jest zapisywane ani wysyłane.",
         "WER ignoruje interpunkcję, wielkość liter i różne zapisy tej samej liczby.",
-        "Dekodowanie: Large Turbo używa beam 1 dla szybkości; pozostałe modele beam 5.",
+        "Dekodowanie: Tiny i Large Turbo używają beam 1 dla szybkości; Base i Small używają beam 5.",
         "",
     ]
     successful = []

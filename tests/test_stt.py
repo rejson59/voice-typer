@@ -43,6 +43,18 @@ class SpeechEngineTests(unittest.TestCase):
         engine.unload()
         self.assertFalse(engine.ready)
 
+    def test_polish_context_terms_use_polish_prompt_suffix(self):
+        engine = SpeechEngine("base")
+        model = FakeModel()
+        engine._model = model
+        self.assertEqual(
+            engine.transcribe([0.1, 0.0], language="pl", context_terms=["Kraków", "VoiceTyper"]),
+            "Dyktowanie działa.",
+        )
+        self.assertIn("Możliwe nazwy i terminy: Kraków, VoiceTyper.", model.options["initial_prompt"])
+        self.assertNotIn("Possible names", model.options["initial_prompt"])
+        self.assertEqual(model.options["beam_size"], 5)
+
     def test_empty_audio_returns_without_loading_model(self):
         engine = SpeechEngine("tiny")
         self.assertEqual(engine.transcribe([], language="pl"), "")

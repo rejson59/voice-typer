@@ -119,8 +119,18 @@ if ($Stage -eq "exe") { return }
 if ($Stage -in @("all", "installer")) {
     $Output = Join-Path $Project "dist\VoiceTyper\VoiceTyper.exe"
     if (-not (Test-Path $Output)) { throw "Brak dist\VoiceTyper\VoiceTyper.exe. Najpierw zbuduj aplikację." }
-    Write-Host "Budowanie instalatora z menu Start..." -ForegroundColor Cyan
-    & $IsccPath (Join-Path $Project "installer\VoiceTyper.iss")
+    $Version = "1.0.0"
+    $InitFile = Join-Path $Project "voicetyper\__init__.py"
+    if (Test-Path $InitFile) {
+        $Match = [regex]::Match((Get-Content $InitFile -Raw), '__version__\s*=\s*["'']([^"'']+)["'']')
+        if ($Match.Success) { $Version = $Match.Groups[1].Value }
+    }
+    if ($env:GITHUB_RUN_NUMBER -and ($env:GITHUB_RUN_NUMBER -as [int]) -gt 0) {
+        $Parts = $Version.Split('.')
+        if ($Parts.Length -ge 2) { $Version = "$($Parts[0]).$($Parts[1]).$($env:GITHUB_RUN_NUMBER)" }
+    }
+    Write-Host "Budowanie instalatora z menu Start (wersja $Version)..." -ForegroundColor Cyan
+    & $IsccPath "/DAppVersion=$Version" (Join-Path $Project "installer\VoiceTyper.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup nie zbudował instalatora." }
 
     $Installer = Join-Path $Project "dist\VoiceTyper-Setup.exe"

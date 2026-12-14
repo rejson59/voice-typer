@@ -79,12 +79,14 @@ class SpeechEngine:
                 if len(terms) >= 12:
                     break
             if terms:
-                prompt += " Possible names and terms: " + ", ".join(terms) + "."
+                if language == "pl":
+                    prompt += " Możliwe nazwy i terminy: " + ", ".join(terms) + "."
+                else:
+                    prompt += " Possible names and terms: " + ", ".join(terms) + "."
             segments, _info = self._model.transcribe(
                 audio,
                 language=language,
-                # Use the standard Whisper beam search rather than greedy decoding.
-                # This can improve word choice at the cost of extra CPU time.
+                # Use beam search (5) for base/small and greedy decoding (1) for tiny/large-v3-turbo.
                 beam_size=self.beam_size,
                 best_of=self.beam_size,
                 temperature=0.0,

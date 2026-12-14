@@ -1,17 +1,28 @@
 import hashlib
+import io
+import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
+from urllib.request import Request
 
-from voicetyper.updater import download_installer, validate_release_url
+from voicetyper.updater import (
+    _SafeRedirectHandler,
+    _build_handoff_script,
+    download_installer,
+    fetch_releases,
+    select_latest_release,
+    validate_release_url,
+)
 
 
 class FakeResponse:
-    def __init__(self, data, url="https://release-assets.githubusercontent.com/asset"):
+    def __init__(self, data, url="https://release-assets.githubusercontent.com/asset", headers=None):
         self.data = data
         self.position = 0
-        self.headers = {"Content-Length": str(len(data))}
+        self.headers = {"Content-Length": str(len(data))} if headers is None else headers
         self.url = url
 
     def __enter__(self):
@@ -23,8 +34,11 @@ class FakeResponse:
     def geturl(self):
         return self.url
 
-    def read(self, count):
-        data = self.data[self.position:self.position + count]
+    def read(self, count=-1):
+        if count is None or count < 0:
+            data = self.data[self.position:]
+        else:
+            data = self.data[self.position:self.position + count]
         self.position += len(data)
         return data
 
@@ -89,6 +103,81 @@ class UpdaterTests(unittest.TestCase):
                     "https://github.com/rejson59/voice-typer/releases/download/v1/VoiceTyper-Setup.exe",
                     hashlib.sha256(data).hexdigest(), Path(directory) / "setup.exe",
                 )
+
+    def test_redirect_handler_blocks_untrusted_hop_before_following(self):
+        handler = _SafeRedirectHandler()
+        req = Request("https://github.com/rejson59/voice-typer/releases/download/v1/VoiceTyper-Setup.exe")
+        with self.assertRaisesRegex(ValueError, "zaufaną domenę"):
+            handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/payload.exe")
+        with self.assertRaisesRegex(ValueError, "zaufaną domenę"):
+            handler.redirect_request(req, None, 302, "Found", {}, "http://objects.githubusercontent.com/payload.exe")
+        allowed = handler.redirect_request(
+            req, None, 302, "Found", {}, "https://objects.githubusercontent.com/valid-asset",
+        )
+        self.assertEqual(allowed.full_url, "https://objects.githubusercontent.com/valid-asset")
+
+    def test_malformed_content_length_does_not_crash_download(self):
+        data = b"VoiceTyper signed installer bytes"
+        digest = hashlib.sha256(data).hexdigest()
+        response = FakeResponse(data, headers={"Content-Length": "not-a-number"})
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "VoiceTyper-Setup.exe"
+            with patch("voicetyper.updater.urlopen", return_value=response):
+                result = download_installer(
+                    "https://github.com/rejson59/voice-typer/releases/download/v1/VoiceTyper-Setup.exe",
+                    f"sha256:{digest}", destination,
+                )
+            self.assertEqual(result.read_bytes(), data)
+
+    def test_select_latest_release_picks_highest_build_regardless_of_api_order(self):
+        releases = [
+            {
+                "tag_name": "voicetyper-windows-6",
+                "draft": False,
+                "prerelease": True,
+                "assets": [{"name": "VoiceTyper-Setup.exe", "browser_download_url": "https://github.com/rejson59/voice-typer/releases/download/voicetyper-windows-6/VoiceTyper-Setup.exe", "digest": "sha256:" + "a" * 64}],
+            },
+            {
+                "tag_name": "voicetyper-windows-34",
+                "draft": False,
+                "prerelease": True,
+                "assets": [{"name": "VoiceTyper-Setup.exe", "browser_download_url": "https://github.com/rejson59/voice-typer/releases/download/voicetyper-windows-34/VoiceTyper-Setup.exe", "digest": "sha256:" + "b" * 64}],
+            },
+            {
+                "tag_name": "voicetyper-windows-20",
+                "draft": False,
+                "prerelease": False,
+                "assets": [{"name": "VoiceTyper-Setup.exe", "browser_download_url": "https://github.com/rejson59/voice-typer/releases/download/voicetyper-windows-20/VoiceTyper-Setup.exe", "digest": "sha256:" + "c" * 64}],
+            },
+            {
+                "tag_name": "voicetyper-windows-99",
+                "draft": True,
+                "prerelease": False,
+                "assets": [{"name": "VoiceTyper-Setup.exe", "browser_download_url": "https://github.com/rejson59/voice-typer/releases/download/voicetyper-windows-99/VoiceTyper-Setup.exe", "digest": "sha256:" + "d" * 64}],
+            },
+        ]
+        preview = select_latest_release(releases, current_build=0, include_prerelease=True)
+        self.assertEqual(preview["build_number"], 34)
+        stable = select_latest_release(releases, current_build=0, include_prerelease=False)
+        self.assertEqual(stable["build_number"], 20)
+        self.assertIsNone(select_latest_release(releases, current_build=34, include_prerelease=True))
+
+    def test_fetch_releases_handles_missing_stable_release_404(self):
+        error = urllib.error.HTTPError(
+            "https://api.github.com/repos/rejson59/voice-typer/releases/latest",
+            404, "Not Found", {}, io.BytesIO(b"{}"),
+        )
+        with patch("urllib.request.urlopen", side_effect=error):
+            self.assertEqual(fetch_releases(include_prerelease=False), [])
+
+        payload = json.dumps({"tag_name": "voicetyper-windows-40"}).encode("utf-8")
+        with patch("urllib.request.urlopen", return_value=FakeResponse(payload)):
+            self.assertEqual(fetch_releases(include_prerelease=False), [{"tag_name": "voicetyper-windows-40"}])
+
+    def test_handoff_script_has_wait_timeout_and_cleans_up_installer(self):
+        script = _build_handoff_script(Path("/tmp/VoiceTyper-Setup.exe"), 1234, Path("/tmp/VoiceTyper.exe"))
+        self.assertIn("$remaining=150;", script)
+        self.assertIn("Remove-Item -LiteralPath $setup", script)
 
 
 if __name__ == "__main__":

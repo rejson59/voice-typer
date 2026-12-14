@@ -120,6 +120,20 @@ class SettingsStoreTests(unittest.TestCase):
             reopened = SettingsStore(path)
             self.assertEqual(reopened.get("history")[0]["text"], "secret dictated text")
 
+    def test_reset_preserves_history_clears_transient_keys_and_does_not_alias_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            store = SettingsStore(path)
+            store.set("language", "en")
+            store.set("pill_position", [300, 400])
+            store.add_history("Keep me")
+            store.reset(preserve_keys=("history",))
+            self.assertEqual(store.get("language"), "pl")
+            self.assertIsNone(store.get("pill_position"))
+            self.assertEqual(store.get("history")[0]["text"], "Keep me")
+            store.data["replacements"]["foo"] = "bar"
+            self.assertEqual(config_module.DEFAULTS["replacements"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,8 @@
-"""Stage a standalone VoiceTyper.exe as a desktop MSIX package."""
+"""Stage VoiceTyper's standalone onedir bundle as a desktop MSIX package."""
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 from pathlib import Path
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
@@ -12,21 +13,36 @@ ROOT = Path(__file__).resolve().parents[1]
 STAGING = ROOT / "dist" / "msix"
 
 
+def _package_version(run_number: int) -> str:
+    init_file = ROOT / "voicetyper" / "__init__.py"
+    major, minor = 1, 0
+    if init_file.is_file():
+        match = re.search(r'__version__\s*=\s*["\'](\d+)\.(\d+)', init_file.read_text(encoding="utf-8"))
+        if match:
+            major, minor = int(match.group(1)), int(match.group(2))
+    return f"{major}.{minor}.{run_number}.0"
+
+
 def build(publisher: str, run_number: int) -> Path:
     if not publisher.strip() or "__" in publisher:
         raise ValueError("A certificate publisher subject is required for MSIX identity.")
     if not 0 <= run_number <= 65535:
         raise ValueError("MSIX build number must fit in a 16-bit version component.")
-    exe = ROOT / "dist" / "VoiceTyper.exe"
+    bundle_dir = ROOT / "dist" / "VoiceTyper"
+    exe = bundle_dir / "VoiceTyper.exe"
+    internal_dir = bundle_dir / "_internal"
     icon = ROOT / "assets" / "voicetyper.ico"
-    if not exe.is_file() or not icon.is_file():
-        raise FileNotFoundError("Build VoiceTyper.exe and its Windows icon before staging MSIX.")
+    if not exe.is_file() or not internal_dir.is_dir() or not icon.is_file():
+        raise FileNotFoundError(
+            "Build the onedir bundle (dist/VoiceTyper/VoiceTyper.exe + _internal/) "
+            "and assets/voicetyper.ico before staging MSIX.",
+        )
 
     if STAGING.exists():
         shutil.rmtree(STAGING)
+    shutil.copytree(bundle_dir, STAGING)
     assets = STAGING / "Assets"
-    assets.mkdir(parents=True)
-    shutil.copy2(exe, STAGING / "VoiceTyper.exe")
+    assets.mkdir(parents=True, exist_ok=True)
     with Image.open(icon) as source:
         image = source.convert("RGBA")
         for filename, size in (("StoreLogo.png", 50), ("Square44x44Logo.png", 44), ("Square150x150Logo.png", 150)):
@@ -42,7 +58,7 @@ def build(publisher: str, run_number: int) -> Path:
     SubElement(package, "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}Identity", {
         "Name": "Rejson59.VoiceTyper",
         "Publisher": publisher,
-        "Version": f"1.0.{run_number}.0",
+        "Version": _package_version(run_number),
         "ProcessorArchitecture": "x64",
     })
     properties = SubElement(package, "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}Properties")

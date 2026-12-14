@@ -16,18 +16,18 @@ python main.py
 
 Przy uruchamianiu z Pythona pierwszy start pobiera model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Instalator z sekcji poniżej zawiera model `tiny` i działa offline. W ustawieniach można wybrać `tiny`, `base`, `small` albo opcjonalny `large-v3-turbo`. `small` i `large-v3-turbo` wymagają dodatkowego pobrania; Turbo jest dużo większy, zużywa więcej pamięci i przed załadowaniem wyświetla ostrzeżenie, gdy wolnego RAM-u jest mało. Domyślne `tiny` jest najszybsze na słabszym komputerze.
 
-Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę, aby otworzyć przeprojektowane ustawienia z czytelnymi zakładkami i sekcjami. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie. W trybie przełączania naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć; pozycja zapisuje się automatycznie.
+Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę w zasobniku (lub uruchom ponownie skrót VoiceTyper), aby otworzyć ustawienia z zakładkami. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie (lub anulować zmianę skrótu). W trybie przełączania naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć; pozycja zapisuje się automatycznie.
 
 ## Funkcje
 
-- PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny`, `base`, `small` lub dużego wielojęzycznego `large-v3-turbo`.
-- Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i prosty filtr ciszy; pozycjonowanie pigułki korzysta z caret Win32 lub UI Automation dla edytorów przeglądarkowych.
+- PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny`, `base`, `small` lub dużego wielojęzycznego `large-v3-turbo` (`tiny` i `large-v3-turbo` dekodują z `beam 1`, a `base` i `small` z `beam 5`).
+- Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i filtr ciszy; pozycjonowanie pigułki korzysta z caret Win32 lub UI Automation dla edytorów przeglądarkowych z przeliczaniem współrzędnych High-DPI.
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
-- Lokalny tryb porównania modeli: nagrywa jedną krótką próbkę w pamięci, porównuje czas i WER dla wybranych modeli oraz kopiuje raport bez audio; raport może opcjonalnie zawierać transkrypcje.
-- Eksport raportu diagnostycznego bez treści dyktowań oraz automatyczne (po starcie) i ręczne sprawdzanie kanału stabilnego/testowego. Po potwierdzeniu aplikacja pobiera instalator, weryfikuje SHA-256, zamyka się, aktualizuje i uruchamia ponownie.
-- Przy pierwszym uruchomieniu otwierają się ustawienia z testem mikrofonu. Sterowanie w mini-oknie jest ikonowe, a opisy pojawiają się po najechaniu kursorem.
+- Lokalny tryb porównania modeli: nagrywa jedną krótką próbkę w pamięci, porównuje czas i WER dla wybranych modeli w wybranym języku oraz kopiuje raport bez audio; raport może opcjonalnie zawierać transkrypcje.
+- Eksport raportu diagnostycznego bez treści dyktowań oraz automatyczne (po starcie) i ręczne sprawdzanie kanału stabilnego/testowego (domyślnie `preview`). Po potwierdzeniu aplikacja pobiera instalator, weryfikuje SHA-256, zamyka się, aktualizuje, usuwa plik instalatora i uruchamia ponownie.
+- Przy pierwszym uruchomieniu otwierają się ustawienia z testem mikrofonu.
 
 ## Samodzielny plik EXE
 
@@ -37,34 +37,57 @@ Kompilację wykonuj na 64-bitowym Windows z Pythonem 3.11, launcherem `py` i Inn
 .\build.ps1
 ```
 
-albo kliknij/uruchom `build.bat`. Skrypt tworzy osobne środowisko `.build-venv`, instaluje zależności kompilacyjne, próbuje pobrać publiczne wagi Faster-Whisper `tiny`, buduje EXE przez PyInstaller, a następnie instalator przez Inno Setup. Wynikiem jest **`dist\VoiceTyper-Setup.exe`** (zalecany — instalacja, wpis w menu Start i opcjonalny skrót pulpitu) oraz folder **`dist\VoiceTyper`** (wersja przenośna z plikami aplikacji i DLL-ami obok EXE). Instalator działa per-user, bez uprawnień administratora. Oba pliki zawierają Python i zależności — na komputerze docelowym nie trzeba instalować Pythona ani pakietów. Jeśli model tiny udało się pobrać na maszynie budującej, jest dołączony i działa offline; w przeciwnym razie aplikacja pobiera go automatycznie przy pierwszym uruchomieniu (wymagany wtedy internet).
+albo kliknij/uruchom `build.bat`. Skrypt tworzy osobne środowisko `.build-venv`, instaluje zależności kompilacyjne, próbuje pobrać publiczne wagi Faster-Whisper `tiny`, buduje pakiet EXE przez PyInstaller (`onedir`), a następnie instalator przez Inno Setup. Wynikiem jest **`dist\VoiceTyper-Setup.exe`** (zalecany — instalacja, wpis w menu Start i opcjonalny skrót pulpitu) oraz folder **`dist\VoiceTyper`** (wersja przenośna z plikami aplikacji i DLL-ami obok EXE). Instalator działa per-user, bez uprawnień administratora. Oba artefakty zawierają Python i zależności — na komputerze docelowym nie trzeba instalować Pythona ani pakietów. Jeśli model `tiny` udało się pobrać na maszynie budującej, jest dołączony i działa offline; w przeciwnym razie aplikacja pobiera go automatycznie przy pierwszym uruchomieniu (wymagany wtedy internet).
 
-`VoiceTyper.spec` zbiera dynamiczne moduły Faster-Whisper/CTranslate2, PyAV, PortAudio i backendy klawiatury Windows; hooki PyInstallera dołączają pluginy Qt. Inno tworzy skrót **VoiceTyper** w menu Start; po instalacji możesz uruchomić aplikację także z tego skrótu, a właściwy proces działa dyskretnie w zasobniku. Model, ikona i pozostałe artefakty budowania są generowane lokalnie i pomijane przez Git. `build.ps1` generuje również `dist\SHA256SUMS.txt`. Można uruchomić go ponownie, aby przebudować oba pliki. Wybór innego modelu niż dołączone `tiny` może wymagać pobrania dodatkowych wag.
+`VoiceTyper.spec` zbiera dynamiczne moduły Faster-Whisper/CTranslate2, PyAV, PortAudio i backendy klawiatury Windows; hooki PyInstallera dołączają pluginy Qt. `build.ps1` generuje również `dist\SHA256SUMS.txt`. Model, ikona i pozostałe artefakty budowania są generowane lokalnie i pomijane przez Git.
 
-Przed zastąpieniem poprzedniej instalacji Setup kopiuje stary `config.json` do katalogu danych użytkownika i dopiero potem odinstalowuje poprzednią wersję. Test Windows sprawdza też, czy przykładowe zapisane ustawienia przetrwają taki upgrade. Jednocześnie może działać tylko jeden proces VoiceTyper, aby dwa nasłuchy skrótu nie powodowały podwójnego wklejania.
+Podczas aktualizacji Setup zabezpiecza stary `config.json` do katalogu danych użytkownika dopiero po zatwierdzeniu instalacji (anulowanie kreatora nie usuwa działającej wersji) i zachowuje wpis autostartu. Jednocześnie może działać tylko jeden proces VoiceTyper; ponowne uruchomienie skrótu przywołuje okno ustawień już działającej instancji.
 
-Workflow `.github/workflows/build-windows.yml` buduje instalator na Windows: wydania z gałęzi roboczej są testowe, a build z `main` jest stabilny. Publikuje bezpośrednio `VoiceTyper-Setup.exe` — bez ZIP-a. Test Windows sprawdza instalację, skrót Start, uruchomienie GUI, jedną inferencję w dołączonym modelu oraz odinstalowanie; nie zastępuje to testu na rzeczywistym mikrofonie. Po skonfigurowaniu sekretów `WINDOWS_CERT_PFX_BASE64` i `WINDOWS_CERT_PASSWORD` workflow podpisuje EXE i instalator oraz buduje i publikuje dodatkowy MSIX. Bez certyfikatu MSIX jest pomijany, a pliki EXE pozostają niepodpisane i Windows może pokazać ostrzeżenie SmartScreen.
+Workflow `.github/workflows/build-windows.yml` uruchamia lint (`ruff`) i testy jednostkowe na Linuxie i Windowsie (również na Pull Requestach), a przy wypchnięciu gałęzi buduje instalator i publikuje `VoiceTyper-Setup.exe` wraz z `SHA256SUMS.txt` (wydania z gałęzi roboczych są testowe, z `main` — stabilne). Po skonfigurowaniu sekretów GitHub Actions `WINDOWS_CERT_PFX_BASE64` (certyfikat `.pfx` zakodowany w base64) i `WINDOWS_CERT_PASSWORD` workflow podpisuje EXE i instalator oraz pakuje i publikuje podpisany MSIX. Bez certyfikatu MSIX jest pomijany, a pliki EXE pozostają niepodpisane i Windows może pokazać ostrzeżenie SmartScreen.
 
 ## Konfiguracja
 
-`config.json` dla wersji zainstalowanej znajduje się w `%LOCALAPPDATA%\VoiceTyper\config.json`, niezależnie od katalogu instalacji; dzięki temu nie znika przy aktualizacji. Przy pierwszym uruchomieniu po aktualizacji stara konfiguracja obok EXE jest automatycznie kopiowana, jeśli instalator jej wcześniej nie przeniósł. Wersja developerska zapisuje konfigurację obok `main.py`. Plik zawiera skrót, tryb, język, nazwę mikrofonu, rozmiar modelu, przełącznik autostartu i ostatnie 20 rozpoznań. Ustawienia z interfejsu zapisują się natychmiast. Można usunąć plik, aby wrócić do wartości domyślnych.
+`config.json` dla wersji zainstalowanej znajduje się w `%LOCALAPPDATA%\VoiceTyper\config.json`, niezależnie od katalogu instalacji; dzięki temu nie znika przy aktualizacji. Przy pierwszym uruchomieniu po aktualizacji stara konfiguracja obok EXE jest automatycznie kopiowana, jeśli instalator jej wcześniej nie przeniósł. Wersja developerska zapisuje konfigurację obok `main.py`. Plik zawiera skrót, tryb, język, nazwę mikrofonu, rozmiar modelu, przełącznik autostartu, kanał aktualizacji i ostatnie 20 rozpoznań. Można usunąć plik, aby wrócić do wartości domyślnych.
 
-Wybór „Domyślny” korzysta z bieżącego wejściowego urządzenia Windows. Inny mikrofon jest zapisywany po nazwie, a nie po indeksie urządzenia. Autostart działa tylko dla bieżącego konta Windows (klucz `HKCU`, bez uprawnień administratora). Aplikacja jest bezgłośna.
+Wybór „Domyślny (systemowy)” korzysta z bieżącego wejściowego urządzenia Windows. Inny mikrofon jest zapisywany po nazwie, a nie po indeksie urządzenia. Autostart działa tylko dla bieżącego konta Windows (klucz `HKCU`, bez uprawnień administratora). Aplikacja jest bezgłośna.
 
 ## Wstawianie tekstu
 
-Tekst jest wklejany przez systemowy schowek Unicode oraz `Ctrl+V`, więc działają polskie znaki i nowe linie. Poprzednia tekstowa zawartość schowka jest przywracana po krótkiej chwili, o ile użytkownik nie zmienił jej w międzyczasie. Jak w innych aplikacjach desktopowych, Windows może ograniczyć wklejanie między procesami o wyższym poziomie uprawnień (np. do aplikacji uruchomionej jako administrator); w takim przypadku uruchom VoiceTyper na tym samym poziomie uprawnień.
+Tekst jest wklejany przez systemowy schowek Unicode oraz `Ctrl+V` wysyłane przez Win32 `SendInput`, więc działają polskie znaki i nowe linie. Poprzednia zawartość schowka (tekst, obrazy `CF_DIB` oraz lista skopiowanych plików `CF_HDROP`) jest przywracana po krótkiej chwili, o ile użytkownik nie zmienił jej w międzyczasie. Jak w innych aplikacjach desktopowych, Windows może ograniczyć wklejanie między procesami o wyższym poziomie uprawnień (np. do aplikacji uruchomionej jako administrator); w takim przypadku uruchom VoiceTyper na tym samym poziomie uprawnień.
+
+## Testy i narzędzia developerskie
+
+Uruchamianie testów i lintera lokalnie:
+
+```powershell
+python -m unittest discover -s tests -v
+ruff check .
+```
+
+Konfiguracja lintera znajduje się w `pyproject.toml`.
 
 ## Pliki
 
-- `main.py` — punkt startowy, proces aplikacji działa bez okna głównego.
-- `build.ps1` / `build.bat` / `VoiceTyper.spec` — kompilacja EXE i instalatora.
-- `installer/VoiceTyper.iss` — instalator per-user z wpisem w menu Start.
-- `tools/create_icon.py` — generowanie ikon zasobnika, EXE i instalatora.
-- `tools/build_msix.py` — staging MSIX dla Windows (publikacja wyłącznie po podpisaniu certyfikatem).
-- `build-requirements.txt` — narzędzia kompilacyjne, w tym PyInstaller i Pillow.
+- `main.py` — punkt startowy, blokada pojedynczej instancji (mutex + przywołanie okna ustawień) i tryby smoke-testów.
+- `pyproject.toml` — metadane projektu i konfiguracja `ruff`.
+- `build.ps1` / `build.bat` / `VoiceTyper.spec` — kompilacja pakietu `onedir` EXE i instalatora.
+- `installer/VoiceTyper.iss` — instalator per-user Inno Setup z wpisem w menu Start i migracją ustawień.
+- `tools/create_icon.py` — generowanie ikon zasobnika, EXE i instalatora oraz `build_info.json`.
+- `tools/build_msix.py` — staging pełnego pakietu `onedir` jako MSIX dla Windows (publikacja po podpisaniu).
+- `requirements.txt` / `build-requirements.txt` — zależności uruchomieniowe i kompilacyjne.
+- `voicetyper/app.py` — główna orkiestracja: zasobnik, maszyna stanów, audio, modele, benchmark i aktualizacje.
+- `voicetyper/ui.py` — ikona zasobnika, animowana pigułka, ustawienia, podgląd i okno benchmarku.
+- `voicetyper/config.py` — trwałe ustawienia, migracja konfiguracji, retencja i szyfrowanie historii DPAPI.
 - `voicetyper/stt.py` — niezależny lokalny silnik Faster-Whisper CPU/int8.
-- `voicetyper/audio.py` — przechwytywanie mikrofonu i poziom sygnału.
-- `voicetyper/hotkeys.py` — globalny skrót i Escape.
-- `voicetyper/clipboard.py` — wklejanie Unicode z zachowaniem tekstowej zawartości schowka.
-- `voicetyper/ui.py` — ikona zasobnika, animowana pigułka, ustawienia i historia.
+- `voicetyper/audio.py` — przechwytywanie mikrofonu w RAM-ie, bramka szumów i poziom sygnału.
+- `voicetyper/hotkeys.py` — globalny skrót (PTT/toggle), przechwytywanie klawisza i `Esc`.
+- `voicetyper/clipboard.py` — wklejanie Unicode (`SendInput`) z zachowaniem zawartości schowka.
+- `voicetyper/postprocess.py` — czyszczenie transkrypcji, interpunkcja mówiona, słownik i formatowanie.
+- `voicetyper/targeting.py` — wyznaczanie pozycji pola tekstowego (UIA) i przeliczanie współrzędnych High-DPI.
+- `voicetyper/benchmark.py` — obliczanie WER (z normalizacją liczb) i formatowanie raportu benchmarku.
+- `voicetyper/updater.py` — wybór najnowszego wydania, bezpieczne pobieranie z weryfikacją SHA-256 i przekazanie do instalatora.
+- `tests/` — testy jednostkowe wszystkich modułów logiki i narzędzi budowania.
+
+## Licencja
+
+Projekt udostępniany na licencji [MIT](LICENSE).

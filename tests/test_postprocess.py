@@ -22,6 +22,28 @@ class TranscriptCleanupTests(unittest.TestCase):
     def test_code_mode_preserves_case_and_does_not_add_period(self):
         self.assertEqual(clean_transcript("print nowa linia userName", code_mode=True), "print\nuserName")
 
+    def test_code_mode_preserves_dots_filenames_and_urls(self):
+        self.assertEqual(clean_transcript("self.value", code_mode=True), "self.value")
+        self.assertEqual(clean_transcript("main.py", code_mode=True), "main.py")
+        self.assertEqual(clean_transcript("foo(a,b) http://localhost:8000", code_mode=True), "foo(a,b) http://localhost:8000")
+
+    def test_preserves_decimals_versions_domains_abbreviations_and_ellipses(self):
+        self.assertEqual(clean_transcript("wersja 3.11"), "Wersja 3.11.")
+        self.assertEqual(clean_transcript("cena to 19,59"), "Cena to 19,59.")
+        self.assertEqual(clean_transcript("pi wynosi 3.14"), "Pi wynosi 3.14.")
+        self.assertEqual(clean_transcript("3.14 kg"), "3.14 kg.")
+        self.assertEqual(clean_transcript("odwiedź github.com i main.py"), "Odwiedź github.com i main.py.")
+        self.assertEqual(clean_transcript("np. kot i tzn. pies"), "Np. kot i tzn. pies.")
+        self.assertEqual(clean_transcript("czekam..."), "Czekam...")
+        self.assertEqual(clean_transcript("pierwsze zdanie.Drugie zdanie"), "Pierwsze zdanie. Drugie zdanie.")
+
+    def test_time_cues_still_convert_spoken_times(self):
+        self.assertEqual(clean_transcript("spotkanie o 8.45"), "Spotkanie o 8:45.")
+        self.assertEqual(clean_transcript("spotkanie o 14,30"), "Spotkanie o 14:30.")
+
+    def test_preserves_newlines_before_punctuation(self):
+        self.assertEqual(clean_transcript("pierwsza\n.druga"), "Pierwsza\n.Druga.")
+
     def test_repairs_split_times_decimals_and_spoken_itp_abbreviation(self):
         self.assertEqual(
             clean_transcript("w piątek 8. 45 spotkam się przed 15. 30, a 2, 75 m dalej powiem i, te, pe"),

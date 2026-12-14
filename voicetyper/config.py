@@ -159,9 +159,28 @@ class SettingsStore:
             try:
                 self.save()
             except Exception:
-                if existed: self.data[key] = previous
-                else: self.data.pop(key, None)
+                if existed:
+                    self.data[key] = previous
+                else:
+                    self.data.pop(key, None)
                 raise
+
+    def reset(self, preserve_keys: tuple[str, ...] = ("history",)) -> dict[str, Any]:
+        """Reset all settings to fresh defaults in a single atomic save."""
+        with self._lock:
+            previous = deepcopy(self.data)
+            fresh = deepcopy(DEFAULTS)
+            for key in preserve_keys:
+                if key in previous:
+                    fresh[key] = deepcopy(previous[key])
+            self.data = fresh
+            self._sanitize()
+            try:
+                self.save()
+            except Exception:
+                self.data = previous
+                raise
+            return self.data
 
     def add_history(self, text: str) -> None:
         with self._lock:

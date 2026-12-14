@@ -77,3 +77,37 @@ def focused_text_bounds(control, window_bounds):
         except Exception:
             break
     return None
+
+
+def physical_point_to_logical(
+    point: tuple[int, int],
+    monitor_physical: tuple[int, int, int, int],
+    screen_logical: tuple[int, int, int, int],
+) -> tuple[int, int]:
+    """Map a Win32/UIA physical screen point into Qt logical screen coordinates.
+
+    Both ``monitor_physical`` and ``screen_logical`` use exclusive right/bottom
+    bounds ``(left, top, right, bottom)``, i.e. ``right = left + width``.
+    """
+    m_left, m_top, m_right, m_bottom = map(int, monitor_physical)
+    s_left, s_top, s_right, s_bottom = map(int, screen_logical)
+    m_width, m_height = m_right - m_left, m_bottom - m_top
+    s_width, s_height = s_right - s_left, s_bottom - s_top
+    if m_width <= 0 or m_height <= 0 or s_width <= 0 or s_height <= 0:
+        return int(point[0]), int(point[1])
+    scale_x = s_width / m_width
+    scale_y = s_height / m_height
+    x = s_left + round((int(point[0]) - m_left) * scale_x)
+    y = s_top + round((int(point[1]) - m_top) * scale_y)
+    return x, y
+
+
+def physical_rect_to_logical(
+    rect: tuple[int, int, int, int],
+    monitor_physical: tuple[int, int, int, int],
+    screen_logical: tuple[int, int, int, int],
+) -> tuple[int, int, int, int]:
+    """Map a Win32/UIA physical rectangle into Qt logical screen coordinates."""
+    left, top = physical_point_to_logical((rect[0], rect[1]), monitor_physical, screen_logical)
+    right, bottom = physical_point_to_logical((rect[2], rect[3]), monitor_physical, screen_logical)
+    return left, top, right, bottom

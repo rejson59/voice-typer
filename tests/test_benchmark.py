@@ -34,6 +34,7 @@ class ModelBenchmarkTests(unittest.TestCase):
         self.assertNotIn("testowy tekst", report)
         self.assertIn("RTF 0.50", report)
         self.assertIn("beam 5", report)
+        self.assertIn("Tiny i Large Turbo używają beam 1", report)
 
 
 if __name__ == "__main__":
