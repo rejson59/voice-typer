@@ -5,7 +5,7 @@ import math
 from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QPropertyAnimation, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
     QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
@@ -254,7 +254,7 @@ class PreviewDialog(QDialog):
 def _dialog_style():
     return f"""
         QDialog {{ background:{BG}; color:{TEXT}; font-size:13px; }}
-        QWidget {{ color:{TEXT}; background:transparent; }}
+        QWidget {{ color:{TEXT}; }}
         QLabel {{ color:{TEXT}; font-size:13px; background:transparent; }}
         QLabel#brandTitle {{ color:#111827; font-size:25px; font-weight:750; }}
         QLabel#brandSubtitle {{ color:{MUTED}; font-size:10px; font-weight:650; letter-spacing:1px; }}
@@ -270,7 +270,9 @@ def _dialog_style():
         QPushButton#navButton:checked {{ background:#e8f0ff; color:#1d4ed8; border-color:#ccdcff; }}
         QComboBox, QLineEdit, QPlainTextEdit {{ background:#ffffff; border:1px solid #cfd9e5; border-radius:9px; padding:8px; color:#1f2937; selection-background-color:#cfe0ff; min-height:20px; }}
         QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border:1px solid #6d9ff0; }}
-        QComboBox QAbstractItemView {{ background:#ffffff; color:#1f2937; border:1px solid #d6deea; selection-background-color:#e8f0ff; selection-color:#1746a2; outline:0; padding:4px; }}
+        QAbstractItemView {{ background:#ffffff; color:#1f2937; border:1px solid #d6deea; selection-background-color:#e8f0ff; selection-color:#1746a2; outline:0; }}
+        QAbstractItemView::item {{ color:#1f2937; min-height:30px; padding:5px 9px; }}
+        QAbstractItemView::item:selected {{ background:#e8f0ff; color:#1746a2; }}
         QScrollArea {{ border:0; background:transparent; }}
         QScrollArea::viewport, QStackedWidget {{ background:transparent; }}
         QProgressBar {{ border:0; border-radius:4px; background:#e8edf4; height:9px; }}
@@ -663,6 +665,11 @@ class SettingsWindow(QDialog):
         self.model_combo.setItemData(2, "Dobry kompromis szybkości i dokładności", Qt.ItemDataRole.ToolTipRole)
         self.model_combo.setItemData(3, "Znacznie większy model wielojęzyczny; pierwsze pobranie i wysokie zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
         self.model_combo.setToolTip("Large Turbo: największy z dostępnych modeli, wymaga dużo RAM-u i dłuższego pobrania")
+        self.model_combo.view().setStyleSheet(
+            "QListView { background:#ffffff; color:#172033; border:1px solid #d6deea; }"
+            "QListView::item { color:#172033; min-height:30px; padding:6px 10px; }"
+            "QListView::item:selected { background:#e8f0ff; color:#1746a2; }"
+        )
         self.model_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("model", self.model_combo.currentData()))
         modelrow.addWidget(self.model_combo)
         box.addLayout(modelrow)
@@ -815,25 +822,39 @@ class SettingsWindow(QDialog):
 
         card, box = self._card()
         self.benchmark_button = QPushButton("▥  Porównaj szybkość i dokładność modeli")
+        self.benchmark_button.setMinimumHeight(44)
         self.benchmark_button.clicked.connect(lambda _checked=False: self.benchmark_requested.emit())
         box.addWidget(self.benchmark_button)
-        self.diagnostics_button = icon_button("▤", "Zapisz raport diagnostyczny")
+
+        tools = QGridLayout()
+        tools.setHorizontalSpacing(8)
+        tools.setVerticalSpacing(8)
+        self.diagnostics_button = QPushButton("▤  Raport diagnostyczny")
+        self.diagnostics_button.setToolTip("Zapisz raport bez treści dyktowań")
         self.diagnostics_button.clicked.connect(lambda _checked=False: self.diagnostics_requested.emit())
-        self.update_button = icon_button("⬆", "Sprawdź aktualizacje")
+        self.update_button = QPushButton("⬆  Sprawdź aktualizacje")
         self.update_button.clicked.connect(lambda _checked=False: self.updates_requested.emit())
-        self.reset_button = icon_button("↺", "Przywróć ustawienia domyślne")
+        self.reset_button = QPushButton("↺  Ustawienia domyślne")
         self.reset_button.clicked.connect(lambda _checked=False: self.reset_requested.emit())
-        self.profile_save_button = icon_button("▣", "Zapisz profil dla aktywnej aplikacji")
+        self.profile_save_button = QPushButton("▣  Zapisz profil aplikacji")
+        self.profile_save_button.setToolTip("Zapisz formatowanie dla aktywnej aplikacji")
         self.profile_save_button.clicked.connect(lambda _checked=False: self.profile_save_requested.emit())
-        self.profile_delete_button = icon_button("▢", "Usuń profil aktywnej aplikacji")
+        self.profile_delete_button = QPushButton("▢  Usuń profil aplikacji")
+        self.profile_delete_button.setToolTip("Usuń profil aktywnej aplikacji")
         self.profile_delete_button.clicked.connect(lambda _checked=False: self.profile_delete_requested.emit())
         for button in (self.diagnostics_button, self.update_button, self.reset_button,
                        self.profile_save_button, self.profile_delete_button):
-            box.addWidget(button)
+            button.setMinimumHeight(42)
+        tools.addWidget(self.diagnostics_button, 0, 0)
+        tools.addWidget(self.update_button, 0, 1)
+        tools.addWidget(self.reset_button, 1, 0)
+        tools.addWidget(self.profile_save_button, 1, 1)
+        tools.addWidget(self.profile_delete_button, 2, 0, 1, 2)
+        box.addLayout(tools)
         self.update_status_label = QLabel("")
         self.update_status_label.setStyleSheet(f"color:{MUTED}; font-size:10px")
         box.addWidget(self.update_status_label)
-        self.profile_label = QLabel("Profil aplikacji: globalny")
+        self.profile_label = QLabel("Profil globalny · bieżąca aplikacja")
         self.profile_label.setStyleSheet(f"color:{MUTED}; font-size:10px")
         box.addWidget(self.profile_label)
         layout.addWidget(card)
@@ -1010,7 +1031,7 @@ class SettingsWindow(QDialog):
                 self.model_status_label.setText("◌  Pobieranie lub ładowanie modelu… poczekaj przed dyktowaniem")
 
     def set_update_available(self, available):
-        self.update_button.setText("⬆●" if available else "⬆")
+        self.update_button.setText("⬆  Aktualizacja dostępna" if available else "⬆  Sprawdź aktualizacje")
 
     def set_undo_available(self, available):
         self._undo_enabled = available
