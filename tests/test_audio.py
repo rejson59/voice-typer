@@ -1,0 +1,105 @@
+import importlib
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+try:
+    import numpy as np
+except ModuleNotFoundError as exc:
+    raise unittest.SkipTest("Install numpy to test AudioCapture.") from exc
+
+
+class FakeInputStream:
+    def __init__(self, *, callback, fail_start=False, **_kwargs):
+        self.callback = callback
+        self.fail_start = fail_start
+        self.started = False
+        self.stopped = False
+        self.closed = False
+
+    def start(self):
+        if self.fail_start:
+            raise OSError("Device busy")
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def close(self):
+        self.closed = True
+
+
+class AudioCaptureTests(unittest.TestCase):
+    def _load_audio_module(self, devices, fail_start=False):
+        created = []
+
+        def input_stream(**kwargs):
+            stream = FakeInputStream(fail_start=fail_start, **kwargs)
+            created.append(stream)
+            return stream
+
+        fake_sd = types.SimpleNamespace(
+            query_devices=lambda: devices,
+            InputStream=input_stream,
+        )
+        with patch.dict(sys.modules, {"sounddevice": fake_sd}):
+            sys.modules.pop("voicetyper.audio", None)
+            module = importlib.import_module("voicetyper.audio")
+        return module, created
+
+    def test_noise_gate_gain_clipping_and_snapshot_tail(self):
+        module, streams = self._load_audio_module([
+            {"name": "Built-in Mic", "max_input_channels": 1},
+            {"name": "Speakers", "max_input_channels": 0},
+        ])
+        levels = []
+        capture = module.AudioCapture(
+            device_name="Built-in Mic",
+            level_callback=levels.append,
+            gain=2.0,
+            noise_gate=0.05,
+        )
+        self.assertEqual(capture.input_devices(), [("Built-in Mic", 0)])
+        capture.start()
+        cb = streams[0].callback
+
+        # Below noise gate -> zeroed
+        quiet = np.full((800, 1), 0.01, dtype=np.float32)
+        cb(quiet, 800, None, None)
+        # Above noise gate -> amplified by 2.0 and clipped to 1.0
+        loud = np.full((800, 1), 0.75, dtype=np.float32)
+        cb(loud, 800, None, None)
+
+        tail = capture.snapshot_tail(0.05)  # 800 samples at 16 kHz
+        self.assertEqual(len(tail), 800)
+        self.assertTrue(np.allclose(tail, 1.0))
+
+        full = capture.stop()
+        self.assertEqual(len(full), 1600)
+        self.assertTrue(np.allclose(full[:800], 0.0))
+        self.assertTrue(np.allclose(full[800:], 1.0))
+        self.assertEqual(len(levels), 2)
+        self.assertTrue(streams[0].stopped and streams[0].closed)
+
+    def test_missing_microphone_raises_helpful_error(self):
+        module, _streams = self._load_audio_module([{"name": "USB Mic", "max_input_channels": 2}])
+        capture = module.AudioCapture(device_name="Missing Mic")
+        with self.assertRaisesRegex(RuntimeError, "Missing Mic"):
+            capture.start()
+
+    def test_stream_start_failure_closes_stream_and_resets_state(self):
+        module, streams = self._load_audio_module(
+            [{"name": "USB Mic", "max_input_channels": 1}],
+            fail_start=True,
+        )
+        capture = module.AudioCapture(device_name="USB Mic")
+        with self.assertRaises(OSError):
+            capture.start()
+        self.assertTrue(streams[0].closed)
+        self.assertFalse(capture._active)
+        self.assertIsNone(capture._stream)
+
+
+if __name__ == "__main__":
+    unittest.main()

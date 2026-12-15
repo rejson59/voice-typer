@@ -1,0 +1,1279 @@
+"""VoiceTyper desktop orchestration: tray, audio, recognition, safety and updates."""
+from __future__ import annotations
+
+import ctypes
+import gc
+import json
+import os
+from ctypes import wintypes
+import platform
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+if sys.platform == "win32":
+    import win32api
+    import win32con
+    import win32gui
+    import win32process
+    import winreg
+else:
+    win32api = None
+    win32con = None
+    win32gui = None
+    win32process = None
+    winreg = None
+
+from PySide6.QtCore import QObject, Signal, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
+
+from . import __version__
+from .audio import AudioCapture
+from .clipboard import ClipboardPaster
+from .config import DEFAULTS, SettingsStore, resolve_capture_options
+from .benchmark import word_error_rate
+from .hotkeys import GlobalHotkey
+from .postprocess import apply_customizations, apply_format, clean_transcript
+from .stt import SpeechEngine
+from .targeting import (
+    focused_caret_bounds,
+    focused_text_bounds,
+    physical_point_to_logical,
+    physical_rect_to_logical,
+)
+from .ui import ModelBenchmarkDialog, Pill, PreviewDialog, SettingsWindow, tray_icon
+from .updater import (
+    download_installer,
+    fetch_releases,
+    schedule_installer_after_exit,
+    select_latest_release,
+    validate_release_url,
+)
+
+
+class Signals(QObject):
+    key_pressed = Signal()
+    key_released = Signal()
+    escape = Signal()
+    key_captured = Signal(str)
+    key_capture_cancelled = Signal()
+    show_settings = Signal()
+    level = Signal(float)
+    model_ready = Signal(int, bool, str)
+    model_switched = Signal(int, object, str, str)
+    transcript = Signal(str, str)
+    partial_text = Signal(int, str)
+    paste_complete = Signal(str, str)
+    update_check = Signal(str, str, str)
+    update_progress = Signal(int)
+    benchmark_progress = Signal(str)
+    benchmark_finished = Signal(object, str, str)
+
+
+class _NoopHotkeys:
+    """Disable OS-level keyboard hooks during a UI startup smoke test."""
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def set_hotkey(self, _hotkey):
+        pass
+
+    def capture_next(self):
+        pass
+
+    def cancel_capture(self):
+        return False
+
+    def stop(self):
+        pass
+
+
+class VoiceTyperApp:
+    def __init__(self, app: QApplication, smoke_test: bool = False):
+        self.app = app
+        self.smoke_test = smoke_test
+        self.store = SettingsStore()
+        self.signals = Signals()
+        self.engine = SpeechEngine(self.store.get("model", "tiny"))
+        self.preview_engine: SpeechEngine | None = None
+        self.audio: AudioCapture | None = None
+        self.test_audio: AudioCapture | None = None
+        self.paster = ClipboardPaster()
+        self.state = "idle"
+        self._target_hwnd: int | None = None
+        self._last_app_key = ""
+        self._last_app_name = ""
+        self._last_paste_hwnd: int | None = None
+        self._last_paste_at = 0.0
+        self._pending_dialog: PreviewDialog | None = None
+        self._transcript_handled = False
+        self._model_loading = False
+        self._model_load_generation = 0
+        self._recording_generation = 0
+        self._partial_busy = threading.Lock()
+        self._uia_query_lock = threading.Lock()
+        self._benchmark_capture: AudioCapture | None = None
+        self._benchmark_samples = None
+        self._benchmark_dialog: ModelBenchmarkDialog | None = None
+        self._benchmark_elapsed = 0
+        self._benchmark_cancel = threading.Event()
+        self._update_check_in_progress = False
+        self._update_download_in_progress = False
+        self._silent_update_check = False
+        self._tray = QSystemTrayIcon(tray_icon(), app)
+        self._tray.setToolTip("VoiceTyper · dyktowanie")
+        self._menu = QMenu()
+        open_action = QAction("⚙  Ustawienia", self._menu)
+        open_action.triggered.connect(self.open_settings)
+        self._menu.addAction(open_action)
+        undo_action = QAction("↶  Cofnij ostatnie wklejenie", self._menu)
+        undo_action.triggered.connect(self._undo_last_paste)
+        self._menu.addAction(undo_action)
+        self._menu.addSeparator()
+        quit_action = QAction("⏻  Zamknij", self._menu)
+        quit_action.triggered.connect(self.quit)
+        self._menu.addAction(quit_action)
+        self._tray.setContextMenu(self._menu)
+        self._tray.activated.connect(self._tray_activated)
+        self._tray.show()
+
+        self.pill = Pill(self.store.get("pill_position"))
+        self.pill.moved.connect(lambda x, y: self.store.set("pill_position", [x, y]))
+        self.pill.hide()
+        self._hide_timer = QTimer()
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self.pill.dismiss)
+        self._undo_timer = QTimer()
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.timeout.connect(self._expire_undo)
+        self._partial_timer = QTimer()
+        self._partial_timer.setInterval(3000)
+        self._partial_timer.timeout.connect(self._make_partial_preview)
+        self._benchmark_record_timer = QTimer()
+        self._benchmark_record_timer.setInterval(1000)
+        self._benchmark_record_timer.timeout.connect(self._benchmark_record_tick)
+
+        devices = [] if self.smoke_test else self._devices()
+        self.settings = SettingsWindow(self.store.data, self.store.get("history", []), devices)
+        self.settings.hotkey_requested.connect(self._start_hotkey_capture)
+        self.settings.setting_changed.connect(self._set_setting)
+        self.settings.microphone_test_requested.connect(self._toggle_microphone_test)
+        self.settings.refresh_devices_requested.connect(self._refresh_devices)
+        self.settings.copy_requested.connect(self._copy_history)
+        self.settings.delete_history_requested.connect(self._delete_history)
+        self.settings.clear_history_requested.connect(self._clear_history)
+        self.settings.undo_requested.connect(self._undo_last_paste)
+        self.settings.dictionary_added.connect(self._add_dictionary_entry)
+        self.settings.dictionary_removed.connect(self._remove_dictionary_entry)
+        self.settings.diagnostics_requested.connect(self._export_diagnostics)
+        self.settings.updates_requested.connect(self._check_updates)
+        self.settings.reset_requested.connect(self._reset_settings)
+        self.settings.profile_save_requested.connect(self._save_profile)
+        self.settings.profile_delete_requested.connect(self._delete_profile)
+        self.settings.retry_model_requested.connect(self._retry_model)
+        self.settings.benchmark_requested.connect(self._open_benchmark)
+        self.settings.closed.connect(self._on_settings_closed)
+
+        self.signals.key_pressed.connect(self._hotkey_pressed, Qt.ConnectionType.QueuedConnection)
+        self.signals.key_released.connect(self._hotkey_released, Qt.ConnectionType.QueuedConnection)
+        self.signals.escape.connect(self._escape, Qt.ConnectionType.QueuedConnection)
+        self.signals.key_captured.connect(self._hotkey_captured, Qt.ConnectionType.QueuedConnection)
+        self.signals.key_capture_cancelled.connect(self._hotkey_capture_cancelled, Qt.ConnectionType.QueuedConnection)
+        self.signals.show_settings.connect(self.open_settings, Qt.ConnectionType.QueuedConnection)
+        self.signals.level.connect(self._set_live_level, Qt.ConnectionType.QueuedConnection)
+        self.signals.model_ready.connect(self._model_loaded, Qt.ConnectionType.QueuedConnection)
+        self.signals.model_switched.connect(self._model_switched, Qt.ConnectionType.QueuedConnection)
+        self.signals.transcript.connect(self._transcript_ready, Qt.ConnectionType.QueuedConnection)
+        self.signals.partial_text.connect(self._show_partial_preview, Qt.ConnectionType.QueuedConnection)
+        self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
+        self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
+        self.signals.update_progress.connect(self._update_progress, Qt.ConnectionType.QueuedConnection)
+        self.signals.benchmark_progress.connect(self._benchmark_progress, Qt.ConnectionType.QueuedConnection)
+        self.signals.benchmark_finished.connect(self._benchmark_finished, Qt.ConnectionType.QueuedConnection)
+
+        hotkey_type = _NoopHotkeys if self.smoke_test else GlobalHotkey
+        self.hotkeys = hotkey_type(
+            self.store.get("hotkey", "f9"),
+            self.signals.key_pressed.emit,
+            self.signals.key_released.emit,
+            self.signals.escape.emit,
+            self.signals.key_captured.emit,
+            self.signals.key_capture_cancelled.emit,
+        )
+        if not self.smoke_test:
+            self._warm_model()
+            try:
+                self._write_autostart(bool(self.store.get("autostart", False)), persist=False)
+            except OSError:
+                pass
+            if not self.store.get("onboarded", False):
+                self.open_settings()
+                self.store.set("onboarded", True)
+            if getattr(sys, "frozen", False):
+                QTimer.singleShot(12000, lambda: self._check_updates(silent=True))
+
+    @staticmethod
+    def _devices():
+        try:
+            return AudioCapture.input_devices()
+        except Exception:
+            return []
+
+    def _warm_model(self):
+        self._model_loading = True
+        self._model_load_generation += 1
+        generation = self._model_load_generation
+        engine = self.engine
+
+        def worker():
+            try:
+                engine.load()
+                self.signals.model_ready.emit(generation, True, "")
+            except Exception as exc:
+                self.signals.model_ready.emit(generation, False, str(exc))
+
+        threading.Thread(target=worker, name="VoiceTyper-model-warmup", daemon=True).start()
+
+    def _model_loaded(self, generation: int, ready: bool, error: str):
+        if generation != self._model_load_generation:
+            return
+        self._model_loading = False
+        self.settings.set_model_status(ready, not ready)
+        if self.smoke_test:
+            if ready:
+                QTimer.singleShot(200, self.quit)
+            else:
+                self.app.exit(2)
+            return
+        if not ready:
+            self._show_error("Model niedostępny. Sprawdź połączenie.")
+
+    def _tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.open_settings()
+
+    def open_settings(self):
+        self.settings.set_history(self.store.get("history", []))
+        self.settings.load_settings(self.store.data)
+        self.settings.set_profile_status(self._last_app_name or "bieżąca aplikacja", self._last_app_key in self.store.get("profiles", {}))
+        self.settings.show()
+        self.settings.raise_()
+        self.settings.activateWindow()
+
+    def _on_settings_closed(self):
+        self._stop_microphone_test()
+        if self.hotkeys.cancel_capture():
+            self.settings.set_hotkey(self.store.get("hotkey", "f9"))
+
+    def _start_hotkey_capture(self):
+        self.settings.set_capture_hint()
+        self.hotkeys.capture_next()
+
+    def _hotkey_captured(self, name: str):
+        self.store.set("hotkey", name)
+        self.hotkeys.set_hotkey(name)
+        self.settings.set_hotkey(name)
+
+    def _hotkey_capture_cancelled(self):
+        self.settings.set_hotkey(self.store.get("hotkey", "f9"))
+
+    def _hotkey_pressed(self):
+        if self.store.get("mode", "push_to_talk") == "toggle":
+            if self.state == "idle":
+                self._begin_recording()
+            elif self.state == "recording":
+                self._finish_recording()
+        else:
+            self._begin_recording()
+
+    def _hotkey_released(self):
+        if self.store.get("mode", "push_to_talk") == "push_to_talk":
+            self._finish_recording()
+
+    def _unload_preview_engine(self):
+        engine = self.preview_engine
+        self.preview_engine = None
+        if engine is not None:
+            engine.unload()
+
+    def _set_setting(self, key: str, value):
+        if key == "autostart":
+            try:
+                self._write_autostart(bool(value), persist=True)
+            except OSError as exc:
+                self.settings.load_settings(self.store.data)
+                self._show_error(f"Autostart: {exc}")
+            return
+        if key == "model":
+            self._switch_model(str(value))
+            return
+        if key == "microphone":
+            self._stop_microphone_test()
+        try:
+            self.store.set(key, value)
+            if key == "live_preview" and not value:
+                self._unload_preview_engine()
+            elif key == "history_enabled" and not value:
+                self.store.clear_history()
+                self.settings.set_history([])
+            elif key == "history_retention_days":
+                self.settings.set_history(self.store.get("history", []))
+        except Exception as exc:
+            self._show_error(f"Ustawienie: {exc}")
+            self.settings.load_settings(self.store.data)
+
+    def _write_autostart(self, enabled: bool, persist: bool):
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                if getattr(sys, "frozen", False):
+                    command = subprocess.list2cmdline([sys.executable])
+                else:
+                    executable = sys.executable
+                    if executable.lower().endswith("python.exe"):
+                        candidate = executable[:-10] + "pythonw.exe"
+                        if os.path.isfile(candidate):
+                            executable = candidate
+                    script = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "main.py"))
+                    command = subprocess.list2cmdline([executable, script])
+                winreg.SetValueEx(key, "VoiceTyper", 0, winreg.REG_SZ, command)
+            else:
+                try:
+                    winreg.DeleteValue(key, "VoiceTyper")
+                except FileNotFoundError:
+                    pass
+        if persist:
+            self.store.set("autostart", enabled)
+
+    @staticmethod
+    def _process_image_path(pid: int) -> str:
+        """Query the executable path for a PID, including elevated and UWP apps."""
+        kernel32 = ctypes.windll.kernel32
+        limited_access = 0x1000  # PROCESS_QUERY_LIMITED_INFORMATION
+        handle = kernel32.OpenProcess(limited_access, False, int(pid))
+        if handle:
+            try:
+                size = wintypes.DWORD(32768)
+                buffer = ctypes.create_unicode_buffer(size.value)
+                if kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                    return buffer.value
+            finally:
+                kernel32.CloseHandle(handle)
+        process = win32api.OpenProcess(win32con.PROCESS_QUERY_INFORMATION | win32con.PROCESS_VM_READ, False, pid)
+        try:
+            return win32process.GetModuleFileNameEx(process, 0)
+        finally:
+            win32api.CloseHandle(process)
+
+    def _foreground_context(self):
+        try:
+            hwnd = int(win32gui.GetForegroundWindow())
+        except Exception:
+            return None, "", ""
+        try:
+            _thread_id, pid = win32process.GetWindowThreadProcessId(hwnd)
+            path = self._process_image_path(pid)
+            return hwnd, Path(path).name.casefold(), Path(path).stem
+        except Exception:
+            return hwnd, "", ""
+
+    def _uia_text_bounds(self, hwnd):
+        """Ask Windows UI Automation for the focused editor bounds (useful in browsers)."""
+        try:
+            window_bounds = win32gui.GetWindowRect(hwnd)
+        except Exception:
+            return None
+
+        if not self._uia_query_lock.acquire(blocking=False):
+            return None
+        result = []
+        complete = threading.Event()
+
+        def query():
+            try:
+                import uiautomation as auto
+                with auto.UIAutomationInitializerInThread():
+                    focused = auto.GetFocusedControl()
+                    caret = focused_caret_bounds(focused, auto, window_bounds)
+                    result.append(caret or focused_text_bounds(focused, window_bounds))
+            except Exception:
+                result.append(None)
+            finally:
+                complete.set()
+                self._uia_query_lock.release()
+
+        # Browser accessibility providers can be slow or unresponsive. Don't
+        # delay hotkey/audio startup indefinitely; the legacy window fallback
+        # remains available if the query doesn't return quickly.
+        worker = threading.Thread(target=query, name="VoiceTyper-UIA-focus", daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            self._uia_query_lock.release()
+            return None
+        if complete.wait(0.35) and result:
+            return result[0]
+        return None
+
+    @staticmethod
+    def _monitor_coordinate_mapping(hwnd, point=None):
+        """Return (monitor_physical_rect, screen_logical_rect) for DPI conversion."""
+        try:
+            if point is not None:
+                hmon = win32api.MonitorFromPoint((int(point[0]), int(point[1])), win32con.MONITOR_DEFAULTTONEAREST)
+            else:
+                hmon = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
+            info = win32api.GetMonitorInfo(hmon)
+            monitor_physical = tuple(map(int, info["Monitor"]))
+            device_name = str(info.get("Device", ""))
+        except Exception:
+            return None
+        screens = QApplication.screens()
+        screen = next((item for item in screens if item.name() == device_name), None)
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        if screen is None:
+            return None
+        geo = screen.geometry()
+        screen_logical = (geo.left(), geo.top(), geo.left() + geo.width(), geo.top() + geo.height())
+        return monitor_physical, screen_logical
+
+    def _to_logical_point(self, hwnd, point):
+        mapping = self._monitor_coordinate_mapping(hwnd, point=point)
+        if not mapping:
+            return int(point[0]), int(point[1])
+        return physical_point_to_logical(point, mapping[0], mapping[1])
+
+    def _to_logical_rect(self, hwnd, rect):
+        center = ((int(rect[0]) + int(rect[2])) // 2, (int(rect[1]) + int(rect[3])) // 2)
+        mapping = self._monitor_coordinate_mapping(hwnd, point=center)
+        if not mapping:
+            return tuple(map(int, rect))
+        return physical_rect_to_logical(rect, mapping[0], mapping[1])
+
+    def _pill_position_above_target(self, hwnd):
+        if not hwnd:
+            return None
+        try:
+            thread_id, _pid = win32process.GetWindowThreadProcessId(hwnd)
+
+            class GuiThreadInfo(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
+                    ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
+                    ("rcCaret", wintypes.RECT),
+                ]
+
+            info = GuiThreadInfo()
+            info.cbSize = ctypes.sizeof(info)
+            user32 = ctypes.windll.user32
+            if user32.GetGUIThreadInfo(thread_id, ctypes.byref(info)) and info.hwndCaret:
+                point = wintypes.POINT(info.rcCaret.left, info.rcCaret.top)
+                if user32.ClientToScreen(info.hwndCaret, ctypes.byref(point)):
+                    logical_x, logical_y = self._to_logical_point(hwnd, (point.x, point.y))
+                    return (logical_x - self.pill.width() // 2, logical_y - self.pill.height() - 14)
+        except Exception:
+            pass
+
+        # Chromium/Firefox editors don't always expose a classic Win32 caret.
+        # UIA gives us the focused text input's bounds instead of placing the
+        # pill at the bottom edge of the entire browser window.
+        bounds = self._uia_text_bounds(hwnd)
+        if bounds:
+            left, top, right, _bottom = self._to_logical_rect(hwnd, bounds)
+            return ((left + right - self.pill.width()) // 2,
+                    top - self.pill.height() - 14)
+        try:
+            left, top, right, bottom = self._to_logical_rect(hwnd, win32gui.GetWindowRect(hwnd))
+            return ((left + right - self.pill.width()) // 2,
+                    bottom - self.pill.height() - 24)
+        except Exception:
+            return None
+
+    def _profile_for(self, app_key: str):
+        return self.store.get("profiles", {}).get(app_key, {}) if app_key else {}
+
+    def _begin_recording(self):
+        if self.state != "idle":
+            return
+        self._stop_microphone_test()
+        self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
+        profile = self._profile_for(self._last_app_key)
+        self._capture_language, self._capture_format = resolve_capture_options(self.store.data, profile)
+        try:
+            self._hide_timer.stop()
+            settings = self.store.data
+            self.audio = AudioCapture(settings.get("microphone"), self.signals.level.emit,
+                                      settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
+            try:
+                self.audio.start()
+            except Exception:
+                if not settings.get("microphone"):
+                    raise
+                self.store.set("microphone", None)
+                self.settings.refresh_devices(self._devices(), None)
+                self.audio = AudioCapture(None, self.signals.level.emit, settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
+                self.audio.start()
+            self._transcript_handled = False
+            self._recording_generation += 1
+            self.state = "recording"
+            self.pill.set_preview_text("")
+            self.pill.set_state("listening")
+            self.pill.reveal(self._pill_position_above_target(self._target_hwnd))
+            if settings.get("live_preview", False):
+                self._partial_timer.start()
+        except Exception as exc:
+            self.audio = None
+            self.state = "idle"
+            self._show_error(f"Mikrofon niedostępny: {exc}")
+
+    def _finish_recording(self):
+        if self.state != "recording" or self.audio is None:
+            return
+        try:
+            samples = self.audio.stop()
+        except Exception as exc:
+            self.audio = None
+            self.state = "idle"
+            self._show_error(f"Mikrofon: {exc}")
+            return
+        self.audio = None
+        self._partial_timer.stop()
+        self.state = "processing"
+        self.pill.set_state("processing")
+        language = self._capture_language
+        engine = self.engine
+        context_terms = self._speech_context_terms()
+        threading.Thread(
+            target=self._transcribe, args=(engine, samples, language, context_terms), daemon=True
+        ).start()
+
+    def _speech_context_terms(self):
+        """Return the user's preferred spellings for local ASR context."""
+        terms = []
+        for mapping in (self.store.get("dictionary", {}), self.store.get("replacements", {})):
+            for target in mapping.values():
+                value = " ".join(str(target).split())
+                if value and value.casefold() not in {term.casefold() for term in terms}:
+                    terms.append(value)
+        return terms[:12]
+
+    def _make_partial_preview(self):
+        if self.state != "recording" or self.audio is None or not self._partial_busy.acquire(blocking=False):
+            return
+        samples = self.audio.snapshot_tail(8.0)
+        if len(samples) < 16000 * 2:
+            self._partial_busy.release()
+            return
+        language = self._capture_language
+        context_terms = self._speech_context_terms()
+        generation = self._recording_generation
+        if self.engine.model_name == "tiny":
+            preview_engine = self.engine
+        else:
+            if self.preview_engine is None:
+                self.preview_engine = SpeechEngine("tiny")
+            preview_engine = self.preview_engine
+
+        def worker():
+            try:
+                # A tiny int8 model supplies quick interim text; the selected model
+                # still performs the final transcript after recording stops.
+                preview_engine.load()
+                text = preview_engine.transcribe(
+                    samples, None if language == "auto" else language,
+                    context_terms=context_terms,
+                )
+                self.signals.partial_text.emit(generation, text)
+            except Exception:
+                pass
+            finally:
+                self._partial_busy.release()
+
+        threading.Thread(target=worker, name="VoiceTyper-live-preview", daemon=True).start()
+
+    def _show_partial_preview(self, generation: int, raw: str):
+        if self.state == "recording" and generation == self._recording_generation and raw.strip():
+            self.pill.set_preview_text(clean_transcript(raw)[:120])
+
+    def _transcribe(self, engine, samples, language, context_terms=None):
+        try:
+            # Do not let a preview decode compete with the final recognition pass.
+            with self._partial_busy:
+                text = engine.transcribe(
+                    samples, None if language == "auto" else language,
+                    context_terms=context_terms,
+                )
+            self.signals.transcript.emit(text, "")
+        except Exception as exc:
+            self.signals.transcript.emit("", str(exc))
+
+    def _transcript_ready(self, raw: str, error: str):
+        if self.state != "processing" or self._transcript_handled:
+            return
+        self._transcript_handled = True
+        if error:
+            self.state = "idle"
+            self._show_error("Rozpoznawanie nie powiodło się. Sprawdź model.")
+            return
+        text = clean_transcript(raw, code_mode=getattr(self, "_capture_format", "plain") == "code")
+        text = apply_customizations(text, self.store.get("dictionary", {}), self.store.get("replacements", {}))
+        text = apply_format(text, getattr(self, "_capture_format", "plain"))
+        if not text.strip():
+            self.state = "idle"
+            self.pill.set_state("done")
+            self._hide_timer.start(500)
+            return
+        if self.store.get("pill_preview", False):
+            self.pill.set_preview_text(text[:120])
+        else:
+            self.pill.set_preview_text("")
+        if self.store.get("preview_before_paste", False):
+            self._pending_dialog = PreviewDialog(text, self.settings)
+            self._pending_dialog.accepted_text.connect(self._accept_preview)
+            self._pending_dialog.rejected.connect(self._cancel_preview)
+            self._pending_dialog.show()
+            self._pending_dialog.raise_()
+            self._pending_dialog.activateWindow()
+            return
+        self._commit_text(text)
+
+    def _accept_preview(self, text: str):
+        self._pending_dialog = None
+        if text.strip():
+            self._commit_text(text.strip())
+        else:
+            self._cancel_preview()
+
+    def _cancel_preview(self):
+        self._pending_dialog = None
+        self.state = "idle"
+        self.pill.set_state("done")
+        self._hide_timer.start(450)
+
+    def _commit_text(self, text: str):
+        self.store.add_history(text)
+        self.settings.set_history(self.store.get("history", []))
+        self.pill.set_state("processing")
+        threading.Thread(target=self._paste_worker, args=(text, self._target_hwnd), daemon=True).start()
+
+    def _paste_worker(self, text, hwnd):
+        try:
+            self.paster.paste(text, hwnd)
+            self.signals.paste_complete.emit(text, "")
+        except Exception as exc:
+            self.signals.paste_complete.emit("", str(exc))
+
+    def _paste_complete(self, text: str, error: str):
+        self.state = "idle"
+        if error:
+            self._show_error("Nie udało się wkleić tekstu.")
+            return
+        self._last_paste_hwnd = self._target_hwnd
+        self._last_paste_at = time.monotonic()
+        self.settings.set_undo_available(True)
+        self._undo_timer.start(7000)
+        self.pill.set_state("done")
+        duration = int(float(self.store.get("pill_duration", 1.1)) * 1000)
+        self._hide_timer.start(max(300, duration))
+        self._target_hwnd = None
+
+    def _undo_last_paste(self):
+        if not self._last_paste_hwnd or time.monotonic() - self._last_paste_at > 7:
+            self._expire_undo()
+            return
+        hwnd = self._last_paste_hwnd
+        self._expire_undo()
+        threading.Thread(target=self.paster.undo, args=(hwnd,), daemon=True).start()
+
+    def _expire_undo(self):
+        self._last_paste_hwnd = None
+        self.settings.set_undo_available(False)
+
+    def _escape(self):
+        if self.state == "recording":
+            self._partial_timer.stop()
+            try:
+                if self.audio:
+                    self.audio.discard()
+            finally:
+                self.audio = None
+                self.state = "idle"
+                self._target_hwnd = None
+                self.pill.set_preview_text("")
+                self.pill.dismiss()
+                self._hide_timer.stop()
+        elif self._pending_dialog:
+            self._pending_dialog.reject()
+
+    def _toggle_microphone_test(self, enabled: bool):
+        if enabled:
+            try:
+                config = self.store.data
+                self.test_audio = AudioCapture(config.get("microphone"), self.signals.level.emit,
+                                               config.get("mic_gain", 1.0), config.get("noise_gate", 0.002))
+                self.test_audio.start()
+            except Exception as exc:
+                self.test_audio = None
+                self.settings.set_mic_test_active(False)
+                self._show_error(f"Test mikrofonu: {exc}")
+        else:
+            self._stop_microphone_test()
+
+    def _stop_microphone_test(self):
+        if self.test_audio:
+            try:
+                self.test_audio.stop()
+            except Exception:
+                pass
+            self.test_audio = None
+            self.settings.set_mic_test_active(False)
+
+    def _set_live_level(self, value: float):
+        self.pill.set_level(value)
+        self.settings.set_mic_level(value)
+
+    def _refresh_devices(self):
+        devices = self._devices()
+        selected = self.store.get("microphone")
+        names = {name for name, _index in devices}
+        if selected and selected not in names:
+            selected = None
+            self.store.set("microphone", None)
+        self.settings.refresh_devices(devices, selected)
+
+    def _open_benchmark(self):
+        if self.state != "idle":
+            self._show_error("Zakończ bieżące dyktowanie przed testem modeli.")
+            return
+        if not self.engine.ready:
+            self._show_error("Poczekaj, aż bieżący model zakończy ładowanie.")
+            return
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.show()
+            self._benchmark_dialog.raise_()
+            self._benchmark_dialog.activateWindow()
+            return
+        dialog = ModelBenchmarkDialog(self.settings)
+        dialog.start_recording_requested.connect(self._benchmark_start_recording)
+        dialog.stop_recording_requested.connect(self._benchmark_stop_recording)
+        dialog.run_requested.connect(self._run_model_benchmark)
+        dialog.cancel_requested.connect(self._cancel_benchmark)
+        dialog.finished.connect(lambda _result, current=dialog: self._benchmark_dialog_closed(current))
+        self._benchmark_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _cancel_benchmark(self):
+        self._benchmark_cancel.set()
+
+    def _benchmark_dialog_closed(self, dialog):
+        if self._benchmark_dialog is dialog:
+            if self.state == "benchmark_recording":
+                self._benchmark_stop_recording()
+            elif self.state == "benchmarking":
+                self._cancel_benchmark()
+            self._benchmark_samples = None
+            self._benchmark_dialog = None
+
+    def _benchmark_start_recording(self):
+        if self.state != "idle" or self._benchmark_dialog is None:
+            return
+        self._stop_microphone_test()
+        self._benchmark_samples = None
+        self._benchmark_elapsed = 0
+        try:
+            config = self.store.data
+            capture = AudioCapture(config.get("microphone"), gain=config.get("mic_gain", 1.0),
+                                   noise_gate=config.get("noise_gate", 0.002))
+            capture.start()
+            self._benchmark_capture = capture
+            self.state = "benchmark_recording"
+            self._benchmark_dialog.set_recording(True)
+            self._benchmark_dialog.set_status("Przeczytaj wzorzec naturalnym tempem; nagranie zatrzyma się po 30 sekundach.")
+            self._benchmark_record_timer.start()
+        except Exception as exc:
+            self._benchmark_capture = None
+            self.state = "idle"
+            self._benchmark_dialog.set_status(f"Nie udało się uruchomić mikrofonu: {exc}")
+
+    def _benchmark_record_tick(self):
+        if self.state != "benchmark_recording":
+            self._benchmark_record_timer.stop()
+            return
+        self._benchmark_elapsed += 1
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.set_status(f"Nagrywam próbkę… {self._benchmark_elapsed}/30 s")
+        if self._benchmark_elapsed >= 30:
+            self._benchmark_stop_recording()
+
+    def _benchmark_stop_recording(self):
+        self._benchmark_record_timer.stop()
+        capture = self._benchmark_capture
+        self._benchmark_capture = None
+        if self.state != "benchmark_recording" or capture is None:
+            return
+        try:
+            samples = capture.stop()
+            self._benchmark_samples = samples
+            seconds = len(samples) / AudioCapture.sample_rate
+            self.state = "idle"
+            if self._benchmark_dialog is not None:
+                self._benchmark_dialog.set_audio_ready(seconds)
+                self._benchmark_dialog.set_status("Próbka gotowa. Ten sam dźwięk trafi kolejno do każdego modelu.")
+        except Exception as exc:
+            self.state = "idle"
+            if self._benchmark_dialog is not None:
+                self._benchmark_dialog.set_status(f"Błąd kończenia nagrania: {exc}")
+
+    @staticmethod
+    def _physical_memory_gb():
+        try:
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            status = MemoryStatus()
+            status.dwLength = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return status.ullTotalPhys / (1024 ** 3), status.ullAvailPhys / (1024 ** 3)
+        except Exception:
+            pass
+        return None, None
+
+    @staticmethod
+    def _benchmark_hardware():
+        cpu = os.environ.get("PROCESSOR_IDENTIFIER") or platform.processor() or platform.machine()
+        cores = os.cpu_count() or 0
+        total, available = VoiceTyperApp._physical_memory_gb()
+        memory_text = (f"RAM: {total:.1f} GB łącznie, {available:.1f} GB wolne podczas testu"
+                       if total is not None else "RAM: niedostępna")
+        return f"CPU: {cpu}; wątki logiczne: {cores}; {memory_text}"
+
+    def _run_model_benchmark(self, reference: str, models):
+        if self.state != "idle" or self._benchmark_samples is None or self._benchmark_dialog is None:
+            return
+        if not self.engine.ready:
+            self._benchmark_dialog.set_status("Bieżący model nie jest gotowy; ponów próbę po jego załadowaniu.")
+            return
+        _total_ram, available_ram = self._physical_memory_gb()
+        if available_ram is not None:
+            large_selected = "large-v3-turbo" in models
+            small_selected = "small" in models
+            if large_selected and available_ram < 5.0:
+                warning = (f"Dostępne jest {available_ram:.1f} GB RAM-u, a Large Turbo może wymagać kilku GB więcej. "
+                           "Test może mocno spowolnić komputer lub zakończyć się błędem pamięci. Kontynuować?")
+            elif small_selected and available_ram < 2.5:
+                warning = (f"Windows zgłasza tylko {available_ram:.1f} GB wolnego RAM-u. "
+                           "Test modelu Small może spowolnić komputer. Kontynuować?")
+            else:
+                warning = ""
+            if warning:
+                answer = QMessageBox.question(
+                    self._benchmark_dialog, "Mało wolnej pamięci", warning,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+        samples = self._benchmark_samples.copy()
+        context_terms = self._speech_context_terms()
+        selected_model = self.engine.model_name
+        configured_language = self.store.get("language", "pl")
+        benchmark_language = None if configured_language == "auto" else configured_language
+        self._benchmark_cancel.clear()
+        self.state = "benchmarking"
+        self._benchmark_dialog.set_running(True)
+
+        def worker():
+            results = []
+            restore_error = ""
+            try:
+                self._unload_preview_engine()
+                self.engine.unload()
+                gc.collect()
+                for name in models:
+                    if self._benchmark_cancel.is_set():
+                        break
+                    self.signals.benchmark_progress.emit(f"Ładowanie modelu {name}… pierwszy test może też pobrać wagi.")
+                    candidate = SpeechEngine(name)
+                    load_started = time.perf_counter()
+                    try:
+                        candidate.load()
+                        if self._benchmark_cancel.is_set():
+                            break
+                        load_seconds = time.perf_counter() - load_started
+                        self.signals.benchmark_progress.emit(f"{name}: rozpoznaję tę samą próbkę…")
+                        inference_started = time.perf_counter()
+                        raw = candidate.transcribe(
+                            samples, language=benchmark_language, vad_filter=True, context_terms=context_terms,
+                        )
+                        inference_seconds = time.perf_counter() - inference_started
+                        text = clean_transcript(raw)
+                        results.append({
+                            "model": name, "load_seconds": load_seconds,
+                            "inference_seconds": inference_seconds,
+                            "beam_size": candidate.beam_size,
+                            "wer": word_error_rate(reference, text), "text": text,
+                        })
+                    except Exception as exc:
+                        results.append({"model": name, "error": str(exc)[:300]})
+                    finally:
+                        candidate.unload()
+                        del candidate
+                        gc.collect()
+            except Exception as exc:
+                results.append({"model": "benchmark", "error": str(exc)[:300]})
+            finally:
+                self.signals.benchmark_progress.emit(f"Przywracam wybrany model: {selected_model}…")
+                try:
+                    self.engine.load()
+                except Exception as exc:
+                    restore_error = str(exc)[:300]
+                self.signals.benchmark_finished.emit(results, self._benchmark_hardware(), restore_error)
+
+        thread = threading.Thread(target=worker, name="VoiceTyper-model-benchmark", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            self.state = "idle"
+            self._benchmark_dialog.set_running(False)
+            self._benchmark_dialog.set_status(f"Nie udało się uruchomić testu: {exc}")
+
+    def _benchmark_progress(self, message):
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.set_status(message)
+
+    def _benchmark_finished(self, results, hardware, restore_error):
+        self.state = "idle"
+        self.settings.set_model_status(self.engine.ready, not self.engine.ready)
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.set_results(results, hardware, restore_error)
+        if restore_error:
+            self._show_error("Test zakończony, ale nie udało się przywrócić modelu. Użyj przycisku ponownego ładowania.")
+
+    def _retry_model(self):
+        if self._model_loading:
+            return
+        self._switch_model(self.store.get("model", "tiny"))
+
+    def _switch_model(self, name: str):
+        if self.state != "idle" or self._model_loading:
+            self.settings.load_settings(self.store.data)
+            self._show_error("Zmień model po zakończeniu bieżącej operacji.")
+            return
+        if name == "large-v3-turbo":
+            _total_ram, available_ram = self._physical_memory_gb()
+            if available_ram is not None and available_ram < 5.0:
+                answer = QMessageBox.question(
+                    self.settings, "Duży model lokalny",
+                    f"Dostępne jest tylko {available_ram:.1f} GB RAM-u. Large Turbo może wymagać kilku GB więcej i spowolnić lub zatrzymać system. Pobiera się tylko po wybraniu. Kontynuować?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.settings.load_settings(self.store.data)
+                    return
+        if name == self.engine.model_name and self.engine.ready:
+            self.store.set("model", name)
+            return
+        self.settings.set_model_status(False, False)
+        self.state = "loading_model"
+        self._model_loading = True
+        self._model_load_generation += 1
+        generation = self._model_load_generation
+        previous_engine = self.engine
+        candidate = SpeechEngine(name)
+
+        def worker():
+            try:
+                # Avoid holding both sets of weights in RAM while switching to a large model.
+                self._unload_preview_engine()
+                previous_engine.unload()
+                candidate.load()
+                self.signals.model_switched.emit(generation, candidate, name, "")
+            except Exception as exc:
+                error = str(exc)
+                try:
+                    previous_engine.load()
+                except Exception as restore_exc:
+                    error += f"; nie udało się przywrócić poprzedniego modelu: {restore_exc}"
+                self.signals.model_switched.emit(generation, candidate, name, error)
+
+        threading.Thread(target=worker, name="VoiceTyper-model-switch", daemon=True).start()
+
+    def _model_switched(self, generation: int, engine, name: str, error: str):
+        if generation != self._model_load_generation:
+            return
+        self._model_loading = False
+        self.state = "idle"
+        if error:
+            self.settings.load_settings(self.store.data)
+            self.settings.set_model_status(self.engine.ready, not self.engine.ready)
+            message = (
+                f"Nie udało się uruchomić modelu {name}; pozostawiono poprzedni model.\n\n"
+                f"Szczegóły: {error[:1200]}"
+            )
+            if self.settings.isVisible():
+                QMessageBox.warning(self.settings, "Nie udało się zmienić modelu", message)
+            else:
+                self._tray.showMessage(
+                    "VoiceTyper — zmiana modelu nieudana", message,
+                    QSystemTrayIcon.MessageIcon.Warning, 12000,
+                )
+            self._show_error(f"Nie udało się załadować {name}; poprzedni model został przywrócony.")
+            return
+        self.engine = engine
+        self.store.set("model", name)
+        self.settings.set_model_status(True)
+
+    def _add_dictionary_entry(self, source, target):
+        mapping = dict(self.store.get("replacements", {}))
+        mapping[source] = target
+        self.store.set("replacements", mapping)
+        self.settings.set_phrases(self.store.get("dictionary", {}), mapping)
+
+    def _remove_dictionary_entry(self, source):
+        mapping = dict(self.store.get("replacements", {}))
+        mapping.pop(source, None)
+        dictionary = dict(self.store.get("dictionary", {}))
+        dictionary.pop(source, None)
+        self.store.set("replacements", mapping)
+        self.store.set("dictionary", dictionary)
+        self.settings.set_phrases(dictionary, mapping)
+
+    def _delete_history(self, index):
+        self.store.delete_history(index)
+        self.settings.set_history(self.store.get("history", []))
+
+    def _clear_history(self):
+        answer = QMessageBox.question(self.settings, "VoiceTyper", "Usunąć całą historię?",
+                                      QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
+                                      QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.store.clear_history()
+            self.settings.set_history([])
+
+    def _copy_history(self, text: str):
+        try:
+            self.paster.copy_text(text)
+        except Exception:
+            self._show_error("Schowek jest niedostępny.")
+
+    def _save_profile(self):
+        if not self._last_app_key:
+            self._show_error("Otwórz aplikację i rozpocznij w niej dyktowanie.")
+            return
+        profiles = dict(self.store.get("profiles", {}))
+        profiles[self._last_app_key] = {
+            "format_mode": self.store.get("format_mode", "plain"),
+        }
+        self.store.set("profiles", profiles)
+        self.settings.set_profile_status(self._last_app_name, True)
+
+    def _delete_profile(self):
+        profiles = dict(self.store.get("profiles", {}))
+        profiles.pop(self._last_app_key, None)
+        self.store.set("profiles", profiles)
+        self.settings.set_profile_status(self._last_app_name or "bieżąca aplikacja", False)
+
+    def _export_diagnostics(self):
+        path, _ = QFileDialog.getSaveFileName(self.settings, "Raport diagnostyczny", "VoiceTyper-diagnostics.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            report = {
+                "app_version": __version__,
+                "build_number": self._build_number(),
+                "windows": platform.platform(),
+                "python": platform.python_version(),
+                "model": self.store.get("model"),
+                "model_ready": self.engine.ready,
+                "model_error": str(self.engine.error)[:300] if self.engine.error else None,
+                "language": self.store.get("language"),
+                "mode": self.store.get("mode"),
+                "hotkey": self.store.get("hotkey"),
+                "format_mode": self.store.get("format_mode"),
+                "live_preview": self.store.get("live_preview"),
+                "release_channel": self.store.get("release_channel"),
+                "autostart": self.store.get("autostart"),
+                "history_enabled": self.store.get("history_enabled"),
+                "encrypt_history": self.store.get("encrypt_history"),
+                "audio_devices": [name for name, _ in self._devices()],
+            }
+            Path(path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            QMessageBox.information(self.settings, "VoiceTyper", "Raport zapisany.")
+        except OSError as exc:
+            self._show_error(f"Raport: {exc}")
+
+    def _check_updates(self, silent: bool = False):
+        if self._update_check_in_progress or self._update_download_in_progress:
+            return
+        self._update_check_in_progress = True
+        self._silent_update_check = silent
+        self.settings.set_update_busy(True)
+        threading.Thread(target=self._update_worker, daemon=True).start()
+
+    def _build_number(self):
+        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        candidates = [root / "assets" / "build_info.json", Path(sys.executable).resolve().parent / "build_info.json"]
+        for path in candidates:
+            try:
+                return int(json.loads(path.read_text(encoding="utf-8")).get("run_number", 0))
+            except Exception:
+                pass
+        return 0
+
+    def _update_worker(self):
+        try:
+            preview = self.store.get("release_channel", DEFAULTS["release_channel"]) == "preview"
+            releases = fetch_releases(include_prerelease=preview)
+            candidate = select_latest_release(releases, self._build_number(), include_prerelease=preview)
+            if candidate:
+                self.signals.update_check.emit(candidate["url"], "update", candidate["digest"])
+                return
+            self.signals.update_check.emit("", "current", "")
+        except Exception as exc:
+            self.signals.update_check.emit("", "error", str(exc))
+
+    def _update_result(self, url, status, detail=""):
+        silent_check = self._silent_update_check
+        if status in ("downloaded", "download_error"):
+            self._update_download_in_progress = False
+        else:
+            self._update_check_in_progress = False
+            self._silent_update_check = False
+        if status != "downloaded":
+            self.settings.set_update_busy(False)
+        if status == "update" and url:
+            self.settings.set_update_available(True)
+            if not detail:
+                self.settings.set_update_status("Brak sumy kontrolnej aktualizacji")
+                if not silent_check:
+                    QMessageBox.warning(self.settings, "VoiceTyper", "To wydanie nie publikuje sumy SHA-256; pobieranie zostało zablokowane.")
+                return
+            self.settings.show()
+            self.settings.raise_()
+            self.settings.activateWindow()
+            if not getattr(sys, "frozen", False):
+                try:
+                    validate_release_url(url)
+                except ValueError as exc:
+                    self.settings.set_update_status("Nieprawidłowy adres aktualizacji")
+                    QMessageBox.warning(self.settings, "VoiceTyper", str(exc))
+                    return
+                QMessageBox.information(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Zainstaluj ją z pobranego instalatora.")
+                QDesktopServices.openUrl(QUrl(url))
+                return
+            answer = QMessageBox.question(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Pobrać i zainstalować teraz?",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                          QMessageBox.StandardButton.Yes)
+            if answer == QMessageBox.StandardButton.Yes:
+                self._update_download_in_progress = True
+                self.settings.set_update_busy(True, "Pobieranie aktualizacji…")
+                threading.Thread(target=self._download_update_worker, args=(url, detail), daemon=True).start()
+        elif status == "downloaded":
+            self.settings.set_update_busy(True, "Instalowanie aktualizacji…")
+            try:
+                schedule_installer_after_exit(Path(url), os.getpid(), Path(sys.executable))
+                self.quit()
+            except Exception as exc:
+                self.settings.set_update_busy(False, "Nie udało się uruchomić instalatora")
+                QMessageBox.warning(self.settings, "VoiceTyper", f"Aktualizacja pobrana, ale instalacja nie wystartowała: {exc}")
+        elif status == "download_error":
+            self.settings.set_update_busy(False, "Pobieranie nie powiodło się")
+            QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się pobrać aktualizacji: {detail}")
+        elif status == "current":
+            self.settings.set_update_available(False)
+            self.settings.set_update_status("Masz aktualną wersję")
+            if not silent_check:
+                QMessageBox.information(self.settings, "VoiceTyper", "Brak nowszej wersji w wybranym kanale.")
+        else:
+            self.settings.set_update_status("Błąd sprawdzania aktualizacji")
+            if not silent_check:
+                QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się sprawdzić aktualizacji: {detail}")
+
+    def _update_progress(self, percent):
+        self.settings.set_update_status(f"Pobieranie aktualizacji · {percent}%")
+
+    def _download_update_worker(self, url, digest):
+        try:
+            if not digest:
+                raise ValueError("Brak sumy SHA-256 dla instalatora. Aktualizacja została zablokowana.")
+            root = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "VoiceTyper" / "Updates"
+            installer = download_installer(url, digest, root / "VoiceTyper-Setup.exe", self.signals.update_progress.emit)
+            self.signals.update_check.emit(str(installer), "downloaded", "")
+        except Exception as exc:
+            self.signals.update_check.emit("", "download_error", str(exc))
+
+    def _reset_settings(self):
+        answer = QMessageBox.question(self.settings, "VoiceTyper", "Przywrócić ustawienia domyślne?",
+                                      QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
+                                      QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._write_autostart(False, persist=False)
+        except OSError:
+            pass
+        self._unload_preview_engine()
+        self.store.reset(preserve_keys=("history", "model"))
+        self.settings.load_settings(self.store.data)
+        self.hotkeys.set_hotkey(self.store.get("hotkey", "f9"))
+        if self.engine.model_name != DEFAULTS["model"]:
+            self._switch_model(DEFAULTS["model"])
+        elif self.store.get("model") != DEFAULTS["model"]:
+            self.store.set("model", DEFAULTS["model"])
+            self.settings.load_settings(self.store.data)
+
+    def _show_error(self, message: str):
+        # Never clobber self.state here: errors raised while busy (e.g. trying to
+        # switch models during recording) must not corrupt the active state machine.
+        self.pill.set_preview_text("Błąd")
+        self.pill.set_state("error")
+        self.pill.reveal()
+        self._hide_timer.start(1700)
+        self._tray.setToolTip(f"VoiceTyper · {message}")
+        QTimer.singleShot(3500, lambda: self._tray.setToolTip("VoiceTyper · dyktowanie"))
+
+    def quit(self):
+        self._hide_timer.stop()
+        self._undo_timer.stop()
+        self._partial_timer.stop()
+        self._benchmark_record_timer.stop()
+        self._benchmark_cancel.set()
+        if self.audio:
+            try:
+                self.audio.discard()
+            except Exception:
+                pass
+            self.audio = None
+        if self._benchmark_capture:
+            try:
+                self._benchmark_capture.discard()
+            except Exception:
+                pass
+            self._benchmark_capture = None
+        self._stop_microphone_test()
+        self._unload_preview_engine()
+        if self._pending_dialog:
+            self._pending_dialog.close()
+            self._pending_dialog = None
+        if self._benchmark_dialog:
+            self._benchmark_dialog.close()
+            self._benchmark_dialog = None
+        self.hotkeys.stop()
+        self._tray.hide()
+        self.pill.hide()
+        self.settings.close()
+        self.app.quit()
