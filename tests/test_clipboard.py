@@ -122,6 +122,29 @@ class ClipboardPasterTests(unittest.TestCase):
             self.assertEqual(cancelled, [True])
             self.assertIsNone(paster._pending_snapshot)
 
+    def test_consecutive_pastes_preserve_original_snapshot_until_final_restore(self):
+        fake_clip = FakeWin32Clipboard({FakeWin32Clipboard.CF_UNICODETEXT: "original user clip"})
+        fake_con = types.SimpleNamespace(
+            CF_UNICODETEXT=FakeWin32Clipboard.CF_UNICODETEXT,
+            CF_DIB=FakeWin32Clipboard.CF_DIB,
+            CF_HDROP=FakeWin32Clipboard.CF_HDROP,
+        )
+        sent = []
+        paster = ClipboardPaster(restore_delay=0.05)
+        with (
+            patch.object(clipboard_module, "win32clipboard", fake_clip),
+            patch.object(clipboard_module, "win32con", fake_con),
+            patch.object(clipboard_module.time, "sleep", return_value=None),
+            patch.object(paster, "_send_paste", side_effect=lambda: sent.append(fake_clip.formats[FakeWin32Clipboard.CF_UNICODETEXT])),
+        ):
+            paster.paste("Pierwsze zdanie.")
+            paster.paste(" Drugie zdanie.")
+            self.assertEqual(sent, ["Pierwsze zdanie.", " Drugie zdanie."])
+            self.assertEqual(paster._pending_snapshot["text"], "original user clip")
+            paster._restore_timer.cancel()
+            paster._on_restore_timer(" Drugie zdanie.")
+            self.assertEqual(fake_clip.formats[FakeWin32Clipboard.CF_UNICODETEXT], "original user clip")
+
 
 if __name__ == "__main__":
     unittest.main()

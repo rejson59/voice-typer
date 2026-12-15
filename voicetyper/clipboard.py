@@ -79,28 +79,33 @@ class ClipboardPaster:
     def __init__(self, restore_delay: float = 0.9):
         self.restore_delay = float(restore_delay)
         self._lock = threading.Lock()
+        self._paste_lock = threading.Lock()
         self._restore_timer: threading.Timer | None = None
         self._pending_snapshot: dict[str, Any] | None = None
 
     def paste(self, text: str, target_hwnd: int | None = None) -> None:
         if not text:
             return
-        with self._lock:
-            if self._restore_timer is not None:
-                self._restore_timer.cancel()
-                self._restore_timer = None
-            if self._pending_snapshot is None:
-                self._pending_snapshot = self._snapshot()
-        self._write_text(text)
-        if target_hwnd:
-            self._focus_window(target_hwnd)
-        time.sleep(0.06)
-        self._send_paste()
-        with self._lock:
-            timer = threading.Timer(self.restore_delay, self._on_restore_timer, args=(text,))
-            timer.daemon = True
-            self._restore_timer = timer
-            timer.start()
+        with self._paste_lock:
+            with self._lock:
+                if self._restore_timer is not None:
+                    self._restore_timer.cancel()
+                    self._restore_timer = None
+                if self._pending_snapshot is None:
+                    self._pending_snapshot = self._snapshot()
+            self._write_text(text)
+            if target_hwnd:
+                self._focus_window(target_hwnd)
+            time.sleep(0.06)
+            self._send_paste()
+            # Give the target window a brief moment to read the clipboard before
+            # another incremental chunk can overwrite it.
+            time.sleep(0.08)
+            with self._lock:
+                timer = threading.Timer(self.restore_delay, self._on_restore_timer, args=(text,))
+                timer.daemon = True
+                self._restore_timer = timer
+                timer.start()
 
     def copy_text(self, text: str) -> None:
         """Copy text intentionally to the clipboard with retries and cancel pending restore."""

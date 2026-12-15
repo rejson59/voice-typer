@@ -214,7 +214,8 @@ class Pill(QWidget):
             if self.preview_text:
                 p.setPen(QColor("#c8d0ca"))
                 rect = QRectF(132, 8, self.width() - 145, self.height() - 16)
-                snippet = QFontMetrics(p.font()).elidedText(self.preview_text, Qt.TextElideMode.ElideRight, int(rect.width()))
+                elide = Qt.TextElideMode.ElideLeft if self.state == "listening" else Qt.TextElideMode.ElideRight
+                snippet = QFontMetrics(p.font()).elidedText(self.preview_text, elide, int(rect.width()))
                 p.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, snippet)
         finally:
             p.end()
@@ -725,11 +726,44 @@ class SettingsWindow(QDialog):
             self.format_buttons[name] = button
             formatrow.addWidget(button)
         box.addLayout(formatrow)
+        self.streaming_chunks_check = QCheckBox("⚡  Przetwarzaj w trakcie mówienia (po pauzach)")
+        self.streaming_chunks_check.setToolTip(
+            "Po krótkiej pauzie między zdaniami ukończony fragment rozpoznaje się od razu w tle — po zakończeniu nagrania tekst pojawia się znacznie szybciej."
+        )
+        self.streaming_chunks_check.toggled.connect(self._on_streaming_chunks_toggled)
+        box.addWidget(self.streaming_chunks_check)
+        self.live_insert_check = QCheckBox("⤵  Wklejaj zdania na bieżąco podczas mówienia")
+        self.live_insert_check.setToolTip(
+            "Każdy ukończony fragment po pauzie wkleja się od razu do aktywnego okna (jak na klawiaturze w telefonie). Wymaga przetwarzania po pauzach i wyłączonego potwierdzania przed wklejeniem."
+        )
+        self.live_insert_check.toggled.connect(lambda value: self.setting_changed.emit("live_insert", value))
+        box.addWidget(self.live_insert_check)
+        self.auto_stop_check = QCheckBox("⏱  Zakończ automatycznie po ciszy (tryb przełączania)")
+        self.auto_stop_check.setToolTip(
+            "W trybie przełączania klikasz skrót raz, mówisz, a po ciszy nagranie samo się kończy i wkleja tekst."
+        )
+        self.auto_stop_check.toggled.connect(self._on_auto_stop_toggled)
+        box.addWidget(self.auto_stop_check)
+        autostop_row = QHBoxLayout()
+        autostop_row.addWidget(self._section_label("…", "Cisza do auto-stop"))
+        self.auto_stop_slider = QSlider(Qt.Orientation.Horizontal)
+        self.auto_stop_slider.setRange(8, 40)
+        self.auto_stop_slider.setToolTip("Czas ciszy po wypowiedzi kończący nagranie (0,8–4,0 s)")
+        self.auto_stop_slider.valueChanged.connect(self._on_auto_stop_slider_changed)
+        autostop_row.addWidget(self.auto_stop_slider, 1)
+        self.auto_stop_value_label = QLabel("1.6 s")
+        self.auto_stop_value_label.setObjectName("hint")
+        self.auto_stop_value_label.setFixedWidth(38)
+        self.auto_stop_value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        autostop_row.addWidget(self.auto_stop_value_label)
+        box.addLayout(autostop_row)
         self.preview_check = QCheckBox("✎  Potwierdź przed wklejeniem")
-        self.preview_check.toggled.connect(lambda value: self.setting_changed.emit("preview_before_paste", value))
+        self.preview_check.toggled.connect(self._on_preview_before_paste_toggled)
         box.addWidget(self.preview_check)
         self.live_preview_check = QCheckBox("◉  Pokazuj tekst podczas mówienia")
-        self.live_preview_check.setToolTip("Szybki, lokalny Tiny pokazuje roboczy podgląd co kilka sekund; po zakończeniu wybrany model tworzy tekst końcowy. Zużywa trochę CPU.")
+        self.live_preview_check.setToolTip(
+            "Pokazuje rozpoznawany tekst w pigułce w trakcie mówienia (z aktywnego modelu przy przetwarzaniu po pauzach lub z roboczego Tiny)."
+        )
         self.live_preview_check.toggled.connect(lambda value: self.setting_changed.emit("live_preview", value))
         box.addWidget(self.live_preview_check)
         self.pill_preview_check = QCheckBox("▤  Podgląd w pigułce")
@@ -918,13 +952,37 @@ class SettingsWindow(QDialog):
         self.settings = settings
         self._load_settings(settings)
 
+    def _on_streaming_chunks_toggled(self, value: bool):
+        self._sync_streaming_controls()
+        self.setting_changed.emit("streaming_chunks", value)
+
+    def _on_preview_before_paste_toggled(self, value: bool):
+        self._sync_streaming_controls()
+        self.setting_changed.emit("preview_before_paste", value)
+
+    def _on_auto_stop_toggled(self, value: bool):
+        self._sync_streaming_controls()
+        self.setting_changed.emit("auto_stop_silence", value)
+
+    def _on_auto_stop_slider_changed(self, value: int):
+        seconds = round(value / 10.0, 1)
+        self.auto_stop_value_label.setText(f"{seconds:.1f} s")
+        self._queue_slider_setting("auto_stop_seconds", seconds)
+
+    def _sync_streaming_controls(self):
+        can_live_insert = self.streaming_chunks_check.isChecked() and not self.preview_check.isChecked()
+        self.live_insert_check.setEnabled(can_live_insert)
+        self.auto_stop_slider.setEnabled(self.auto_stop_check.isChecked())
+
     def _load_settings(self, settings):
         self._slider_timer.stop()
         self._pending_slider_settings.clear()
         controls = (self.mic_combo, self.model_combo, self.gain_slider, self.gate_slider,
-                    self.preview_check, self.live_preview_check, self.pill_preview_check, self.history_enabled,
-                    self.encrypt_check, self.autostart_check, self.retention_combo,
-                    self.channel_combo, self.pill_duration_slider)
+                    self.streaming_chunks_check, self.live_insert_check, self.auto_stop_check,
+                    self.auto_stop_slider, self.preview_check, self.live_preview_check,
+                    self.pill_preview_check, self.history_enabled, self.encrypt_check,
+                    self.autostart_check, self.retention_combo, self.channel_combo,
+                    self.pill_duration_slider)
         old_states = [(control, control.blockSignals(True)) for control in controls]
         try:
             self._set_mode_buttons(settings.get("mode", "push_to_talk"))
@@ -934,6 +992,12 @@ class SettingsWindow(QDialog):
             self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(settings.get("model", "tiny"))))
             self.gain_slider.setValue(int(float(settings.get("mic_gain", 1.0)) * 100))
             self.gate_slider.setValue(int(float(settings.get("noise_gate", 0.002)) * 1000))
+            self.streaming_chunks_check.setChecked(settings.get("streaming_chunks", True))
+            self.live_insert_check.setChecked(settings.get("live_insert", False))
+            self.auto_stop_check.setChecked(settings.get("auto_stop_silence", False))
+            auto_stop_seconds = float(settings.get("auto_stop_seconds", 1.6))
+            self.auto_stop_slider.setValue(int(round(auto_stop_seconds * 10)))
+            self.auto_stop_value_label.setText(f"{auto_stop_seconds:.1f} s")
             self.preview_check.setChecked(settings.get("preview_before_paste", False))
             self.live_preview_check.setChecked(settings.get("live_preview", False))
             self.pill_preview_check.setChecked(settings.get("pill_preview", False))
@@ -944,6 +1008,7 @@ class SettingsWindow(QDialog):
             self.retention_combo.setCurrentIndex(max(0, self.retention_combo.findData(settings.get("history_retention_days", 30))))
             self.channel_combo.setCurrentIndex(max(0, self.channel_combo.findData(settings.get("release_channel", "preview"))))
             self.hotkey_button.setText(GlobalHotkeyLabel(settings.get("hotkey", "f9")))
+            self._sync_streaming_controls()
         finally:
             for control, old_state in old_states:
                 control.blockSignals(old_state)
