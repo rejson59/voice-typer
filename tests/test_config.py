@@ -85,6 +85,9 @@ class SettingsStoreTests(unittest.TestCase):
             store.set("model", "large-v3-turbo")
             reopened = SettingsStore(path)
             self.assertEqual(reopened.get("model"), "large-v3-turbo")
+            store.set("model", "parakeet-v3")
+            reopened_parakeet = SettingsStore(path)
+            self.assertEqual(reopened_parakeet.get("model"), "parakeet-v3")
 
     def test_history_can_be_disabled(self):
         with tempfile.TemporaryDirectory() as directory:

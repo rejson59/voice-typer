@@ -94,13 +94,16 @@ class ClipboardPaster:
                 if self._pending_snapshot is None:
                     self._pending_snapshot = self._snapshot()
             self._write_text(text)
-            if target_hwnd:
+            need_focus = bool(target_hwnd) and not self._is_foreground(target_hwnd)
+            if need_focus:
                 self._focus_window(target_hwnd)
-            time.sleep(0.06)
+                time.sleep(0.045)
+            else:
+                time.sleep(0.015)
             self._send_paste()
             # Give the target window a brief moment to read the clipboard before
             # another incremental chunk can overwrite it.
-            time.sleep(0.08)
+            time.sleep(0.045 if need_focus else 0.035)
             with self._lock:
                 timer = threading.Timer(self.restore_delay, self._on_restore_timer, args=(text,))
                 timer.daemon = True
@@ -122,6 +125,13 @@ class ClipboardPaster:
             ClipboardPaster._focus_window(target_hwnd)
         time.sleep(0.04)
         ClipboardPaster._send_ctrl_chord(_VK_Z)
+
+    @staticmethod
+    def _is_foreground(hwnd: int) -> bool:
+        try:
+            return int(ctypes.windll.user32.GetForegroundWindow()) == int(hwnd)
+        except Exception:
+            return False
 
     @staticmethod
     def _focus_window(hwnd: int) -> None:

@@ -3,7 +3,13 @@
 from pathlib import Path
 import os
 import sys
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+    copy_metadata,
+)
 
 project = Path(SPECPATH)
 datas = []
@@ -21,6 +27,9 @@ hiddenimports = [
     "pywintypes",
     "faster_whisper.vad",
     "faster_whisper.transcribe",
+    "onnxruntime",
+    "onnxruntime.capi",
+    "onnxruntime.capi.onnxruntime_pybind11_state",
     "av",
     "sounddevice",
 ]
@@ -43,9 +52,20 @@ for package in (
     binaries += package_binaries
     hiddenimports += package_hiddenimports
 
+# onnx_asr ships small ONNX feature-extraction preprocessors (nemo128.onnx, etc.)
+# and reads its own package metadata at import time; onnxruntime only needs its
+# runtime capi package + native DLLs (not quantization/training tools).
+datas += collect_data_files("onnx_asr")
+datas += copy_metadata("onnx-asr")
+hiddenimports += collect_submodules("onnx_asr")
+hiddenimports += collect_submodules("onnxruntime.capi")
+binaries += collect_dynamic_libs("onnxruntime")
+
 # Bundle the Microsoft C/C++ runtime beside python311.dll. Windows machines
 # without the VC Redistributable otherwise fail very early with a misleading
 # "Failed to load Python DLL" error before the app can start.
+# Prefer the newest redistributable (VCToolsRedistDir / System32) so recent
+# native wheels like onnxruntime and ctranslate2 load cleanly alongside Python.
 crt_names = (
     "vcruntime140.dll",
     "vcruntime140_1.dll",
@@ -53,17 +73,18 @@ crt_names = (
     "msvcp140_1.dll",
     "msvcp140_atomic_wait.dll",
 )
-crt_roots = [
+crt_roots = []
+redist = os.environ.get("VCToolsRedistDir")
+if redist:
+    crt_roots.extend(Path(redist).glob("**/x64"))
+crt_roots.extend([
+    Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32",
     Path(sys.executable).resolve().parent,
     Path(sys.base_prefix),
     Path(sys.base_prefix) / "DLLs",
     Path(sys.prefix),
     Path(sys.prefix) / "DLLs",
-    Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32",
-]
-redist = os.environ.get("VCToolsRedistDir")
-if redist:
-    crt_roots.extend(Path(redist).glob("**/x64"))
+])
 
 bundled_crt = set()
 for dll_name in crt_names:
@@ -127,6 +148,15 @@ a = Analysis(
     noarchive=False,
     optimize=1,
 )
+# Ensure only our selected top-level Microsoft CRT DLLs ship (no stale copies
+# hidden inside PySide6/ or other wheels that could conflict with onnxruntime).
+a.binaries = [
+    entry for entry in a.binaries
+    if not (
+        Path(entry[0]).name.casefold() in bundled_crt
+        and Path(entry[0]).parent != Path(".")
+    )
+]
 pyz = PYZ(a.pure)
 # Install as an onedir bundle instead of extracting every launch into a random
 # %TEMP%\\_MEI... folder. That avoids Python DLL loading failures on systems

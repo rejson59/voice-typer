@@ -179,6 +179,7 @@ class StreamingTranscriberTests(unittest.TestCase):
             context_terms=["VoiceTyper"],
             on_chunk_ready=lambda idx, text: received.append((idx, text)),
             on_finished=lambda error: (finished.append(error), done.set()),
+            coalesce_pending=False,
         )
         transcriber.submit(np.full(800, 0.01, dtype=np.float32))
         transcriber.submit(np.full(800, 0.02, dtype=np.float32))
@@ -188,7 +189,34 @@ class StreamingTranscriberTests(unittest.TestCase):
         self.assertEqual(received, [(0, "Zdanie 1."), (1, "Zdanie 2."), (2, "Zdanie 3.")])
         self.assertEqual(finished, [""])
         self.assertEqual([c[0] for c in calls], [1, 2, 3])
-        self.assertEqual(calls[0][1:], ("pl", True, ["VoiceTyper"]))
+        self.assertEqual(calls[0][1:], ("pl", False, ["VoiceTyper"]))
+
+    def test_coalesces_backlogged_chunks_into_single_inference_pass(self):
+        first_started = threading.Event()
+        release_first = threading.Event()
+        call_lengths = []
+
+        class SlowEngine:
+            def transcribe(self, audio, **_kwargs):
+                call_lengths.append(len(audio))
+                if len(call_lengths) == 1:
+                    first_started.set()
+                    release_first.wait(timeout=2.0)
+                    return "Pierwsze."
+                return "Drugie i trzecie."
+
+        transcriber = StreamingTranscriber(SlowEngine(), coalesce_pending=True)
+        transcriber.submit(np.full(1600, 0.05, dtype=np.float32))
+        self.assertTrue(first_started.wait(timeout=1.0))
+        # Queue two more chunks while the first pass is still decoding.
+        transcriber.submit(np.full(1600, 0.05, dtype=np.float32))
+        transcriber.finish_async(np.full(1600, 0.05, dtype=np.float32))
+        release_first.set()
+        parts = transcriber.finish(timeout=3.0)
+        self.assertEqual(parts, ["Pierwsze.", "Drugie i trzecie."])
+        # Backlogged chunks #2 and #3 merged into a single inference pass (2 total calls, not 3).
+        self.assertEqual(len(call_lengths), 2)
+        self.assertGreater(call_lengths[1], 3200)
 
     def test_cancel_drops_remaining_chunks_and_suppresses_finished(self):
         started = threading.Event()
@@ -210,8 +238,8 @@ class StreamingTranscriberTests(unittest.TestCase):
             on_finished=lambda err: finished.append(err),
         )
         transcriber.submit(np.full(800, 0.05, dtype=np.float32))
-        transcriber.submit(np.full(900, 0.05, dtype=np.float32))
         self.assertTrue(started.wait(timeout=1.0))
+        transcriber.submit(np.full(900, 0.05, dtype=np.float32))
         transcriber.cancel()
         release.set()
         transcriber._worker.join(timeout=2.0)

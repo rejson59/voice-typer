@@ -182,19 +182,38 @@ jobs:
           $app = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test" -PassThru
           if (-not $app.WaitForExit(45000)) {
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Write-Host "::error::App launch smoke test timed out."
             throw "App launch smoke test timed out."
           }
           $app.Refresh()
-          if ($app.ExitCode -ne 0) { throw "App launch smoke test failed: $($app.ExitCode)" }
+          if ($app.ExitCode -ne 0) {
+            Write-Host "::error::App launch smoke test failed with exit code $($app.ExitCode)."
+            throw "App launch smoke test failed: $($app.ExitCode)"
+          }
           $mutexTest = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-single-instance" -Wait -PassThru
-          if ($mutexTest.ExitCode -ne 0) { throw "Single-instance guard smoke test failed: $($mutexTest.ExitCode)" }
+          if ($mutexTest.ExitCode -ne 0) {
+            Write-Host "::error::Single-instance guard smoke test failed with exit code $($mutexTest.ExitCode)."
+            throw "Single-instance guard smoke test failed: $($mutexTest.ExitCode)"
+          }
+          $smokeLog = Join-Path $env:RUNNER_TEMP "voicetyper-smoke.log"
+          Remove-Item $smokeLog -Force -ErrorAction SilentlyContinue
+          $env:VOICETYPER_SMOKE_LOG = $smokeLog
           $inference = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-transcription" -PassThru
           if (-not $inference.WaitForExit(180000)) {
             Stop-Process -Id $inference.Id -Force -ErrorAction SilentlyContinue
+            Write-Host "::error::Bundled-model inference smoke test timed out."
             throw "Bundled-model inference smoke test timed out."
           }
           $inference.Refresh()
-          if ($inference.ExitCode -ne 0) { throw "Bundled-model inference smoke test failed: $($inference.ExitCode)" }
+          if ($inference.ExitCode -ne 0) {
+            $detail = ""
+            if (Test-Path $smokeLog) {
+              $detail = ((Get-Content $smokeLog -Raw) -replace "`r?`n", " | ").Trim()
+              Write-Host (Get-Content $smokeLog -Raw)
+            }
+            Write-Host "::error::Bundled-model inference smoke test failed (exit $($inference.ExitCode)): $detail"
+            throw "Bundled-model inference smoke test failed: $($inference.ExitCode)"
+          }
           $uninstaller = Join-Path $env:LOCALAPPDATA "Programs\VoiceTyper\unins000.exe"
           if (Test-Path $uninstaller) {
             $remove = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-") -Wait -PassThru
