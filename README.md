@@ -27,7 +27,9 @@ Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę w zas
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
 - Lokalny tryb porównania modeli: nagrywa jedną krótką próbkę w pamięci, porównuje czas i WER dla wybranych modeli w wybranym języku oraz kopiuje raport bez audio; raport może opcjonalnie zawierać transkrypcje.
-- Eksport raportu diagnostycznego bez treści dyktowań oraz automatyczne (po starcie) i ręczne sprawdzanie kanału stabilnego/testowego (domyślnie `preview`). Po potwierdzeniu aplikacja pobiera instalator, weryfikuje SHA-256, zamyka się, aktualizuje, usuwa plik instalatora i uruchamia ponownie.
+- Eksport raportu diagnostycznego bez treści dyktowań oraz hybrydowy system aktualizacji:
+  - **Szybkie aktualizacje kodu z `main` (domyślne)**: porównuje hashe Git blob plików w `voicetyper/` z gałęzią `main`, pobiera wyłącznie zmienione pliki `.py` (~kilka–kilkadziesiąt KB) z weryfikacją SHA-1 i kompilacją `py_compile`, zapisuje nakładkę w `%LOCALAPPDATA%\VoiceTyper\code_updates` i restartuje aplikację w ~1–2 s — z automatycznym wycofaniem (auto-rollback), gdyby nowa wersja nie uruchomiła się poprawnie.
+  - **Awaryjna / pełna aktualizacja z GitHub Releases (`VoiceTyper-Setup.exe`)**: uruchamia się automatycznie przy zmianie zależności (`requirements.txt`, `main.py`, `VoiceTyper.spec`), problemach z szybką aktualizacją lub na żądanie przyciskiem „Pełny instalator z wydania”; pobiera instalator, weryfikuje SHA-256, aktualizuje i sprząta plik instalatora.
 - Przy pierwszym uruchomieniu otwierają się ustawienia z testem mikrofonu.
 
 ## Samodzielny plik EXE
@@ -87,7 +89,8 @@ Konfiguracja lintera znajduje się w `pyproject.toml`.
 - `voicetyper/postprocess.py` — czyszczenie transkrypcji, interpunkcja mówiona, słownik i formatowanie.
 - `voicetyper/targeting.py` — wyznaczanie pozycji pola tekstowego (UIA) i przeliczanie współrzędnych High-DPI.
 - `voicetyper/benchmark.py` — obliczanie WER (z normalizacją liczb) i formatowanie raportu benchmarku.
-- `voicetyper/updater.py` — wybór najnowszego wydania, bezpieczne pobieranie z weryfikacją SHA-256 i przekazanie do instalatora.
+- `voicetyper/code_sync.py` — szybkie aktualizacje delty plików `voicetyper/*.py` z gałęzi `main` (weryfikacja Git blob SHA-1, `py_compile`, bezpieczne nakładki i auto-rollback).
+- `voicetyper/updater.py` — wybór najnowszego wydania, bezpieczne pobieranie instalatora z weryfikacją SHA-256, przekazanie do instalatora oraz szybki restart aplikacji.
 - `tests/` — testy jednostkowe wszystkich modułów logiki i narzędzi budowania.
 
 ## Licencja

@@ -82,6 +82,8 @@ class AppSignalWiringTests(unittest.TestCase):
         self.assertIn("def _on_stream_chunk(", source)
         self.assertIn("def _on_stream_finished(", source)
         self.assertIn("def _on_auto_stop(", source)
+        self.assertIn("def _check_release_updates(", source)
+        self.assertIn("def _confirm_overlay_healthy(", source)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from urllib.request import Request
 from voicetyper.updater import (
     _SafeRedirectHandler,
     _build_handoff_script,
+    _build_restart_script,
     download_installer,
     fetch_releases,
     select_latest_release,
@@ -178,6 +179,12 @@ class UpdaterTests(unittest.TestCase):
         script = _build_handoff_script(Path("/tmp/VoiceTyper-Setup.exe"), 1234, Path("/tmp/VoiceTyper.exe"))
         self.assertIn("$remaining=150;", script)
         self.assertIn("Remove-Item -LiteralPath $setup", script)
+
+    def test_restart_script_waits_for_pid_and_relaunches_app(self):
+        script = _build_restart_script(4321, Path("/tmp/VoiceTyper.exe"))
+        self.assertIn("$target=4321;", script)
+        self.assertIn("Start-Process -FilePath", script)
+        self.assertNotIn("VoiceTyper-Setup.exe", script)
 
 
 if __name__ == "__main__":

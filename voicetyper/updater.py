@@ -207,6 +207,38 @@ def _build_handoff_script(installer: Path, process_id: int, installed_exe: Path,
     )
 
 
+def _build_restart_script(process_id: int, installed_exe: Path, max_wait_checks: int = 150) -> str:
+    def quote(value: Path) -> str:
+        return "'" + str(value).replace("'", "''") + "'"
+
+    return (
+        f"$target={int(process_id)}; "
+        f"$remaining={max(1, int(max_wait_checks))}; "
+        "while ($remaining -gt 0 -and (Get-Process -Id $target -ErrorAction SilentlyContinue)) "
+        "{ Start-Sleep -Milliseconds 150; $remaining-- }; "
+        "if (Get-Process -Id $target -ErrorAction SilentlyContinue) { exit 1 }; "
+        f"if (Test-Path {quote(installed_exe)}) {{ Start-Process -FilePath {quote(installed_exe)} }}"
+    )
+
+
+def schedule_app_restart(process_id: int, installed_exe: Path) -> None:
+    """Reopen VoiceTyper immediately after the current process exits (used after fast code sync)."""
+    if os.name != "nt":
+        raise OSError("Automatyczny restart jest dostępny tylko w Windows.")
+    installed_exe = Path(installed_exe).resolve()
+    script = _build_restart_script(process_id, installed_exe)
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.Popen(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=creation_flags,
+        close_fds=True,
+    )
+
+
 def schedule_installer_after_exit(installer: Path, process_id: int, installed_exe: Path) -> None:
     """Launch the installer only after this process exits, clean it up, then reopen the app."""
     if os.name != "nt":
