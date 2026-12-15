@@ -34,7 +34,18 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSy
 from . import __version__
 from .audio import AudioCapture
 from .clipboard import ClipboardPaster
-from .config import DEFAULTS, SettingsStore, resolve_capture_options
+from .code_sync import (
+    CodeSyncPlan,
+    apply_code_update,
+    code_updates_root,
+    collect_local_source_hashes,
+    fetch_main_tree,
+    load_active_overlay_manifest,
+    load_overlay_state,
+    mark_overlay_healthy,
+    plan_code_sync,
+)
+from .config import DEFAULTS, SettingsStore, app_directory, resolve_capture_options
 from .benchmark import word_error_rate
 from .hotkeys import GlobalHotkey
 from .postprocess import apply_customizations, apply_format, clean_transcript
@@ -55,6 +66,7 @@ from .ui import ModelBenchmarkDialog, Pill, PreviewDialog, SettingsWindow, tray_
 from .updater import (
     download_installer,
     fetch_releases,
+    schedule_app_restart,
     schedule_installer_after_exit,
     select_latest_release,
     validate_release_url,
@@ -139,6 +151,8 @@ class VoiceTyperApp:
         self._update_check_in_progress = False
         self._update_download_in_progress = False
         self._silent_update_check = False
+        self._pending_code_plan: CodeSyncPlan | None = None
+        self._update_plan_lock = threading.Lock()
         self._tray = QSystemTrayIcon(tray_icon(), app)
         self._tray.setToolTip("VoiceTyper · dyktowanie")
         self._menu = QMenu()
@@ -186,6 +200,7 @@ class VoiceTyperApp:
         self.settings.dictionary_removed.connect(self._remove_dictionary_entry)
         self.settings.diagnostics_requested.connect(self._export_diagnostics)
         self.settings.updates_requested.connect(self._check_updates)
+        self.settings.full_update_requested.connect(self._check_release_updates)
         self.settings.reset_requested.connect(self._reset_settings)
         self.settings.profile_save_requested.connect(self._save_profile)
         self.settings.profile_delete_requested.connect(self._delete_profile)
@@ -232,7 +247,9 @@ class VoiceTyperApp:
                 self.open_settings()
                 self.store.set("onboarded", True)
             if getattr(sys, "frozen", False):
+                QTimer.singleShot(1500, self._confirm_overlay_healthy)
                 QTimer.singleShot(12000, lambda: self._check_updates(silent=True))
+            self.settings.set_update_status(self._version_summary())
 
     @staticmethod
     def _devices():
@@ -1269,6 +1286,8 @@ class VoiceTyperApp:
             report = {
                 "app_version": __version__,
                 "build_number": self._build_number(),
+                "active_code_sha": self._active_code_sha(),
+                "fast_code_updates": self.store.get("fast_code_updates"),
                 "windows": platform.platform(),
                 "python": platform.python_version(),
                 "model": self.store.get("model"),
@@ -1294,46 +1313,216 @@ class VoiceTyperApp:
         except OSError as exc:
             self._show_error(f"Raport: {exc}")
 
-    def _check_updates(self, silent: bool = False):
+    def _updates_dir(self) -> Path:
+        return code_updates_root(app_directory())
+
+    def _confirm_overlay_healthy(self):
+        try:
+            mark_overlay_healthy(self._updates_dir())
+        except Exception:
+            pass
+        self.settings.set_update_status(self._version_summary())
+
+    def _active_code_sha(self) -> str | None:
+        if not getattr(sys, "frozen", False):
+            return None
+        active_sha, _files = load_active_overlay_manifest(self._updates_dir())
+        return active_sha
+
+    def _version_summary(self) -> str:
+        build = self._build_number()
+        active_sha = self._active_code_sha()
+        if active_sha:
+            return f"Build {build} · kod main@{active_sha[:7]}"
+        if build > 0:
+            return f"Build {build} · wersja wbudowana"
+        return f"Wersja {__version__} · tryb deweloperski"
+
+    def _check_release_updates(self):
+        self._check_updates(silent=False, force_release=True)
+
+    def _check_updates(self, silent: bool = False, force_release: bool = False):
         if self._update_check_in_progress or self._update_download_in_progress:
             return
         self._update_check_in_progress = True
         self._silent_update_check = silent
-        self.settings.set_update_busy(True)
-        threading.Thread(target=self._update_worker, daemon=True).start()
+        status_text = (
+            "Sprawdzanie pełnych wydań GitHub…"
+            if force_release
+            else "Sprawdzanie aktualizacji…"
+        )
+        self.settings.set_update_busy(True, status_text if not silent else None)
+        threading.Thread(target=self._update_worker, args=(force_release,), daemon=True).start()
 
-    def _build_number(self):
+    def _build_info(self) -> dict:
         root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
         candidates = [root / "assets" / "build_info.json", Path(sys.executable).resolve().parent / "build_info.json"]
         for path in candidates:
             try:
-                return int(json.loads(path.read_text(encoding="utf-8")).get("run_number", 0))
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    return loaded
             except Exception:
                 pass
-        return 0
+        return {}
 
-    def _update_worker(self):
+    def _build_number(self):
         try:
-            preview = self.store.get("release_channel", DEFAULTS["release_channel"]) == "preview"
-            releases = fetch_releases(include_prerelease=preview)
-            candidate = select_latest_release(releases, self._build_number(), include_prerelease=preview)
-            if candidate:
-                self.signals.update_check.emit(candidate["url"], "update", candidate["digest"])
-                return
-            self.signals.update_check.emit("", "current", "")
+            return int(self._build_info().get("run_number", 0))
+        except Exception:
+            return 0
+
+    def _local_code_hashes(self) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+        """Return (effective_py_files, native_boundary_files, reusable_overlay_files)."""
+        if not getattr(sys, "frozen", False):
+            repo_root = Path(__file__).resolve().parent.parent
+            py_files, native_files = collect_local_source_hashes(repo_root)
+            return py_files, native_files, {}
+        build_info = self._build_info()
+        base_py = build_info.get("files") if isinstance(build_info.get("files"), dict) else {}
+        base_native = build_info.get("native_hashes") if isinstance(build_info.get("native_hashes"), dict) else {}
+        active_sha, overlay_files = load_active_overlay_manifest(self._updates_dir())
+        if active_sha and overlay_files:
+            return overlay_files, base_native, overlay_files
+        return base_py, base_native, {}
+
+    def _check_github_releases(self, fallback_reason: str = ""):
+        preview = self.store.get("release_channel", DEFAULTS["release_channel"]) == "preview"
+        releases = fetch_releases(include_prerelease=preview)
+        candidate = select_latest_release(releases, self._build_number(), include_prerelease=preview)
+        if candidate:
+            self.signals.update_check.emit(candidate["url"], "update", candidate["digest"])
+            return
+        if fallback_reason:
+            self.signals.update_check.emit("", "release_pending", fallback_reason)
+            return
+        self.signals.update_check.emit("", "current", "")
+
+    def _update_worker(self, force_release: bool = False):
+        try:
+            use_fast = (not force_release) and bool(self.store.get("fast_code_updates", True))
+            if use_fast:
+                try:
+                    remote = fetch_main_tree()
+                    local_py, local_native, reusable_overlay = self._local_code_hashes()
+                    state = load_overlay_state(self._updates_dir()) if getattr(sys, "frozen", False) else {}
+                    plan = plan_code_sync(
+                        remote,
+                        local_py,
+                        local_native,
+                        failed_shas=state.get("failed_shas") or [],
+                        reusable_overlay_files=reusable_overlay,
+                    )
+                    if plan.status == "code_update":
+                        with self._update_plan_lock:
+                            self._pending_code_plan = plan
+                        summary = json.dumps({
+                            "changed": len(plan.changed_files),
+                            "deleted": len(plan.deleted_files),
+                            "bytes": plan.download_bytes,
+                            "sha": plan.commit_sha[:7],
+                        })
+                        self.signals.update_check.emit(plan.commit_sha, "code_update", summary)
+                        return
+                    if plan.status == "up_to_date":
+                        self.signals.update_check.emit("", "current", "main")
+                        return
+                    # plan.status == "needs_release": fall back cleanly to GitHub Releases.
+                    self._check_github_releases(fallback_reason=plan.reason)
+                    return
+                except Exception:
+                    # If direct main comparison fails (e.g. API rate limit), fall back to GitHub Releases.
+                    self._check_github_releases()
+                    return
+            self._check_github_releases()
         except Exception as exc:
             self.signals.update_check.emit("", "error", str(exc))
 
     def _update_result(self, url, status, detail=""):
         silent_check = self._silent_update_check
-        if status in ("downloaded", "download_error"):
+        if status in ("downloaded", "download_error", "code_applied", "code_error"):
             self._update_download_in_progress = False
         else:
             self._update_check_in_progress = False
             self._silent_update_check = False
-        if status != "downloaded":
+        if status not in ("downloaded", "code_applied"):
             self.settings.set_update_busy(False)
-        if status == "update" and url:
+
+        if status == "code_update":
+            with self._update_plan_lock:
+                plan = self._pending_code_plan
+            self.settings.set_update_available(True)
+            try:
+                meta = json.loads(detail)
+            except Exception:
+                meta = {}
+            changed_count = int(meta.get("changed", 0))
+            deleted_count = int(meta.get("deleted", 0))
+            kb = max(1, (int(meta.get("bytes", 0)) + 1023) // 1024)
+            short_sha = str(meta.get("sha") or url[:7])
+            parts = []
+            if changed_count:
+                parts.append(f"{changed_count} zm. plik(ów)")
+            if deleted_count:
+                parts.append(f"{deleted_count} usuniętych")
+            delta_desc = ", ".join(parts) or "aktualizacja kodu"
+            self.settings.set_update_status(f"Dostępna szybka aktualizacja z main@{short_sha} ({delta_desc}, ~{kb} KB)")
+            self.settings.show()
+            self.settings.raise_()
+            self.settings.activateWindow()
+            if not getattr(sys, "frozen", False):
+                if not silent_check:
+                    QMessageBox.information(
+                        self.settings, "VoiceTyper",
+                        f"Na gałęzi main jest nowszy kod ({short_sha}, {delta_desc}, ~{kb} KB).\n"
+                        "W trybie deweloperskim uruchom `git pull`, aby zaktualizować lokalne pliki.",
+                    )
+                return
+            if plan is None:
+                return
+            answer = QMessageBox.question(
+                self.settings, "VoiceTyper",
+                f"Dostępna szybka aktualizacja kodu z main ({short_sha}: {delta_desc}, ~{kb} KB).\n"
+                "Pobrać zmienione pliki i uruchomić ponownie w kilka sekund?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self._update_download_in_progress = True
+                self.settings.set_update_busy(True, "Pobieranie plików z main…")
+                threading.Thread(target=self._download_code_update_worker, args=(plan,), daemon=True).start()
+        elif status == "code_applied":
+            self.settings.set_update_busy(True, "Uruchamianie ponownie z nową wersją…")
+            try:
+                schedule_app_restart(os.getpid(), Path(sys.executable))
+                self.quit()
+            except Exception as exc:
+                self.settings.set_update_busy(False, "Zaktualizowano — uruchom ponownie ręcznie")
+                QMessageBox.warning(
+                    self.settings, "VoiceTyper",
+                    f"Nowe pliki z main są gotowe, ale automatyczny restart nie wystartował: {exc}\n"
+                    "Uruchom ponownie VoiceTyper, aby użyć nowej wersji.",
+                )
+        elif status == "code_error":
+            self.settings.set_update_busy(False, "Szybka aktualizacja nie powiodła się")
+            answer = QMessageBox.question(
+                self.settings, "VoiceTyper",
+                f"Szybka aktualizacja plików z main nie powiodła się:\n{detail}\n\n"
+                "Czy spróbować awaryjnej aktualizacji przez pełny instalator z wydania GitHub?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self._check_updates(silent=False, force_release=True)
+        elif status == "release_pending":
+            self.settings.set_update_available(False)
+            self.settings.set_update_status("Wymagany pełny instalator (oczekiwanie na wydanie)")
+            if not silent_check:
+                QMessageBox.information(
+                    self.settings, "VoiceTyper",
+                    f"{detail}\n\nPełny instalator w GitHub Releases nie jest jeszcze gotowy — spróbuj ponownie za kilka minut.",
+                )
+        elif status == "update" and url:
             self.settings.set_update_available(True)
             if not detail:
                 self.settings.set_update_status("Brak sumy kontrolnej aktualizacji")
@@ -1353,12 +1542,12 @@ class VoiceTyperApp:
                 QMessageBox.information(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Zainstaluj ją z pobranego instalatora.")
                 QDesktopServices.openUrl(QUrl(url))
                 return
-            answer = QMessageBox.question(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Pobrać i zainstalować teraz?",
+            answer = QMessageBox.question(self.settings, "VoiceTyper", "Dostępna jest pełna aktualizacja z wydania GitHub. Pobrać i zainstalować teraz?",
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                           QMessageBox.StandardButton.Yes)
             if answer == QMessageBox.StandardButton.Yes:
                 self._update_download_in_progress = True
-                self.settings.set_update_busy(True, "Pobieranie aktualizacji…")
+                self.settings.set_update_busy(True, "Pobieranie instalatora…")
                 threading.Thread(target=self._download_update_worker, args=(url, detail), daemon=True).start()
         elif status == "downloaded":
             self.settings.set_update_busy(True, "Instalowanie aktualizacji…")
@@ -1373,9 +1562,14 @@ class VoiceTyperApp:
             QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się pobrać aktualizacji: {detail}")
         elif status == "current":
             self.settings.set_update_available(False)
-            self.settings.set_update_status("Masz aktualną wersję")
+            self.settings.set_update_status(f"Aktualna · {self._version_summary()}")
             if not silent_check:
-                QMessageBox.information(self.settings, "VoiceTyper", "Brak nowszej wersji w wybranym kanale.")
+                message = (
+                    "Wszystkie pliki aplikacji są zgodne z najnowszą wersją na main."
+                    if detail == "main"
+                    else "Brak nowszej wersji w wybranym kanale."
+                )
+                QMessageBox.information(self.settings, "VoiceTyper", message)
         else:
             self.settings.set_update_status("Błąd sprawdzania aktualizacji")
             if not silent_check:
@@ -1383,6 +1577,17 @@ class VoiceTyperApp:
 
     def _update_progress(self, percent):
         self.settings.set_update_status(f"Pobieranie aktualizacji · {percent}%")
+
+    def _download_code_update_worker(self, plan: CodeSyncPlan):
+        try:
+            def on_progress(done: int, total: int):
+                if total > 0:
+                    self.signals.update_progress.emit(min(100, done * 100 // total))
+
+            apply_code_update(plan, self._updates_dir(), self._build_number(), progress=on_progress)
+            self.signals.update_check.emit(plan.commit_sha, "code_applied", "")
+        except Exception as exc:
+            self.signals.update_check.emit("", "code_error", str(exc))
 
     def _download_update_worker(self, url, digest):
         try:

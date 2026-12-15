@@ -146,6 +146,7 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertIs(store.get("live_insert"), True)
             self.assertIs(store.get("auto_stop_silence"), True)
             self.assertEqual(store.get("auto_stop_seconds"), 4.0)
+            self.assertIs(store.get("fast_code_updates"), True)
 
 
 if __name__ == "__main__":

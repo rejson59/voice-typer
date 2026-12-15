@@ -1,6 +1,7 @@
-"""Create VoiceTyper's multi-resolution Windows icon at build time."""
+"""Create VoiceTyper's multi-resolution Windows icon and build manifest at build time."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,33 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
+NATIVE_MANIFEST_FILES = ("requirements.txt", "main.py", "VoiceTyper.spec")
+
+
+def git_blob_sha(data: bytes) -> str:
+    """Compute Git's LF-normalized blob SHA-1 so hashes match GitHub's Git Trees API."""
+    normalized = data.replace(b"\r\n", b"\n")
+    header = f"blob {len(normalized)}\0".encode("ascii")
+    return hashlib.sha1(header + normalized).hexdigest()
+
+
+def compute_build_manifest(root: Path = ROOT) -> tuple[dict[str, str], dict[str, str]]:
+    """Collect Git blob hashes for voicetyper/*.py and native build boundary files."""
+    py_files: dict[str, str] = {}
+    pkg_dir = root / "voicetyper"
+    if pkg_dir.is_dir():
+        for file_path in sorted(pkg_dir.rglob("*.py")):
+            if "__pycache__" in file_path.parts:
+                continue
+            rel = file_path.relative_to(root).as_posix()
+            py_files[rel] = git_blob_sha(file_path.read_bytes())
+
+    native_hashes: dict[str, str] = {}
+    for rel in NATIVE_MANIFEST_FILES:
+        file_path = root / rel
+        if file_path.is_file():
+            native_hashes[rel] = git_blob_sha(file_path.read_bytes())
+    return py_files, native_hashes
 
 
 def _read_version(root: Path = ROOT) -> str:
@@ -45,9 +73,13 @@ def main(root: Path = ROOT) -> Path:
     draw.line((px(102), px(207), px(154), px(207)), fill=line, width=px(9))
     icon = canvas.resize((size, size), Image.Resampling.LANCZOS)
     icon.save(output, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    py_files, native_hashes = compute_build_manifest(root)
     info = {
         "version": _read_version(root),
         "run_number": int(os.environ.get("GITHUB_RUN_NUMBER", "0") or 0),
+        "commit_sha": (os.environ.get("GITHUB_SHA", "") or "").strip(),
+        "files": py_files,
+        "native_hashes": native_hashes,
     }
     (root / "assets" / "build_info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     print(f"Created {output}")

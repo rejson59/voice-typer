@@ -19,7 +19,7 @@ DEFAULTS: dict[str, Any] = {
     "auto_stop_silence": False, "auto_stop_seconds": 1.6,
     "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
     "mic_gain": 1.0, "noise_gate": 0.002, "pill_preview": False, "pill_duration": 1.1,
-    "onboarded": False, "release_channel": "preview",
+    "onboarded": False, "release_channel": "preview", "fast_code_updates": True,
 }
 
 
@@ -108,7 +108,7 @@ class SettingsStore:
         for key in (
             "autostart", "history_enabled", "encrypt_history", "preview_before_paste",
             "live_preview", "streaming_chunks", "live_insert", "auto_stop_silence",
-            "pill_preview", "onboarded",
+            "pill_preview", "onboarded", "fast_code_updates",
         ):
             if not isinstance(self.data.get(key), bool):
                 self.data[key] = DEFAULTS[key]

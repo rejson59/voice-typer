@@ -503,6 +503,7 @@ class SettingsWindow(QDialog):
     dictionary_removed = Signal(str)
     diagnostics_requested = Signal()
     updates_requested = Signal()
+    full_update_requested = Signal()
     reset_requested = Signal()
     profile_save_requested = Signal()
     profile_delete_requested = Signal()
@@ -882,6 +883,13 @@ class SettingsWindow(QDialog):
         self.channel_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("release_channel", self.channel_combo.currentData()))
         channel.addWidget(self.channel_combo)
         box.addLayout(channel)
+        self.fast_updates_check = QCheckBox("⚡  Szybkie aktualizacje plików z main (bez instalatora)")
+        self.fast_updates_check.setToolTip(
+            "Pobiera wyłącznie zmienione pliki kodu z main (~kilka KB, restart w 1 s). "
+            "Przy zmianie bibliotek lub problemach automatycznie korzysta z pełnego instalatora z wydania GitHub."
+        )
+        self.fast_updates_check.toggled.connect(lambda v: self.setting_changed.emit("fast_code_updates", v))
+        box.addWidget(self.fast_updates_check)
         layout.addWidget(card)
 
         card, box = self._card()
@@ -904,6 +912,9 @@ class SettingsWindow(QDialog):
         self.diagnostics_button.clicked.connect(lambda _checked=False: self.diagnostics_requested.emit())
         self.update_button = QPushButton("⬆  Sprawdź aktualizacje")
         self.update_button.clicked.connect(lambda _checked=False: self.updates_requested.emit())
+        self.full_update_button = QPushButton("⬇  Pełny instalator z wydania")
+        self.full_update_button.setToolTip("Awaryjna pełna aktualizacja przez VoiceTyper-Setup.exe z GitHub Releases")
+        self.full_update_button.clicked.connect(lambda _checked=False: self.full_update_requested.emit())
         self.reset_button = QPushButton("↺  Ustawienia domyślne")
         self.reset_button.clicked.connect(lambda _checked=False: self.reset_requested.emit())
         self.profile_save_button = QPushButton("▣  Zapisz profil aplikacji")
@@ -912,14 +923,15 @@ class SettingsWindow(QDialog):
         self.profile_delete_button = QPushButton("▢  Usuń profil aplikacji")
         self.profile_delete_button.setToolTip("Usuń profil aktywnej aplikacji")
         self.profile_delete_button.clicked.connect(lambda _checked=False: self.profile_delete_requested.emit())
-        for button in (self.diagnostics_button, self.update_button, self.reset_button,
-                       self.profile_save_button, self.profile_delete_button):
+        for button in (self.diagnostics_button, self.update_button, self.full_update_button,
+                       self.reset_button, self.profile_save_button, self.profile_delete_button):
             button.setMinimumHeight(42)
         tools.addWidget(self.diagnostics_button, 0, 0)
         tools.addWidget(self.update_button, 0, 1)
-        tools.addWidget(self.reset_button, 1, 0)
-        tools.addWidget(self.profile_save_button, 1, 1)
-        tools.addWidget(self.profile_delete_button, 2, 0, 1, 2)
+        tools.addWidget(self.full_update_button, 1, 0)
+        tools.addWidget(self.reset_button, 1, 1)
+        tools.addWidget(self.profile_save_button, 2, 0)
+        tools.addWidget(self.profile_delete_button, 2, 1)
         box.addLayout(tools)
         self.update_status_label = QLabel("")
         self.update_status_label.setStyleSheet(f"color:{MUTED}; font-size:10px")
@@ -981,8 +993,8 @@ class SettingsWindow(QDialog):
                     self.streaming_chunks_check, self.live_insert_check, self.auto_stop_check,
                     self.auto_stop_slider, self.preview_check, self.live_preview_check,
                     self.pill_preview_check, self.history_enabled, self.encrypt_check,
-                    self.autostart_check, self.retention_combo, self.channel_combo,
-                    self.pill_duration_slider)
+                    self.autostart_check, self.fast_updates_check, self.retention_combo,
+                    self.channel_combo, self.pill_duration_slider)
         old_states = [(control, control.blockSignals(True)) for control in controls]
         try:
             self._set_mode_buttons(settings.get("mode", "push_to_talk"))
@@ -1005,6 +1017,7 @@ class SettingsWindow(QDialog):
             self.history_enabled.setChecked(settings.get("history_enabled", True))
             self.encrypt_check.setChecked(settings.get("encrypt_history", False))
             self.autostart_check.setChecked(settings.get("autostart", False))
+            self.fast_updates_check.setChecked(settings.get("fast_code_updates", True))
             self.retention_combo.setCurrentIndex(max(0, self.retention_combo.findData(settings.get("history_retention_days", 30))))
             self.channel_combo.setCurrentIndex(max(0, self.channel_combo.findData(settings.get("release_channel", "preview"))))
             self.hotkey_button.setText(GlobalHotkeyLabel(settings.get("hotkey", "f9")))
@@ -1167,6 +1180,8 @@ class SettingsWindow(QDialog):
 
     def set_update_busy(self, busy: bool, status_text: str | None = None):
         self.update_button.setEnabled(not busy)
+        if hasattr(self, "full_update_button"):
+            self.full_update_button.setEnabled(not busy)
         if status_text is not None:
             self.update_status_label.setText(status_text)
 
