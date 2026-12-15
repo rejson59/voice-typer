@@ -52,9 +52,10 @@ for package in (
     hiddenimports += package_hiddenimports
 
 # onnx_asr ships small ONNX feature-extraction preprocessors (nemo128.onnx, etc.)
-# and onnxruntime only needs its runtime libraries, not quantization/training tools.
+# and onnxruntime only needs its runtime capi package + native DLLs (not quantization/training tools).
 datas += collect_data_files("onnx_asr")
 hiddenimports += collect_submodules("onnx_asr")
+hiddenimports += collect_submodules("onnxruntime.capi")
 binaries += collect_dynamic_libs("onnxruntime")
 
 # Bundle the Microsoft C/C++ runtime beside python311.dll. Windows machines
@@ -144,6 +145,15 @@ a = Analysis(
     noarchive=False,
     optimize=1,
 )
+# Ensure only our selected top-level Microsoft CRT DLLs ship (no stale copies
+# hidden inside PySide6/ or other wheels that could conflict with onnxruntime).
+a.binaries = [
+    entry for entry in a.binaries
+    if not (
+        Path(entry[0]).name.casefold() in bundled_crt
+        and Path(entry[0]).parent != Path(".")
+    )
+]
 pyz = PYZ(a.pure)
 # Install as an onedir bundle instead of extracting every launch into a random
 # %TEMP%\\_MEI... folder. That avoids Python DLL loading failures on systems

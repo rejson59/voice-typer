@@ -293,6 +293,13 @@ def _transcription_smoke_test() -> int:
             raise RuntimeError("Recognizer returned an invalid result.")
         return 0
     except Exception as exc:
+        log_path = os.environ.get("VOICETYPER_SMOKE_LOG")
+        if log_path:
+            try:
+                import traceback
+                Path(log_path).write_text(traceback.format_exc(), encoding="utf-8")
+            except OSError:
+                pass
         print(f"VoiceTyper transcription smoke test failed: {exc}", file=sys.stderr)
         return 3
 
@@ -361,6 +368,12 @@ def main() -> int:
         return 0
     stop_listener = None
     try:
+        # Pre-import onnxruntime before PySide6 so Windows resolves the bundled
+        # Microsoft C++ runtime for ONNX before Qt loads any DLLs.
+        try:
+            import onnxruntime  # noqa: F401
+        except Exception:
+            pass
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication
 

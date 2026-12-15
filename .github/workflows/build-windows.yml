@@ -195,6 +195,9 @@ jobs:
             Write-Host "::error::Single-instance guard smoke test failed with exit code $($mutexTest.ExitCode)."
             throw "Single-instance guard smoke test failed: $($mutexTest.ExitCode)"
           }
+          $smokeLog = Join-Path $env:RUNNER_TEMP "voicetyper-smoke.log"
+          Remove-Item $smokeLog -Force -ErrorAction SilentlyContinue
+          $env:VOICETYPER_SMOKE_LOG = $smokeLog
           $inference = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-transcription" -PassThru
           if (-not $inference.WaitForExit(180000)) {
             Stop-Process -Id $inference.Id -Force -ErrorAction SilentlyContinue
@@ -203,7 +206,12 @@ jobs:
           }
           $inference.Refresh()
           if ($inference.ExitCode -ne 0) {
-            Write-Host "::error::Bundled-model inference smoke test failed with exit code $($inference.ExitCode)."
+            $detail = ""
+            if (Test-Path $smokeLog) {
+              $detail = ((Get-Content $smokeLog -Raw) -replace "`r?`n", " | ").Trim()
+              Write-Host (Get-Content $smokeLog -Raw)
+            }
+            Write-Host "::error::Bundled-model inference smoke test failed (exit $($inference.ExitCode)): $detail"
             throw "Bundled-model inference smoke test failed: $($inference.ExitCode)"
           }
           $uninstaller = Join-Path $env:LOCALAPPDATA "Programs\VoiceTyper\unins000.exe"
