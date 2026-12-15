@@ -272,10 +272,17 @@ def _start_activation_listener(on_activate):
 
 
 def _transcription_smoke_test() -> int:
-    """Load the packaged CPU model and execute one real Whisper inference pass."""
+    """Load the packaged CPU model, verify ONNX ASR imports, and run one real inference pass."""
     try:
         import numpy as np
+        import onnx_asr
+        import onnxruntime as ort
         from voicetyper.stt import SpeechEngine
+
+        if "CPUExecutionProvider" not in ort.get_available_providers():
+            raise RuntimeError("ONNX Runtime CPUExecutionProvider is unavailable.")
+        if not hasattr(onnx_asr, "load_model"):
+            raise RuntimeError("onnx_asr.load_model is unavailable.")
 
         engine = SpeechEngine("tiny")
         engine.load()
@@ -375,7 +382,7 @@ def main() -> int:
             runtime._uia_text_bounds(int(runtime.settings.winId()))
             from voicetyper.ui import ModelBenchmarkDialog
             benchmark_dialog = ModelBenchmarkDialog(runtime.settings)
-            if set(benchmark_dialog.selected_models()) != {"tiny", "base", "small"}:
+            if set(benchmark_dialog.selected_models()) != {"parakeet-v3", "tiny", "small"}:
                 return 6
             benchmark_dialog.close()
             runtime.pill.reveal((0, 0))

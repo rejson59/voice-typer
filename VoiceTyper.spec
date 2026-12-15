@@ -3,7 +3,12 @@
 from pathlib import Path
 import os
 import sys
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
 
 project = Path(SPECPATH)
 datas = []
@@ -21,6 +26,9 @@ hiddenimports = [
     "pywintypes",
     "faster_whisper.vad",
     "faster_whisper.transcribe",
+    "onnxruntime",
+    "onnxruntime.capi",
+    "onnxruntime.capi.onnxruntime_pybind11_state",
     "av",
     "sounddevice",
 ]
@@ -30,8 +38,6 @@ hiddenimports = [
 for package in (
     "faster_whisper",
     "ctranslate2",
-    "onnx_asr",
-    "onnxruntime",
     "av",
     "tokenizers",
     "huggingface_hub",
@@ -45,9 +51,17 @@ for package in (
     binaries += package_binaries
     hiddenimports += package_hiddenimports
 
+# onnx_asr ships small ONNX feature-extraction preprocessors (nemo128.onnx, etc.)
+# and onnxruntime only needs its runtime libraries, not quantization/training tools.
+datas += collect_data_files("onnx_asr")
+hiddenimports += collect_submodules("onnx_asr")
+binaries += collect_dynamic_libs("onnxruntime")
+
 # Bundle the Microsoft C/C++ runtime beside python311.dll. Windows machines
 # without the VC Redistributable otherwise fail very early with a misleading
 # "Failed to load Python DLL" error before the app can start.
+# Prefer the newest redistributable (VCToolsRedistDir / System32) so recent
+# native wheels like onnxruntime and ctranslate2 load cleanly alongside Python.
 crt_names = (
     "vcruntime140.dll",
     "vcruntime140_1.dll",
@@ -55,17 +69,18 @@ crt_names = (
     "msvcp140_1.dll",
     "msvcp140_atomic_wait.dll",
 )
-crt_roots = [
+crt_roots = []
+redist = os.environ.get("VCToolsRedistDir")
+if redist:
+    crt_roots.extend(Path(redist).glob("**/x64"))
+crt_roots.extend([
+    Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32",
     Path(sys.executable).resolve().parent,
     Path(sys.base_prefix),
     Path(sys.base_prefix) / "DLLs",
     Path(sys.prefix),
     Path(sys.prefix) / "DLLs",
-    Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32",
-]
-redist = os.environ.get("VCToolsRedistDir")
-if redist:
-    crt_roots.extend(Path(redist).glob("**/x64"))
+])
 
 bundled_crt = set()
 for dll_name in crt_names:
