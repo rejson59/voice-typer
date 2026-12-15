@@ -22,6 +22,7 @@ Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę w zas
 
 - PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny`, `base`, `small` lub dużego wielojęzycznego `large-v3-turbo` (`tiny` i `large-v3-turbo` dekodują z `beam 1`, a `base` i `small` z `beam 5`).
 - Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i filtr ciszy; pozycjonowanie pigułki korzysta z caret Win32 lub UI Automation dla edytorów przeglądarkowych z przeliczaniem współrzędnych High-DPI.
+- Przetwarzanie w trakcie mówienia (VAD chunking po krótkich pauzach) — ukończone zdania rozpoznają się w tle jeszcze przed zakończeniem nagrania; dodatkowo opcjonalne wklejanie zdanie po zdaniu na bieżąco oraz automatyczne kończenie nagrania po ciszy w trybie przełączania (0,8–4,0 s).
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
@@ -79,6 +80,7 @@ Konfiguracja lintera znajduje się w `pyproject.toml`.
 - `voicetyper/ui.py` — ikona zasobnika, animowana pigułka, ustawienia, podgląd i okno benchmarku.
 - `voicetyper/config.py` — trwałe ustawienia, migracja konfiguracji, retencja i szyfrowanie historii DPAPI.
 - `voicetyper/stt.py` — niezależny lokalny silnik Faster-Whisper CPU/int8.
+- `voicetyper/streaming.py` — dzielenie mowy na fragmenty po pauzach (VAD chunking), detekcja ciszy (auto-stop) i kolejka rozpoznawania w tle.
 - `voicetyper/audio.py` — przechwytywanie mikrofonu w RAM-ie, bramka szumów i poziom sygnału.
 - `voicetyper/hotkeys.py` — globalny skrót (PTT/toggle), przechwytywanie klawisza i `Esc`.
 - `voicetyper/clipboard.py` — wklejanie Unicode (`SendInput`) z zachowaniem zawartości schowka.

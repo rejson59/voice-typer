@@ -69,8 +69,19 @@ class AppSignalWiringTests(unittest.TestCase):
         self.assertIn("QFont", imported)
         self.assertIn("def hideEvent(self, event):", source)
         self.assertIn("self._timer.stop()", source)
+        self.assertIn("Qt.TextFormat.PlainText", source)
         self.assertGreaterEqual(source.count("Qt.TextFormat.PlainText"), 2)
+        self.assertIn("Qt.TextElideMode.ElideLeft", source)
         self.assertNotIn("self.record_button.setEnabled(not active and self._audio_seconds", source)
+
+    def test_streaming_signals_and_slots_are_wired(self):
+        source = APP_PATH.read_text(encoding="utf-8")
+        self.assertIn("stream_chunk = Signal(int, int, str)", source)
+        self.assertIn("stream_finished = Signal(int, str)", source)
+        self.assertIn("auto_stop = Signal(int)", source)
+        self.assertIn("def _on_stream_chunk(", source)
+        self.assertIn("def _on_stream_finished(", source)
+        self.assertIn("def _on_auto_stop(", source)
 
 
 if __name__ == "__main__":

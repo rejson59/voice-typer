@@ -100,6 +100,23 @@ class AudioCaptureTests(unittest.TestCase):
         self.assertFalse(capture._active)
         self.assertIsNone(capture._stream)
 
+    def test_frame_callback_receives_processed_frames_without_buffering_when_disabled(self):
+        module, streams = self._load_audio_module([{"name": "USB Mic", "max_input_channels": 1}])
+        seen = []
+        capture = module.AudioCapture(
+            device_name="USB Mic",
+            gain=1.5,
+            noise_gate=0.01,
+            frame_callback=seen.append,
+            store_chunks=False,
+        )
+        capture.start()
+        streams[0].callback(np.full((800, 1), 0.2, dtype=np.float32), 800, None, None)
+        remaining = capture.stop()
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(np.allclose(seen[0], 0.3))
+        self.assertEqual(len(remaining), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

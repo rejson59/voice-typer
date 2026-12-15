@@ -18,9 +18,19 @@ class AudioCapture:
                 devices.append((str(item["name"]), index))
         return devices
 
-    def __init__(self, device_name: str | None = None, level_callback=None, gain: float = 1.0, noise_gate: float = 0.006):
+    def __init__(
+        self,
+        device_name: str | None = None,
+        level_callback=None,
+        gain: float = 1.0,
+        noise_gate: float = 0.006,
+        frame_callback=None,
+        store_chunks: bool = True,
+    ):
         self.device_name = device_name
         self.level_callback = level_callback
+        self.frame_callback = frame_callback
+        self.store_chunks = bool(store_chunks)
         self.gain = max(0.5, min(3.0, float(gain)))
         self.noise_gate = max(0.0, min(0.08, float(noise_gate)))
         self._chunks: list[np.ndarray] = []
@@ -47,8 +57,14 @@ class AudioCapture:
             else:
                 np.clip(mono * self.gain, -1.0, 1.0, out=mono)
             with self._lock:
-                if self._active:
+                active = self._active
+                if active and self.store_chunks:
                     self._chunks.append(mono)
+            if active and self.frame_callback:
+                try:
+                    self.frame_callback(mono)
+                except Exception:
+                    pass
             if self.level_callback:
                 self.level_callback(min(1.0, rms * 8.0))
 

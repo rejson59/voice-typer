@@ -134,6 +134,19 @@ class SettingsStoreTests(unittest.TestCase):
             store.data["replacements"]["foo"] = "bar"
             self.assertEqual(config_module.DEFAULTS["replacements"], {})
 
+    def test_streaming_and_auto_stop_settings_are_sanitized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(
+                '{"streaming_chunks": "bad", "live_insert": true, "auto_stop_silence": true, "auto_stop_seconds": 99}',
+                encoding="utf-8",
+            )
+            store = SettingsStore(path)
+            self.assertIs(store.get("streaming_chunks"), True)
+            self.assertIs(store.get("live_insert"), True)
+            self.assertIs(store.get("auto_stop_silence"), True)
+            self.assertEqual(store.get("auto_stop_seconds"), 4.0)
+
 
 if __name__ == "__main__":
     unittest.main()

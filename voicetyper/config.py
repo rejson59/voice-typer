@@ -15,7 +15,9 @@ DEFAULTS: dict[str, Any] = {
     "hotkey": "f9", "mode": "push_to_talk", "language": "pl", "microphone": None,
     "model": "tiny", "autostart": False, "history": [], "history_enabled": True,
     "history_retention_days": 30, "encrypt_history": False, "preview_before_paste": False,
-    "live_preview": False, "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
+    "live_preview": False, "streaming_chunks": True, "live_insert": False,
+    "auto_stop_silence": False, "auto_stop_seconds": 1.6,
+    "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
     "mic_gain": 1.0, "noise_gate": 0.002, "pill_preview": False, "pill_duration": 1.1,
     "onboarded": False, "release_channel": "preview",
 }
@@ -103,7 +105,11 @@ class SettingsStore:
                 self.data[key] = DEFAULTS[key]
         if not isinstance(self.data.get("hotkey"), str) or not self.data["hotkey"]:
             self.data["hotkey"] = DEFAULTS["hotkey"]
-        for key in ("autostart", "history_enabled", "encrypt_history", "preview_before_paste", "live_preview", "pill_preview", "onboarded"):
+        for key in (
+            "autostart", "history_enabled", "encrypt_history", "preview_before_paste",
+            "live_preview", "streaming_chunks", "live_insert", "auto_stop_silence",
+            "pill_preview", "onboarded",
+        ):
             if not isinstance(self.data.get(key), bool):
                 self.data[key] = DEFAULTS[key]
         if self.data.get("microphone") is not None and not isinstance(self.data.get("microphone"), str):
@@ -118,6 +124,7 @@ class SettingsStore:
             gate = 0.002  # Replace the older aggressive default that clipped quiet syllables.
         self.data["noise_gate"] = gate
         self.data["pill_duration"] = self._clamp_float(self.data.get("pill_duration"), 1.1, 0.3, 5.0)
+        self.data["auto_stop_seconds"] = self._clamp_float(self.data.get("auto_stop_seconds"), 1.6, 0.8, 4.0)
         self._prune_history()
 
     @staticmethod

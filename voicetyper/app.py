@@ -5,6 +5,7 @@ import ctypes
 import gc
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 import platform
 import subprocess
@@ -37,6 +38,12 @@ from .config import DEFAULTS, SettingsStore, resolve_capture_options
 from .benchmark import word_error_rate
 from .hotkeys import GlobalHotkey
 from .postprocess import apply_customizations, apply_format, clean_transcript
+from .streaming import (
+    SpeechChunker,
+    StreamingTranscriber,
+    format_incremental_paste,
+    join_chunk_transcripts,
+)
 from .stt import SpeechEngine
 from .targeting import (
     focused_caret_bounds,
@@ -66,6 +73,9 @@ class Signals(QObject):
     model_switched = Signal(int, object, str, str)
     transcript = Signal(str, str)
     partial_text = Signal(int, str)
+    stream_chunk = Signal(int, int, str)
+    stream_finished = Signal(int, str)
+    auto_stop = Signal(int)
     paste_complete = Signal(str, str)
     update_check = Signal(str, str, str)
     update_progress = Signal(int)
@@ -114,6 +124,12 @@ class VoiceTyperApp:
         self._model_load_generation = 0
         self._recording_generation = 0
         self._partial_busy = threading.Lock()
+        self._chunker: SpeechChunker | None = None
+        self._stream_transcriber: StreamingTranscriber | None = None
+        self._stream_raw_pieces: list[str] = []
+        self._capture_live_insert = False
+        self._live_inserted_text = ""
+        self._paste_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="VoiceTyper-paste")
         self._uia_query_lock = threading.Lock()
         self._benchmark_capture: AudioCapture | None = None
         self._benchmark_samples = None
@@ -188,6 +204,9 @@ class VoiceTyperApp:
         self.signals.model_switched.connect(self._model_switched, Qt.ConnectionType.QueuedConnection)
         self.signals.transcript.connect(self._transcript_ready, Qt.ConnectionType.QueuedConnection)
         self.signals.partial_text.connect(self._show_partial_preview, Qt.ConnectionType.QueuedConnection)
+        self.signals.stream_chunk.connect(self._on_stream_chunk, Qt.ConnectionType.QueuedConnection)
+        self.signals.stream_finished.connect(self._on_stream_finished, Qt.ConnectionType.QueuedConnection)
+        self.signals.auto_stop.connect(self._on_auto_stop, Qt.ConnectionType.QueuedConnection)
         self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
         self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
         self.signals.update_progress.connect(self._update_progress, Qt.ConnectionType.QueuedConnection)
@@ -314,7 +333,7 @@ class VoiceTyperApp:
             self._stop_microphone_test()
         try:
             self.store.set(key, value)
-            if key == "live_preview" and not value:
+            if (key == "live_preview" and not value) or (key == "streaming_chunks" and value):
                 self._unload_preview_engine()
             elif key == "history_enabled" and not value:
                 self.store.clear_history()
@@ -505,11 +524,62 @@ class VoiceTyperApp:
         self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
         profile = self._profile_for(self._last_app_key)
         self._capture_language, self._capture_format = resolve_capture_options(self.store.data, profile)
+        settings = self.store.data
+        use_streaming = bool(settings.get("streaming_chunks", True))
+        use_auto_stop = (
+            bool(settings.get("auto_stop_silence", False))
+            and settings.get("mode", "push_to_talk") == "toggle"
+        )
+        self._capture_live_insert = (
+            use_streaming
+            and bool(settings.get("live_insert", False))
+            and not bool(settings.get("preview_before_paste", False))
+        )
+        self._stream_raw_pieces = []
+        self._live_inserted_text = ""
+        self._recording_generation += 1
+        generation = self._recording_generation
+        chunker: SpeechChunker | None = None
+        transcriber: StreamingTranscriber | None = None
+        frame_callback = None
+
         try:
             self._hide_timer.stop()
-            settings = self.store.data
-            self.audio = AudioCapture(settings.get("microphone"), self.signals.level.emit,
-                                      settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
+            if use_streaming or use_auto_stop:
+                auto_stop_sec = float(settings.get("auto_stop_seconds", 1.6)) if use_auto_stop else None
+                chunker = SpeechChunker(
+                    sample_rate=AudioCapture.sample_rate,
+                    noise_gate=settings.get("noise_gate", 0.002),
+                    auto_stop_silence_seconds=auto_stop_sec,
+                    enable_chunking=use_streaming,
+                )
+            if use_streaming:
+                transcriber = StreamingTranscriber(
+                    self.engine,
+                    language=None if self._capture_language == "auto" else self._capture_language,
+                    context_terms=self._speech_context_terms(),
+                    on_chunk_ready=lambda idx, text, gen=generation: self.signals.stream_chunk.emit(gen, idx, text),
+                    on_finished=lambda error, gen=generation: self.signals.stream_finished.emit(gen, error),
+                )
+            if chunker is not None:
+                def _on_audio_frame(mono, active_chunker=chunker, active_transcriber=transcriber, gen=generation):
+                    decision = active_chunker.feed(mono)
+                    if decision.ready_chunk is not None and active_transcriber is not None:
+                        active_transcriber.submit(decision.ready_chunk)
+                    if decision.should_auto_stop:
+                        self.signals.auto_stop.emit(gen)
+
+                frame_callback = _on_audio_frame
+
+            store_chunks = not use_streaming
+            self.audio = AudioCapture(
+                settings.get("microphone"),
+                self.signals.level.emit,
+                settings.get("mic_gain", 1.0),
+                settings.get("noise_gate", 0.002),
+                frame_callback=frame_callback,
+                store_chunks=store_chunks,
+            )
             try:
                 self.audio.start()
             except Exception:
@@ -517,20 +587,38 @@ class VoiceTyperApp:
                     raise
                 self.store.set("microphone", None)
                 self.settings.refresh_devices(self._devices(), None)
-                self.audio = AudioCapture(None, self.signals.level.emit, settings.get("mic_gain", 1.0), settings.get("noise_gate", 0.002))
+                self.audio = AudioCapture(
+                    None,
+                    self.signals.level.emit,
+                    settings.get("mic_gain", 1.0),
+                    settings.get("noise_gate", 0.002),
+                    frame_callback=frame_callback,
+                    store_chunks=store_chunks,
+                )
                 self.audio.start()
+            self._chunker = chunker
+            self._stream_transcriber = transcriber
             self._transcript_handled = False
-            self._recording_generation += 1
             self.state = "recording"
             self.pill.set_preview_text("")
             self.pill.set_state("listening")
             self.pill.reveal(self._pill_position_above_target(self._target_hwnd))
-            if settings.get("live_preview", False):
+            # In streaming mode, incremental chunks already drive live preview on the
+            # active model without spinning up a competing second Whisper instance.
+            if settings.get("live_preview", False) and not use_streaming:
                 self._partial_timer.start()
         except Exception as exc:
+            if transcriber is not None:
+                transcriber.cancel()
+            self._chunker = None
+            self._stream_transcriber = None
             self.audio = None
             self.state = "idle"
             self._show_error(f"Mikrofon niedostępny: {exc}")
+
+    def _on_auto_stop(self, generation: int):
+        if generation == self._recording_generation and self.state == "recording":
+            self._finish_recording()
 
     def _finish_recording(self):
         if self.state != "recording" or self.audio is None:
@@ -538,6 +626,10 @@ class VoiceTyperApp:
         try:
             samples = self.audio.stop()
         except Exception as exc:
+            if self._stream_transcriber is not None:
+                self._stream_transcriber.cancel()
+                self._stream_transcriber = None
+            self._chunker = None
             self.audio = None
             self.state = "idle"
             self._show_error(f"Mikrofon: {exc}")
@@ -546,6 +638,15 @@ class VoiceTyperApp:
         self._partial_timer.stop()
         self.state = "processing"
         self.pill.set_state("processing")
+        if self._stream_transcriber is not None:
+            chunker = self._chunker
+            transcriber = self._stream_transcriber
+            self._chunker = None
+            self._stream_transcriber = None
+            tail = chunker.flush() if chunker is not None else None
+            transcriber.finish_async(tail)
+            return
+        self._chunker = None
         language = self._capture_language
         engine = self.engine
         context_terms = self._speech_context_terms()
@@ -613,6 +714,66 @@ class VoiceTyperApp:
         except Exception as exc:
             self.signals.transcript.emit("", str(exc))
 
+    def _format_transcript(self, raw: str) -> str:
+        fmt = getattr(self, "_capture_format", "plain")
+        text = clean_transcript(raw, code_mode=fmt == "code")
+        text = apply_customizations(text, self.store.get("dictionary", {}), self.store.get("replacements", {}))
+        return apply_format(text, fmt)
+
+    def _on_stream_chunk(self, generation: int, _index: int, raw: str):
+        if generation != self._recording_generation or self.state not in ("recording", "processing"):
+            return
+        if not raw.strip():
+            return
+        self._stream_raw_pieces.append(raw)
+        if self._capture_live_insert:
+            piece = self._format_transcript(raw)
+            addition = format_incremental_paste(
+                self._live_inserted_text, piece, getattr(self, "_capture_format", "plain"),
+            )
+            if addition:
+                self._live_inserted_text += addition
+                if self.store.get("live_preview", False) or self.store.get("pill_preview", False):
+                    self.pill.set_preview_text(self._live_inserted_text[-120:])
+                hwnd = self._target_hwnd
+                self._paste_executor.submit(self._live_paste_worker, addition, hwnd)
+        elif self.store.get("live_preview", False):
+            combined = join_chunk_transcripts(self._stream_raw_pieces)
+            self.pill.set_preview_text(self._format_transcript(combined)[-120:])
+
+    def _on_stream_finished(self, generation: int, error: str):
+        if generation != self._recording_generation:
+            return
+        if self.state != "processing" or self._transcript_handled:
+            return
+        self._transcript_handled = True
+        if error and not self._stream_raw_pieces:
+            self.state = "idle"
+            self._show_error("Rozpoznawanie nie powiodło się. Sprawdź model.")
+            return
+        if self._capture_live_insert:
+            full_text = self._live_inserted_text.strip()
+            self._stream_raw_pieces = []
+            self._live_inserted_text = ""
+            if not full_text:
+                self.state = "idle"
+                self.pill.set_state("done")
+                self._hide_timer.start(500)
+                return
+            if self.store.get("pill_preview", False):
+                self.pill.set_preview_text(full_text[-120:])
+            else:
+                self.pill.set_preview_text("")
+            self.store.add_history(full_text)
+            self.settings.set_history(self.store.get("history", []))
+            # Emit completion through the single-worker paste executor so the pill
+            # flips to "done" strictly after the final live chunk has been pasted.
+            self._paste_executor.submit(lambda text=full_text: self.signals.paste_complete.emit(text, ""))
+            return
+        combined = join_chunk_transcripts(self._stream_raw_pieces)
+        self._stream_raw_pieces = []
+        self._finalize_transcript(self._format_transcript(combined))
+
     def _transcript_ready(self, raw: str, error: str):
         if self.state != "processing" or self._transcript_handled:
             return
@@ -621,9 +782,9 @@ class VoiceTyperApp:
             self.state = "idle"
             self._show_error("Rozpoznawanie nie powiodło się. Sprawdź model.")
             return
-        text = clean_transcript(raw, code_mode=getattr(self, "_capture_format", "plain") == "code")
-        text = apply_customizations(text, self.store.get("dictionary", {}), self.store.get("replacements", {}))
-        text = apply_format(text, getattr(self, "_capture_format", "plain"))
+        self._finalize_transcript(self._format_transcript(raw))
+
+    def _finalize_transcript(self, text: str):
         if not text.strip():
             self.state = "idle"
             self.pill.set_state("done")
@@ -660,7 +821,13 @@ class VoiceTyperApp:
         self.store.add_history(text)
         self.settings.set_history(self.store.get("history", []))
         self.pill.set_state("processing")
-        threading.Thread(target=self._paste_worker, args=(text, self._target_hwnd), daemon=True).start()
+        self._paste_executor.submit(self._paste_worker, text, self._target_hwnd)
+
+    def _live_paste_worker(self, text, hwnd):
+        try:
+            self.paster.paste(text, hwnd)
+        except Exception:
+            pass
 
     def _paste_worker(self, text, hwnd):
         try:
@@ -698,6 +865,13 @@ class VoiceTyperApp:
     def _escape(self):
         if self.state == "recording":
             self._partial_timer.stop()
+            self._recording_generation += 1
+            if self._stream_transcriber is not None:
+                self._stream_transcriber.cancel()
+                self._stream_transcriber = None
+            self._chunker = None
+            self._stream_raw_pieces = []
+            self._live_inserted_text = ""
             try:
                 if self.audio:
                     self.audio.discard()
@@ -1105,6 +1279,10 @@ class VoiceTyperApp:
                 "hotkey": self.store.get("hotkey"),
                 "format_mode": self.store.get("format_mode"),
                 "live_preview": self.store.get("live_preview"),
+                "streaming_chunks": self.store.get("streaming_chunks"),
+                "live_insert": self.store.get("live_insert"),
+                "auto_stop_silence": self.store.get("auto_stop_silence"),
+                "auto_stop_seconds": self.store.get("auto_stop_seconds"),
                 "release_channel": self.store.get("release_channel"),
                 "autostart": self.store.get("autostart"),
                 "history_enabled": self.store.get("history_enabled"),
@@ -1252,6 +1430,11 @@ class VoiceTyperApp:
         self._partial_timer.stop()
         self._benchmark_record_timer.stop()
         self._benchmark_cancel.set()
+        self._recording_generation += 1
+        if self._stream_transcriber is not None:
+            self._stream_transcriber.cancel()
+            self._stream_transcriber = None
+        self._chunker = None
         if self.audio:
             try:
                 self.audio.discard()
@@ -1266,6 +1449,7 @@ class VoiceTyperApp:
             self._benchmark_capture = None
         self._stop_microphone_test()
         self._unload_preview_engine()
+        self._paste_executor.shutdown(wait=False, cancel_futures=True)
         if self._pending_dialog:
             self._pending_dialog.close()
             self._pending_dialog = None
