@@ -8,6 +8,7 @@ from PyInstaller.utils.hooks import (
     collect_data_files,
     collect_dynamic_libs,
     collect_submodules,
+    copy_metadata,
 )
 
 project = Path(SPECPATH)
@@ -52,8 +53,10 @@ for package in (
     hiddenimports += package_hiddenimports
 
 # onnx_asr ships small ONNX feature-extraction preprocessors (nemo128.onnx, etc.)
-# and onnxruntime only needs its runtime capi package + native DLLs (not quantization/training tools).
+# and reads its own package metadata at import time; onnxruntime only needs its
+# runtime capi package + native DLLs (not quantization/training tools).
 datas += collect_data_files("onnx_asr")
+datas += copy_metadata("onnx-asr")
 hiddenimports += collect_submodules("onnx_asr")
 hiddenimports += collect_submodules("onnxruntime.capi")
 binaries += collect_dynamic_libs("onnxruntime")
