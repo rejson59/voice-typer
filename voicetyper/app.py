@@ -88,6 +88,7 @@ class Signals(QObject):
     stream_chunk = Signal(int, int, str)
     stream_finished = Signal(int, str)
     auto_stop = Signal(int)
+    pill_reposition = Signal(int, int, int)
     paste_complete = Signal(str, str)
     update_check = Signal(str, str, str)
     update_progress = Signal(int)
@@ -153,6 +154,8 @@ class VoiceTyperApp:
         self._silent_update_check = False
         self._pending_code_plan: CodeSyncPlan | None = None
         self._update_plan_lock = threading.Lock()
+        self._processing_started_at: float | None = None
+        self._last_latency_ms: int | None = None
         self._tray = QSystemTrayIcon(tray_icon(), app)
         self._tray.setToolTip("VoiceTyper · dyktowanie")
         self._menu = QMenu()
@@ -222,6 +225,7 @@ class VoiceTyperApp:
         self.signals.stream_chunk.connect(self._on_stream_chunk, Qt.ConnectionType.QueuedConnection)
         self.signals.stream_finished.connect(self._on_stream_finished, Qt.ConnectionType.QueuedConnection)
         self.signals.auto_stop.connect(self._on_auto_stop, Qt.ConnectionType.QueuedConnection)
+        self.signals.pill_reposition.connect(self._on_pill_reposition, Qt.ConnectionType.QueuedConnection)
         self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
         self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
         self.signals.update_progress.connect(self._update_progress, Qt.ConnectionType.QueuedConnection)
@@ -273,11 +277,25 @@ class VoiceTyperApp:
 
         threading.Thread(target=worker, name="VoiceTyper-model-warmup", daemon=True).start()
 
+    def _model_status_detail(self) -> str:
+        parts = [self.engine.backend_label]
+        if self._last_latency_ms is not None:
+            parts.append(f"ostatnie: {self._last_latency_ms / 1000:.2f} s")
+        return " · ".join(parts)
+
+    def _record_processing_latency(self):
+        if self._processing_started_at is None:
+            return
+        self._last_latency_ms = max(1, int((time.perf_counter() - self._processing_started_at) * 1000))
+        self._processing_started_at = None
+        if self.engine.ready:
+            self.settings.set_model_status(True, False, self._model_status_detail())
+
     def _model_loaded(self, generation: int, ready: bool, error: str):
         if generation != self._model_load_generation:
             return
         self._model_loading = False
-        self.settings.set_model_status(ready, not ready)
+        self.settings.set_model_status(ready, not ready, self._model_status_detail() if ready else "")
         if self.smoke_test:
             if ready:
                 QTimer.singleShot(200, self.quit)
@@ -490,9 +508,10 @@ class VoiceTyperApp:
             return tuple(map(int, rect))
         return physical_rect_to_logical(rect, mapping[0], mapping[1])
 
-    def _pill_position_above_target(self, hwnd):
+    def _pill_position_fast(self, hwnd) -> tuple[tuple[int, int] | None, bool]:
+        """Compute an instant (<1 ms) pill position and whether UIA refinement is helpful."""
         if not hwnd:
-            return None
+            return None, False
         try:
             thread_id, _pid = win32process.GetWindowThreadProcessId(hwnd)
 
@@ -512,24 +531,39 @@ class VoiceTyperApp:
                 point = wintypes.POINT(info.rcCaret.left, info.rcCaret.top)
                 if user32.ClientToScreen(info.hwndCaret, ctypes.byref(point)):
                     logical_x, logical_y = self._to_logical_point(hwnd, (point.x, point.y))
-                    return (logical_x - self.pill.width() // 2, logical_y - self.pill.height() - 14)
+                    return (logical_x - self.pill.width() // 2, logical_y - self.pill.height() - 14), False
         except Exception:
             pass
 
-        # Chromium/Firefox editors don't always expose a classic Win32 caret.
-        # UIA gives us the focused text input's bounds instead of placing the
-        # pill at the bottom edge of the entire browser window.
-        bounds = self._uia_text_bounds(hwnd)
-        if bounds:
-            left, top, right, _bottom = self._to_logical_rect(hwnd, bounds)
-            return ((left + right - self.pill.width()) // 2,
-                    top - self.pill.height() - 14)
+        # Fallback immediately to the target window edge; Chromium/Electron carets
+        # are refined asynchronously so hotkey startup never blocks up to 350 ms.
         try:
-            left, top, right, bottom = self._to_logical_rect(hwnd, win32gui.GetWindowRect(hwnd))
-            return ((left + right - self.pill.width()) // 2,
-                    bottom - self.pill.height() - 24)
+            left, _top, right, bottom = self._to_logical_rect(hwnd, win32gui.GetWindowRect(hwnd))
+            return ((left + right - self.pill.width()) // 2, bottom - self.pill.height() - 24), True
         except Exception:
-            return None
+            return None, False
+
+    def _refine_pill_position_async(self, hwnd, generation: int):
+        pill_w = self.pill.width()
+        pill_h = self.pill.height()
+
+        def worker():
+            bounds = self._uia_text_bounds(hwnd)
+            if not bounds:
+                return
+            try:
+                left, top, right, _bottom = self._to_logical_rect(hwnd, bounds)
+                x = (left + right - pill_w) // 2
+                y = top - pill_h - 14
+                self.signals.pill_reposition.emit(generation, x, y)
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, name="VoiceTyper-UIA-refine", daemon=True).start()
+
+    def _on_pill_reposition(self, generation: int, x: int, y: int):
+        if generation == self._recording_generation and self.state == "recording":
+            self.pill.reposition((x, y))
 
     def _profile_for(self, app_key: str):
         return self.store.get("profiles", {}).get(app_key, {}) if app_key else {}
@@ -564,9 +598,19 @@ class VoiceTyperApp:
             self._hide_timer.stop()
             if use_streaming or use_auto_stop:
                 auto_stop_sec = float(settings.get("auto_stop_seconds", 1.6)) if use_auto_stop else None
+                # Linear-time encoders (Parakeet TDT) thrive on short chunks, whereas
+                # Whisper always pads every pass to 30 s so slightly longer phrase chunks
+                # avoid multiplying total CPU work on short sentences.
+                if self.engine.is_fast_linear_encoder:
+                    pause_sec, min_chunk_sec, max_chunk_sec = 0.45, 0.9, 12.0
+                else:
+                    pause_sec, min_chunk_sec, max_chunk_sec = 0.65, 2.5, 16.0
                 chunker = SpeechChunker(
                     sample_rate=AudioCapture.sample_rate,
                     noise_gate=settings.get("noise_gate", 0.002),
+                    pause_seconds=pause_sec,
+                    min_chunk_seconds=min_chunk_sec,
+                    max_chunk_seconds=max_chunk_sec,
                     auto_stop_silence_seconds=auto_stop_sec,
                     enable_chunking=use_streaming,
                 )
@@ -619,7 +663,10 @@ class VoiceTyperApp:
             self.state = "recording"
             self.pill.set_preview_text("")
             self.pill.set_state("listening")
-            self.pill.reveal(self._pill_position_above_target(self._target_hwnd))
+            fast_pos, wants_uia = self._pill_position_fast(self._target_hwnd)
+            self.pill.reveal(fast_pos)
+            if wants_uia and self._target_hwnd:
+                self._refine_pill_position_async(self._target_hwnd, generation)
             # In streaming mode, incremental chunks already drive live preview on the
             # active model without spinning up a competing second Whisper instance.
             if settings.get("live_preview", False) and not use_streaming:
@@ -653,6 +700,7 @@ class VoiceTyperApp:
             return
         self.audio = None
         self._partial_timer.stop()
+        self._processing_started_at = time.perf_counter()
         self.state = "processing"
         self.pill.set_state("processing")
         if self._stream_transcriber is not None:
@@ -769,6 +817,7 @@ class VoiceTyperApp:
             self._show_error("Rozpoznawanie nie powiodło się. Sprawdź model.")
             return
         if self._capture_live_insert:
+            self._record_processing_latency()
             full_text = self._live_inserted_text.strip()
             self._stream_raw_pieces = []
             self._live_inserted_text = ""
@@ -787,6 +836,7 @@ class VoiceTyperApp:
             # flips to "done" strictly after the final live chunk has been pasted.
             self._paste_executor.submit(lambda text=full_text: self.signals.paste_complete.emit(text, ""))
             return
+        self._record_processing_latency()
         combined = join_chunk_transcripts(self._stream_raw_pieces)
         self._stream_raw_pieces = []
         self._finalize_transcript(self._format_transcript(combined))
@@ -796,9 +846,11 @@ class VoiceTyperApp:
             return
         self._transcript_handled = True
         if error:
+            self._processing_started_at = None
             self.state = "idle"
             self._show_error("Rozpoznawanie nie powiodło się. Sprawdź model.")
             return
+        self._record_processing_latency()
         self._finalize_transcript(self._format_transcript(raw))
 
     def _finalize_transcript(self, text: str):
@@ -1060,13 +1112,13 @@ class VoiceTyperApp:
         _total_ram, available_ram = self._physical_memory_gb()
         if available_ram is not None:
             large_selected = "large-v3-turbo" in models
-            small_selected = "small" in models
+            medium_selected = any(name in models for name in ("small", "parakeet-v3"))
             if large_selected and available_ram < 5.0:
                 warning = (f"Dostępne jest {available_ram:.1f} GB RAM-u, a Large Turbo może wymagać kilku GB więcej. "
                            "Test może mocno spowolnić komputer lub zakończyć się błędem pamięci. Kontynuować?")
-            elif small_selected and available_ram < 2.5:
+            elif medium_selected and available_ram < 2.5:
                 warning = (f"Windows zgłasza tylko {available_ram:.1f} GB wolnego RAM-u. "
-                           "Test modelu Small może spowolnić komputer. Kontynuować?")
+                           "Test modeli Small / Parakeet v3 może spowolnić komputer. Kontynuować?")
             else:
                 warning = ""
             if warning:
@@ -1147,7 +1199,9 @@ class VoiceTyperApp:
 
     def _benchmark_finished(self, results, hardware, restore_error):
         self.state = "idle"
-        self.settings.set_model_status(self.engine.ready, not self.engine.ready)
+        self.settings.set_model_status(
+            self.engine.ready, not self.engine.ready, self._model_status_detail() if self.engine.ready else ""
+        )
         if self._benchmark_dialog is not None:
             self._benchmark_dialog.set_results(results, hardware, restore_error)
         if restore_error:
@@ -1163,6 +1217,18 @@ class VoiceTyperApp:
             self.settings.load_settings(self.store.data)
             self._show_error("Zmień model po zakończeniu bieżącej operacji.")
             return
+        if name == "parakeet-v3":
+            _total_ram, available_ram = self._physical_memory_gb()
+            if available_ram is not None and available_ram < 2.2:
+                answer = QMessageBox.question(
+                    self.settings, "Mało wolnej pamięci",
+                    f"Dostępne jest tylko {available_ram:.1f} GB RAM-u. Parakeet v3 wymaga ok. 640 MB na dysku i ~1,5 GB RAM-u podczas ładowania. Kontynuować?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.settings.load_settings(self.store.data)
+                    return
         if name == "large-v3-turbo":
             _total_ram, available_ram = self._physical_memory_gb()
             if available_ram is not None and available_ram < 5.0:
@@ -1210,7 +1276,9 @@ class VoiceTyperApp:
         self.state = "idle"
         if error:
             self.settings.load_settings(self.store.data)
-            self.settings.set_model_status(self.engine.ready, not self.engine.ready)
+            self.settings.set_model_status(
+                self.engine.ready, not self.engine.ready, self._model_status_detail() if self.engine.ready else ""
+            )
             message = (
                 f"Nie udało się uruchomić modelu {name}; pozostawiono poprzedni model.\n\n"
                 f"Szczegóły: {error[:1200]}"
@@ -1225,8 +1293,9 @@ class VoiceTyperApp:
             self._show_error(f"Nie udało się załadować {name}; poprzedni model został przywrócony.")
             return
         self.engine = engine
+        self._last_latency_ms = None
         self.store.set("model", name)
-        self.settings.set_model_status(True)
+        self.settings.set_model_status(True, False, self._model_status_detail())
 
     def _add_dictionary_entry(self, source, target):
         mapping = dict(self.store.get("replacements", {}))
@@ -1291,6 +1360,9 @@ class VoiceTyperApp:
                 "windows": platform.platform(),
                 "python": platform.python_version(),
                 "model": self.store.get("model"),
+                "model_backend": self.engine.backend_label,
+                "cpu_threads": self.engine.cpu_threads,
+                "last_latency_ms": self._last_latency_ms,
                 "model_ready": self.engine.ready,
                 "model_error": str(self.engine.error)[:300] if self.engine.error else None,
                 "language": self.store.get("language"),

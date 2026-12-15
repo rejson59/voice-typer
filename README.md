@@ -14,13 +14,13 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Przy uruchamianiu z Pythona pierwszy start pobiera model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Instalator z sekcji poniżej zawiera model `tiny` i działa offline. W ustawieniach można wybrać `tiny`, `base`, `small` albo opcjonalny `large-v3-turbo`. `small` i `large-v3-turbo` wymagają dodatkowego pobrania; Turbo jest dużo większy, zużywa więcej pamięci i przed załadowaniem wyświetla ostrzeżenie, gdy wolnego RAM-u jest mało. Domyślne `tiny` jest najszybsze na słabszym komputerze.
+Przy uruchamianiu z Pythona pierwszy start pobiera model `tiny` do cache Faster-Whisper i ładuje go asynchronicznie w tle; pobranie wymaga internetu, a kolejne starty korzystają z kopii lokalnej. Instalator z sekcji poniżej zawiera model `tiny` i działa offline. W ustawieniach można wybrać **polecany ultra-szybki `parakeet-v3` (NVIDIA Parakeet TDT 0.6B v3 INT8 ONNX — 4–10× szybszy od Whispera na CPU i świetnie radzący sobie po polsku, ~640 MB)** oraz modele Whisper: `tiny`, `base`, `small` i `large-v3-turbo`. Wszystkie modele Whisper używają teraz szybkiego dekodowania `beam 1` bez timestampów i pełnego wykorzystania rdzeni CPU (oraz automatycznego CUDA, gdy zainstalowany jest runtime CUDA 12).
 
 Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę w zasobniku (lub uruchom ponownie skrót VoiceTyper), aby otworzyć ustawienia z zakładkami. Domyślnie przytrzymaj **F9**, mów i puść klawisz — tekst zostanie rozpoznany i wklejony do aktywnego pola. Naciśnij **Esc**, aby porzucić bieżące nagranie (lub anulować zmianę skrótu). W trybie przełączania naciśnięcie klawisza rozpoczyna, a kolejne kończy dyktowanie. Pigułkę można przeciągnąć; pozycja zapisuje się automatycznie.
 
 ## Funkcje
 
-- PL / EN / automatyczne wykrywanie języka; wybór modelu `tiny`, `base`, `small` lub dużego wielojęzycznego `large-v3-turbo` (`tiny` i `large-v3-turbo` dekodują z `beam 1`, a `base` i `small` z `beam 5`).
+- PL / EN / automatyczne wykrywanie języka; wybór ultra-szybkiego modelu `parakeet-v3` (ONNX INT8, bez 30-sekundowego paddingu) lub modeli Faster-Whisper (`tiny`, `base`, `small`, `large-v3-turbo`) ze zoptymalizowanym dekodowaniem `beam 1`, `without_timestamps=True`, scalaniem kolejki chunków i nieblokującym startem nagrywania.
 - Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i filtr ciszy; pozycjonowanie pigułki korzysta z caret Win32 lub UI Automation dla edytorów przeglądarkowych z przeliczaniem współrzędnych High-DPI.
 - Przetwarzanie w trakcie mówienia (VAD chunking po krótkich pauzach) — ukończone zdania rozpoznają się w tle jeszcze przed zakończeniem nagrania; dodatkowo opcjonalne wklejanie zdanie po zdaniu na bieżąco oraz automatyczne kończenie nagrania po ciszy w trybie przełączania (0,8–4,0 s).
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.

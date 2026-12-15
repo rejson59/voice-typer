@@ -239,12 +239,20 @@ class StreamingTranscriber:
         context_terms: list[str] | None = None,
         on_chunk_ready=None,
         on_finished=None,
+        vad_filter: bool = False,
+        coalesce_pending: bool = True,
+        sample_rate: int = 16000,
     ):
         self.engine = engine
         self.language = language
         self.context_terms = list(context_terms or [])
         self.on_chunk_ready = on_chunk_ready
         self.on_finished = on_finished
+        self.vad_filter = bool(vad_filter)
+        self.coalesce_pending = bool(coalesce_pending)
+        self.sample_rate = int(sample_rate)
+        self._max_coalesce_samples = self.sample_rate * 18
+        self._coalesce_gap = np.zeros(int(self.sample_rate * 0.12), dtype=np.float32)
 
         self._queue: queue.Queue[tuple[int, np.ndarray] | None] = queue.Queue()
         self._lock = threading.Lock()
@@ -302,6 +310,51 @@ class StreamingTranscriber:
                 break
         self._queue.put(None)
 
+    def _drain_coalesced(self, first_index: int, first_samples: np.ndarray) -> tuple[int, np.ndarray, bool]:
+        """Merge backlogged chunks waiting in the queue into one inference pass.
+
+        Prevents Whisper from paying multiple 30-second encoder passes when two
+        short chunks are already queued (for example right as the user releases
+        the dictation key).
+        """
+        if not self.coalesce_pending:
+            return first_index, first_samples, False
+        buffers = [first_samples]
+        total_len = len(first_samples)
+        saw_sentinel = False
+        deferred: list[tuple[int, np.ndarray]] = []
+        while True:
+            try:
+                nxt = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if nxt is None:
+                saw_sentinel = True
+                break
+            nxt_index, nxt_samples = nxt
+            if total_len + len(self._coalesce_gap) + len(nxt_samples) <= self._max_coalesce_samples:
+                buffers.append(self._coalesce_gap)
+                buffers.append(nxt_samples)
+                total_len += len(self._coalesce_gap) + len(nxt_samples)
+            else:
+                deferred.append((nxt_index, nxt_samples))
+                break
+        if deferred:
+            # Re-queue items that didn't fit while preserving FIFO order.
+            rest: list[tuple[int, np.ndarray] | None] = list(deferred)
+            while True:
+                try:
+                    rest.append(self._queue.get_nowait())
+                except queue.Empty:
+                    break
+            if saw_sentinel:
+                rest.append(None)
+                saw_sentinel = False
+            for entry in rest:
+                self._queue.put(entry)
+        merged = buffers[0] if len(buffers) == 1 else np.concatenate(buffers)
+        return first_index, merged, saw_sentinel
+
     def _run(self) -> None:
         try:
             while True:
@@ -312,17 +365,23 @@ class StreamingTranscriber:
                     if self._cancelled:
                         break
                 index, samples = item
+                index, samples, saw_sentinel = self._drain_coalesced(index, samples)
+                # Pre-trimmed chunks from SpeechChunker skip redundant Silero VAD
+                # unless the merged segment is long (> 12 s) or VAD was requested.
+                use_vad = self.vad_filter or len(samples) > self.sample_rate * 12
                 try:
                     text = self.engine.transcribe(
                         samples,
                         language=self.language,
-                        vad_filter=True,
+                        vad_filter=use_vad,
                         context_terms=self.context_terms,
                     )
                 except Exception as exc:
                     with self._lock:
                         if not self._error:
                             self._error = str(exc)
+                    if saw_sentinel:
+                        break
                     continue
                 with self._lock:
                     if self._cancelled:
@@ -332,6 +391,8 @@ class StreamingTranscriber:
                         self._parts.append(cleaned)
                 if cleaned and self.on_chunk_ready is not None:
                     self.on_chunk_ready(index, cleaned)
+                if saw_sentinel:
+                    break
         finally:
             with self._lock:
                 cancelled = self._cancelled

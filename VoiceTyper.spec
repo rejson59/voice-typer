@@ -30,6 +30,8 @@ hiddenimports = [
 for package in (
     "faster_whisper",
     "ctranslate2",
+    "onnx_asr",
+    "onnxruntime",
     "av",
     "tokenizers",
     "huggingface_hub",

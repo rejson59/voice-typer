@@ -1,63 +1,104 @@
 import unittest
 from types import SimpleNamespace
 
-from voicetyper.stt import SpeechEngine
+import numpy as np
+
+from voicetyper.stt import PARAKEET_MODEL_ID, SpeechEngine, optimal_cpu_threads
 
 
-class FakeModel:
+class FakeWhisperModel:
     def __init__(self):
         self.options = None
+        self.calls = 0
 
     def transcribe(self, audio, **options):
+        self.calls += 1
         self.options = options
         return iter([SimpleNamespace(text=" Dyktowanie działa.")]), SimpleNamespace(language="pl")
 
 
+class FakeParakeetModel:
+    def __init__(self):
+        self.windows = []
+
+    def recognize(self, waveform, *, sample_rate=16000):
+        self.windows.append((len(waveform), sample_rate))
+        return f"Okno {len(self.windows)}."
+
+
 class SpeechEngineTests(unittest.TestCase):
-    def test_transcribe_runs_recognizer_with_requested_language_and_vad(self):
+    def test_optimal_cpu_threads_scales_without_four_thread_cap(self):
+        self.assertEqual(optimal_cpu_threads(2), 2)
+        self.assertEqual(optimal_cpu_threads(4), 4)
+        self.assertEqual(optimal_cpu_threads(8), 6)
+        self.assertEqual(optimal_cpu_threads(12), 6)
+        self.assertEqual(optimal_cpu_threads(16), 8)
+        self.assertEqual(optimal_cpu_threads(32), 8)
+
+    def test_transcribe_runs_recognizer_with_fast_greedy_options(self):
         engine = SpeechEngine("tiny")
-        model = FakeModel()
+        model = FakeWhisperModel()
         engine._model = model
-        self.assertEqual(engine.transcribe(
-            [0.1, 0.0], language=None, vad_filter=False, context_terms=["Małgorzata Żółć"]
-        ), "Dyktowanie działa.")
+        self.assertEqual(
+            engine.transcribe([0.1, 0.0], language=None, vad_filter=False, context_terms=["Małgorzata Żółć"]),
+            "Dyktowanie działa.",
+        )
         self.assertIsNone(model.options["language"])
         self.assertFalse(model.options["vad_filter"])
         self.assertEqual(model.options["beam_size"], 1)
         self.assertEqual(model.options["best_of"], 1)
-        self.assertIn("do not translate", model.options["initial_prompt"])
+        self.assertTrue(model.options["without_timestamps"])
         self.assertIn("Małgorzata Żółć", model.options["initial_prompt"])
 
-    def test_large_turbo_uses_fast_single_beam_decode(self):
-        engine = SpeechEngine("large-v3-turbo")
-        model = FakeModel()
-        engine._model = model
-        self.assertEqual(engine.transcribe([0.1, 0.0], language="pl"), "Dyktowanie działa.")
-        self.assertEqual(model.options["beam_size"], 1)
-        self.assertEqual(model.options["best_of"], 1)
+    def test_base_and_small_use_fast_single_beam_and_no_prompt_overhead_without_terms(self):
+        for model_name in ("base", "small", "large-v3-turbo"):
+            engine = SpeechEngine(model_name)
+            model = FakeWhisperModel()
+            engine._model = model
+            self.assertEqual(engine.transcribe([0.1, 0.0], language="pl"), "Dyktowanie działa.")
+            self.assertEqual(model.options["beam_size"], 1)
+            self.assertEqual(model.options["best_of"], 1)
+            self.assertTrue(model.options["without_timestamps"])
+            self.assertIsNone(model.options["initial_prompt"])
 
-    def test_unload_releases_the_active_model(self):
-        engine = SpeechEngine("tiny")
-        engine._model = FakeModel()
-        self.assertTrue(engine.ready)
-        engine.unload()
-        self.assertFalse(engine.ready)
-
-    def test_polish_context_terms_use_polish_prompt_suffix(self):
-        engine = SpeechEngine("base")
-        model = FakeModel()
+    def test_polish_context_terms_use_compact_polish_prompt(self):
+        engine = SpeechEngine("small")
+        model = FakeWhisperModel()
         engine._model = model
         self.assertEqual(
             engine.transcribe([0.1, 0.0], language="pl", context_terms=["Kraków", "VoiceTyper"]),
             "Dyktowanie działa.",
         )
-        self.assertIn("Możliwe nazwy i terminy: Kraków, VoiceTyper.", model.options["initial_prompt"])
-        self.assertNotIn("Possible names", model.options["initial_prompt"])
-        self.assertEqual(model.options["beam_size"], 5)
+        self.assertEqual(model.options["initial_prompt"], "Nazwy i terminy: Kraków, VoiceTyper.")
+        self.assertEqual(model.options["beam_size"], 1)
 
-    def test_empty_audio_returns_without_loading_model(self):
+    def test_parakeet_engine_uses_linear_encoder_and_windows_long_audio(self):
+        engine = SpeechEngine(PARAKEET_MODEL_ID)
+        fake = FakeParakeetModel()
+        engine._model = fake
+        self.assertTrue(engine.is_fast_linear_encoder)
+
+        short = np.full(16000 * 3, 0.05, dtype=np.float32)
+        self.assertEqual(engine.transcribe(short, language="pl"), "Okno 1.")
+        self.assertEqual(fake.windows, [(16000 * 3, 16000)])
+
+        fake.windows.clear()
+        long_audio = np.full(16000 * 30, 0.05, dtype=np.float32)
+        text = engine.transcribe(long_audio, language="pl")
+        self.assertEqual(len(fake.windows), 2)
+        self.assertEqual(text, "Okno 1. Okno 2.")
+
+    def test_empty_or_silent_audio_returns_without_loading_model(self):
         engine = SpeechEngine("tiny")
         self.assertEqual(engine.transcribe([], language="pl"), "")
+        self.assertEqual(engine.transcribe(np.zeros(4000, dtype=np.float32), language="pl"), "")
+        self.assertFalse(engine.ready)
+
+    def test_unload_releases_the_active_model(self):
+        engine = SpeechEngine("tiny")
+        engine._model = FakeWhisperModel()
+        self.assertTrue(engine.ready)
+        engine.unload()
         self.assertFalse(engine.ready)
 
 

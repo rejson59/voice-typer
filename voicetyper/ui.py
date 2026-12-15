@@ -96,6 +96,17 @@ class Pill(QWidget):
         return QPoint(max(area.left(), min(position.x(), max_x)),
                       max(area.top(), min(position.y(), max_y)))
 
+    def reposition(self, preferred_position):
+        if not preferred_position or not self.isVisible() or self._dismissing:
+            return
+        preferred = QPoint(int(preferred_position[0]), int(preferred_position[1]))
+        target_screen = QApplication.screenAt(preferred) or self.screen() or QApplication.primaryScreen()
+        area = target_screen.availableGeometry() if target_screen else None
+        target = self._clamp_position(preferred, area, self.width(), self.height()) if area else preferred
+        if self._anim:
+            self._anim.stop()
+        self.move(target)
+
     def reveal(self, preferred_position=None):
         preferred = QPoint(int(preferred_position[0]), int(preferred_position[1])) if preferred_position else None
         target_screen = QApplication.screenAt(preferred) if preferred else self.screen()
@@ -349,19 +360,26 @@ class ModelBenchmarkDialog(QDialog):
         root.addWidget(card)
 
         card, box = self._card()
-        models = QHBoxLayout()
-        models.addWidget(QLabel("Modele:"))
+        box.addWidget(QLabel("Modele do porównania:"))
+        models_grid = QGridLayout()
+        models_grid.setHorizontalSpacing(10)
+        models_grid.setVerticalSpacing(4)
         self.model_checks = {}
-        for name, label in (("tiny", "Tiny · szybki"), ("base", "Base · balans"),
-                            ("small", "Small · dokładniejszy"),
-                            ("large-v3-turbo", "Large Turbo · mocniejszy, duży")):
+        model_options = (
+            ("parakeet-v3", "Parakeet v3 · ultra-szybki (PL/EN)"),
+            ("tiny", "Tiny · szybki"),
+            ("base", "Base · balans"),
+            ("small", "Small · dokładniejszy"),
+            ("large-v3-turbo", "Large Turbo · duży"),
+        )
+        for idx, (name, label) in enumerate(model_options):
             check = QCheckBox(label)
-            check.setChecked(name in ("tiny", "base", "small"))
+            check.setChecked(name in ("parakeet-v3", "tiny", "small"))
             check.toggled.connect(self._update_run_enabled)
             self.model_checks[name] = check
-            models.addWidget(check)
-        box.addLayout(models)
-        model_note = QLabel("Testy działają po kolei. Large Turbo pobiera kilka GB i może wymagać zamknięcia innych programów; raportuje się tylko wynik testu, audio zostaje lokalnie.")
+            models_grid.addWidget(check, idx // 3, idx % 3)
+        box.addLayout(models_grid)
+        model_note = QLabel("Testy działają po kolei. Parakeet v3 pobiera ~640 MB i zwykle jest 4–10× szybszy od Whispera na CPU; Large Turbo pobiera >1,5 GB. Raportuje się tylko wynik testu, audio zostaje lokalnie.")
         model_note.setObjectName("hint")
         model_note.setWordWrap(True)
         box.addWidget(model_note)
@@ -692,15 +710,17 @@ class SettingsWindow(QDialog):
         modelrow.addWidget(self._section_label("◌", "Model lokalny"))
         modelrow.addStretch()
         self.model_combo = QComboBox()
-        self.model_combo.addItem("⚡ Tiny · najszybszy", "tiny")
-        self.model_combo.addItem("Base · zrównoważony", "base")
-        self.model_combo.addItem("✦ Small · dokładniejszy", "small")
+        self.model_combo.addItem("⚡ Parakeet v3 · polecany (najszybszy · PL/EN)", "parakeet-v3")
+        self.model_combo.addItem("Tiny · wbudowany (lekki)", "tiny")
+        self.model_combo.addItem("Base · zrównoważony (szybki)", "base")
+        self.model_combo.addItem("✦ Small · dokładniejszy (szybki)", "small")
         self.model_combo.addItem("★ Large Turbo · najwyższa dokładność", "large-v3-turbo")
-        self.model_combo.setItemData(0, "Najszybszy model — dla słabszego komputera", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(1, "Większa dokładność kosztem czasu", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(2, "Dobry kompromis szybkości i dokładności", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(3, "Znacznie większy model wielojęzyczny; pierwsze pobranie i wysokie zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setToolTip("Large Turbo: największy z dostępnych modeli, wymaga dużo RAM-u i dłuższego pobrania")
+        self.model_combo.setItemData(0, "NVIDIA Parakeet TDT 0.6B v3 (INT8 ONNX): 4–10× szybszy na CPU niż Whisper Small i ponad 2× mniej błędów po polsku (~640 MB)", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(1, "Wbudowany model offline — najmniejsze zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(2, "Szybkie dekodowanie (beam 1), dobry balans", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(3, "Szybkie dekodowanie (beam 1), wyraźnie wyższa dokładność niż Base", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(4, "Największy model Whisper; pierwsze pobranie >1,5 GB i wysokie zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setToolTip("Polecany dla szybkości i jakości po polsku: Parakeet v3 (~640 MB, ONNX INT8)")
         self.model_combo.view().setStyleSheet(
             "QListView { background:#ffffff; color:#172033; border:1px solid #d6deea; }"
             "QListView::item { color:#172033; min-height:30px; padding:6px 10px; }"
@@ -713,7 +733,7 @@ class SettingsWindow(QDialog):
         self.model_status_label.setObjectName("hint")
         self.model_status_label.setWordWrap(True)
         box.addWidget(self.model_status_label)
-        model_hint = QLabel("Large Turbo to mocniejsza lokalna próba jakości; używa szybszego dekodowania beam 1, ale nadal może być wolny na CPU. Wymaga pobrania i dużo RAM-u. Po wyborze poczekaj na zakończenie ładowania.")
+        model_hint = QLabel("Wskazówka: Parakeet v3 (NVIDIA ONNX INT8, ~640 MB) przetwarza krótkie dyktowania w ułamku sekundy na CPU i świetnie radzi sobie po polsku. Wszystkie modele Whisper używają teraz szybkiego dekodowania beam 1 bez timestampów.")
         model_hint.setObjectName("hint")
         model_hint.setWordWrap(True)
         box.addWidget(model_hint)
@@ -1163,13 +1183,14 @@ class SettingsWindow(QDialog):
     def set_capture_hint(self):
         self.hotkey_button.setText("…")
 
-    def set_model_status(self, ready, error=False):
+    def set_model_status(self, ready, error=False, detail: str = ""):
         self._model_ready = ready
         self.status_button.setText("●" if ready else ("!" if error else "◌"))
         self.status_button.setToolTip("Model gotowy" if ready else ("Błąd modelu — kliknij, aby ponowić" if error else "Ładowanie modelu w tle"))
         if hasattr(self, "model_status_label"):
             if ready:
-                self.model_status_label.setText("✓  Model gotowy do dyktowania")
+                suffix = f" · {detail}" if detail else ""
+                self.model_status_label.setText(f"✓  Model gotowy{suffix}")
             elif error:
                 self.model_status_label.setText("!  Model nie jest gotowy — kliknij kółko u góry, aby ponowić ładowanie")
             else:
