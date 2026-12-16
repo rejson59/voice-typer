@@ -11,6 +11,7 @@ import numpy as np
 
 PARAKEET_MODEL_ID = "parakeet-v3"
 PARAKEET_ONNX_NAME = "nemo-parakeet-tdt-0.6b-v3"
+GROQ_MODEL_ID = "groq-turbo"
 SAMPLE_RATE = 16000
 _PARAKEET_MAX_WINDOW_SAMPLES = SAMPLE_RATE * 20
 _PARAKEET_SPLIT_THRESHOLD_SAMPLES = SAMPLE_RATE * 22
@@ -106,15 +107,21 @@ def _split_long_audio(samples: np.ndarray, window_samples: int = _PARAKEET_MAX_W
 
 
 class SpeechEngine:
-    def __init__(self, model_name: str = "tiny", cpu_threads: int | None = None):
+    def __init__(self, model_name: str = "tiny", cpu_threads: int | None = None, api_key: str = ""):
         self.model_name = model_name
         self.cpu_threads = int(cpu_threads) if cpu_threads else optimal_cpu_threads()
+        self.api_key = (api_key or "").strip()
         # Greedy single-beam decoding with temperature=0.0 cuts CPU decode time
         # ~3-4x on base/small compared to beam_size=5 with minimal WER impact.
         self.beam_size = 1
         self._model = None
-        self._engine_kind = "onnx_asr" if model_name == PARAKEET_MODEL_ID else "whisper"
-        self._device = "cpu"
+        if model_name == PARAKEET_MODEL_ID:
+            self._engine_kind = "onnx_asr"
+        elif model_name == GROQ_MODEL_ID:
+            self._engine_kind = "groq_cloud"
+        else:
+            self._engine_kind = "whisper"
+        self._device = "cloud" if self._engine_kind == "groq_cloud" else "cpu"
         self._lock = threading.RLock()
         self._error: Exception | None = None
 
@@ -128,11 +135,17 @@ class SpeechEngine:
 
     @property
     def is_fast_linear_encoder(self) -> bool:
-        """True for models whose compute scales linearly with audio length (no 30 s padding)."""
-        return self._engine_kind == "onnx_asr"
+        """True for engines whose compute scales linearly with audio length (no 30 s padding)."""
+        return self._engine_kind in ("onnx_asr", "groq_cloud")
+
+    @property
+    def is_cloud(self) -> bool:
+        return self._engine_kind == "groq_cloud"
 
     @property
     def backend_label(self) -> str:
+        if self._engine_kind == "groq_cloud":
+            return "Chmura · Groq LPU (~0,15 s)"
         if self._device == "cuda":
             return "GPU · CUDA"
         if self._device == "dml":
@@ -140,6 +153,13 @@ class SpeechEngine:
         n = self.cpu_threads
         unit = "wątek" if n == 1 else ("wątki" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "wątków")
         return f"CPU · {n} {unit} · INT8"
+
+    def _load_groq(self) -> None:
+        if not self.api_key:
+            raise ValueError("Brak klucza Groq API. Wklej bezpłatny klucz w Ustawieniach → Głos i model.")
+        self._model = "groq"
+        self._device = "cloud"
+        self._engine_kind = "groq_cloud"
 
     def _load_parakeet(self) -> None:
         import onnx_asr
@@ -150,6 +170,12 @@ class SpeechEngine:
         options.inter_op_num_threads = 1
         options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        try:
+            # Disable CPU spin-waiting so audio capture and UI threads stay responsive
+            # while live streaming runs rapid short-window inferences.
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        except Exception:
+            pass
 
         available = list(ort.get_available_providers())
         providers: list[str] = []
@@ -223,6 +249,8 @@ class SpeechEngine:
             try:
                 if self.model_name == PARAKEET_MODEL_ID:
                     self._load_parakeet()
+                elif self.model_name == GROQ_MODEL_ID:
+                    self._load_groq()
                 else:
                     self._load_whisper()
                 self._error = None
@@ -230,11 +258,53 @@ class SpeechEngine:
                 self._error = exc
                 raise
 
+    def warmup(self) -> None:
+        """Run a tiny dummy decode after loading so the first real dictation has zero JIT lag."""
+        with self._lock:
+            if self._model is None or self._engine_kind == "groq_cloud":
+                return
+            try:
+                sample = np.full(int(SAMPLE_RATE * 0.35), 0.0005, dtype=np.float32)
+                if self._engine_kind == "onnx_asr":
+                    self._model.recognize(sample, sample_rate=SAMPLE_RATE)
+                else:
+                    segments, _info = self._model.transcribe(
+                        sample,
+                        language="pl",
+                        beam_size=1,
+                        best_of=1,
+                        temperature=0.0,
+                        without_timestamps=True,
+                        vad_filter=False,
+                        condition_on_previous_text=False,
+                    )
+                    for _ in segments:
+                        break
+            except Exception:
+                pass
+
     def unload(self) -> None:
         """Release model weights before switching or benchmarking another model."""
         with self._lock:
             self._model = None
             self._error = None
+
+    def _transcribe_groq(
+        self,
+        samples: np.ndarray,
+        language: str | None,
+        context_terms: list[str] | None,
+    ) -> str:
+        from .cloud_stt import transcribe_groq
+
+        prompt = _format_context_prompt(language, context_terms)
+        return transcribe_groq(
+            samples,
+            self.api_key,
+            language=language,
+            prompt=prompt,
+            sample_rate=SAMPLE_RATE,
+        )
 
     def _transcribe_parakeet(self, samples: np.ndarray) -> str:
         parts: list[str] = []
@@ -295,4 +365,6 @@ class SpeechEngine:
                 self.load()
             if self._engine_kind == "onnx_asr":
                 return self._transcribe_parakeet(samples)
+            if self._engine_kind == "groq_cloud":
+                return self._transcribe_groq(samples, language, context_terms)
             return self._transcribe_whisper(audio, language, vad_filter, context_terms)

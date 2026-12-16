@@ -48,6 +48,12 @@ from .code_sync import (
 from .config import DEFAULTS, SettingsStore, app_directory, resolve_capture_options
 from .benchmark import word_error_rate
 from .hotkeys import GlobalHotkey
+from .live_typing import (
+    RealtimeLiveSession,
+    UnicodeTyper,
+    compute_live_diff,
+    format_live_segment,
+)
 from .postprocess import apply_customizations, apply_format, clean_transcript
 from .streaming import (
     SpeechChunker,
@@ -55,7 +61,7 @@ from .streaming import (
     format_incremental_paste,
     join_chunk_transcripts,
 )
-from .stt import SpeechEngine
+from .stt import GROQ_MODEL_ID, PARAKEET_MODEL_ID, SpeechEngine
 from .targeting import (
     focused_caret_bounds,
     focused_text_bounds,
@@ -87,6 +93,9 @@ class Signals(QObject):
     partial_text = Signal(int, str)
     stream_chunk = Signal(int, int, str)
     stream_finished = Signal(int, str)
+    live_partial = Signal(int, int, str)
+    live_commit = Signal(int, int, str)
+    live_finished = Signal(int, str)
     auto_stop = Signal(int)
     pill_reposition = Signal(int, int, int)
     paste_complete = Signal(str, str)
@@ -120,11 +129,15 @@ class VoiceTyperApp:
         self.smoke_test = smoke_test
         self.store = SettingsStore()
         self.signals = Signals()
-        self.engine = SpeechEngine(self.store.get("model", "tiny"))
+        self.engine = SpeechEngine(
+            self.store.get("model", "tiny"),
+            api_key=self.store.get("groq_api_key", ""),
+        )
         self.preview_engine: SpeechEngine | None = None
         self.audio: AudioCapture | None = None
         self.test_audio: AudioCapture | None = None
         self.paster = ClipboardPaster()
+        self.typer = UnicodeTyper()
         self.state = "idle"
         self._target_hwnd: int | None = None
         self._last_app_key = ""
@@ -139,9 +152,18 @@ class VoiceTyperApp:
         self._partial_busy = threading.Lock()
         self._chunker: SpeechChunker | None = None
         self._stream_transcriber: StreamingTranscriber | None = None
+        self._live_session: RealtimeLiveSession | None = None
         self._stream_raw_pieces: list[str] = []
         self._capture_live_insert = False
+        self._capture_gboard_live = False
         self._live_inserted_text = ""
+        self._live_committed_text = ""
+        self._live_last_partial_text = ""
+        # Physical on-screen state owned exclusively by _paste_executor (FIFO single thread).
+        self._typed_generation = 0
+        self._typed_committed = ""
+        self._typed_segment = ""
+        self._typed_seg_id = -1
         self._paste_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="VoiceTyper-paste")
         self._uia_query_lock = threading.Lock()
         self._benchmark_capture: AudioCapture | None = None
@@ -224,6 +246,9 @@ class VoiceTyperApp:
         self.signals.partial_text.connect(self._show_partial_preview, Qt.ConnectionType.QueuedConnection)
         self.signals.stream_chunk.connect(self._on_stream_chunk, Qt.ConnectionType.QueuedConnection)
         self.signals.stream_finished.connect(self._on_stream_finished, Qt.ConnectionType.QueuedConnection)
+        self.signals.live_partial.connect(self._on_live_partial, Qt.ConnectionType.QueuedConnection)
+        self.signals.live_commit.connect(self._on_live_commit, Qt.ConnectionType.QueuedConnection)
+        self.signals.live_finished.connect(self._on_live_finished, Qt.ConnectionType.QueuedConnection)
         self.signals.auto_stop.connect(self._on_auto_stop, Qt.ConnectionType.QueuedConnection)
         self.signals.pill_reposition.connect(self._on_pill_reposition, Qt.ConnectionType.QueuedConnection)
         self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
@@ -271,6 +296,7 @@ class VoiceTyperApp:
         def worker():
             try:
                 engine.load()
+                engine.warmup()
                 self.signals.model_ready.emit(generation, True, "")
             except Exception as exc:
                 self.signals.model_ready.emit(generation, False, str(exc))
@@ -364,11 +390,29 @@ class VoiceTyperApp:
         if key == "model":
             self._switch_model(str(value))
             return
+        if key == "groq_api_key":
+            cleaned_key = str(value or "").strip()
+            try:
+                self.store.set("groq_api_key", cleaned_key)
+                self.engine.api_key = cleaned_key
+                selected_in_ui = getattr(self.settings, "model_combo", None)
+                wants_groq = self.store.get("model") == GROQ_MODEL_ID or (
+                    selected_in_ui is not None and selected_in_ui.currentData() == GROQ_MODEL_ID
+                )
+                if wants_groq and cleaned_key:
+                    self._switch_model(GROQ_MODEL_ID)
+            except Exception as exc:
+                self._show_error(f"Klucz Groq API: {exc}")
+            return
         if key == "microphone":
             self._stop_microphone_test()
         try:
             self.store.set(key, value)
-            if (key == "live_preview" and not value) or (key == "streaming_chunks" and value):
+            if (
+                (key == "live_preview" and not value)
+                or (key == "streaming_chunks" and value)
+                or (key == "gboard_live_typing" and value)
+            ):
                 self._unload_preview_engine()
             elif key == "history_enabled" and not value:
                 self.store.clear_history()
@@ -568,6 +612,17 @@ class VoiceTyperApp:
     def _profile_for(self, app_key: str):
         return self.store.get("profiles", {}).get(app_key, {}) if app_key else {}
 
+    def _gboard_tuning(self) -> tuple[float, float, float, float]:
+        """Return ``(step_interval, min_speech, pause_commit, max_window)`` tuned for the active engine."""
+        model = self.engine.model_name
+        if model == PARAKEET_MODEL_ID:
+            return 0.22, 0.38, 0.42, 4.2
+        if model == GROQ_MODEL_ID:
+            return 0.55, 0.55, 0.45, 8.0
+        if model in ("tiny", "base"):
+            return 0.32, 0.45, 0.50, 5.5
+        return 0.45, 0.60, 0.55, 6.5
+
     def _begin_recording(self):
         if self.state != "idle":
             return
@@ -576,11 +631,18 @@ class VoiceTyperApp:
         profile = self._profile_for(self._last_app_key)
         self._capture_language, self._capture_format = resolve_capture_options(self.store.data, profile)
         settings = self.store.data
-        use_streaming = bool(settings.get("streaming_chunks", True))
         use_auto_stop = (
             bool(settings.get("auto_stop_silence", False))
             and settings.get("mode", "push_to_talk") == "toggle"
         )
+        auto_stop_sec = float(settings.get("auto_stop_seconds", 1.6)) if use_auto_stop else None
+        use_gboard_live = (
+            bool(settings.get("gboard_live_typing", True))
+            and not bool(settings.get("preview_before_paste", False))
+            and self._capture_format != "bullets"
+        )
+        use_streaming = (not use_gboard_live) and bool(settings.get("streaming_chunks", True))
+        self._capture_gboard_live = use_gboard_live
         self._capture_live_insert = (
             use_streaming
             and bool(settings.get("live_insert", False))
@@ -588,17 +650,40 @@ class VoiceTyperApp:
         )
         self._stream_raw_pieces = []
         self._live_inserted_text = ""
+        self._live_committed_text = ""
+        self._live_last_partial_text = ""
         self._recording_generation += 1
         generation = self._recording_generation
         chunker: SpeechChunker | None = None
         transcriber: StreamingTranscriber | None = None
+        live_session: RealtimeLiveSession | None = None
         frame_callback = None
 
         try:
             self._hide_timer.stop()
-            if use_streaming or use_auto_stop:
-                auto_stop_sec = float(settings.get("auto_stop_seconds", 1.6)) if use_auto_stop else None
-                # Linear-time encoders (Parakeet TDT) thrive on short chunks, whereas
+            if use_gboard_live:
+                self._paste_executor.submit(self._reset_typed_state, generation)
+                step_sec, min_speech_sec, pause_sec, max_win_sec = self._gboard_tuning()
+                live_session = RealtimeLiveSession(
+                    self.engine,
+                    language=None if self._capture_language == "auto" else self._capture_language,
+                    context_terms=self._speech_context_terms(),
+                    sample_rate=AudioCapture.sample_rate,
+                    noise_gate=settings.get("noise_gate", 0.002),
+                    step_interval=step_sec,
+                    min_speech_seconds=min_speech_sec,
+                    min_new_seconds=min(0.24, step_sec),
+                    pause_commit_seconds=pause_sec,
+                    max_window_seconds=max_win_sec,
+                    auto_stop_silence_seconds=auto_stop_sec,
+                    on_partial=lambda seg_id, text, gen=generation: self.signals.live_partial.emit(gen, seg_id, text),
+                    on_commit=lambda seg_id, text, gen=generation: self.signals.live_commit.emit(gen, seg_id, text),
+                    on_finished=lambda error, gen=generation: self.signals.live_finished.emit(gen, error),
+                    on_auto_stop=lambda gen=generation: self.signals.auto_stop.emit(gen),
+                )
+                frame_callback = live_session.feed
+            elif use_streaming or use_auto_stop:
+                # Linear-time encoders (Parakeet TDT / Groq) thrive on short chunks, whereas
                 # Whisper always pads every pass to 30 s so slightly longer phrase chunks
                 # avoid multiplying total CPU work on short sentences.
                 if self.engine.is_fast_linear_encoder:
@@ -632,7 +717,7 @@ class VoiceTyperApp:
 
                 frame_callback = _on_audio_frame
 
-            store_chunks = not use_streaming
+            store_chunks = not (use_streaming or use_gboard_live)
             self.audio = AudioCapture(
                 settings.get("microphone"),
                 self.signals.level.emit,
@@ -659,6 +744,7 @@ class VoiceTyperApp:
                 self.audio.start()
             self._chunker = chunker
             self._stream_transcriber = transcriber
+            self._live_session = live_session
             self._transcript_handled = False
             self.state = "recording"
             self.pill.set_preview_text("")
@@ -667,15 +753,18 @@ class VoiceTyperApp:
             self.pill.reveal(fast_pos)
             if wants_uia and self._target_hwnd:
                 self._refine_pill_position_async(self._target_hwnd, generation)
-            # In streaming mode, incremental chunks already drive live preview on the
-            # active model without spinning up a competing second Whisper instance.
-            if settings.get("live_preview", False) and not use_streaming:
+            # In streaming/live modes, active decoding already drives live preview
+            # without spinning up a competing second Whisper instance.
+            if settings.get("live_preview", False) and not (use_streaming or use_gboard_live):
                 self._partial_timer.start()
         except Exception as exc:
+            if live_session is not None:
+                live_session.cancel()
             if transcriber is not None:
                 transcriber.cancel()
             self._chunker = None
             self._stream_transcriber = None
+            self._live_session = None
             self.audio = None
             self.state = "idle"
             self._show_error(f"Mikrofon niedostępny: {exc}")
@@ -690,6 +779,9 @@ class VoiceTyperApp:
         try:
             samples = self.audio.stop()
         except Exception as exc:
+            if self._live_session is not None:
+                self._live_session.cancel()
+                self._live_session = None
             if self._stream_transcriber is not None:
                 self._stream_transcriber.cancel()
                 self._stream_transcriber = None
@@ -703,6 +795,11 @@ class VoiceTyperApp:
         self._processing_started_at = time.perf_counter()
         self.state = "processing"
         self.pill.set_state("processing")
+        if self._live_session is not None:
+            session = self._live_session
+            self._live_session = None
+            session.finish_async()
+            return
         if self._stream_transcriber is not None:
             chunker = self._chunker
             transcriber = self._stream_transcriber
@@ -784,6 +881,144 @@ class VoiceTyperApp:
         text = clean_transcript(raw, code_mode=fmt == "code")
         text = apply_customizations(text, self.store.get("dictionary", {}), self.store.get("replacements", {}))
         return apply_format(text, fmt)
+
+    def _apply_user_customizations(self, text: str) -> str:
+        return apply_customizations(text, self.store.get("dictionary", {}), self.store.get("replacements", {}))
+
+    def _reset_typed_state(self, generation: int):
+        self._typed_generation = generation
+        self._typed_committed = ""
+        self._typed_segment = ""
+        self._typed_seg_id = -1
+
+    def _live_type_partial_worker(self, generation: int, seg_id: int, target: str, hwnd):
+        if generation != self._typed_generation:
+            return
+        if seg_id != self._typed_seg_id:
+            if self._typed_segment:
+                self._typed_committed += self._typed_segment
+            self._typed_segment = ""
+            self._typed_seg_id = seg_id
+        backspaces, insertion = compute_live_diff(self._typed_segment, target)
+        if backspaces == 0 and not insertion:
+            return
+        if self.typer.apply_diff(backspaces, insertion, hwnd):
+            self._typed_segment = target
+
+    def _live_type_commit_worker(self, generation: int, seg_id: int, final_seg: str, hwnd):
+        if generation != self._typed_generation:
+            return
+        if seg_id != self._typed_seg_id:
+            if self._typed_segment:
+                self._typed_committed += self._typed_segment
+            self._typed_segment = ""
+            self._typed_seg_id = seg_id
+        backspaces, insertion = compute_live_diff(self._typed_segment, final_seg)
+        if backspaces == 0 and not insertion:
+            self._typed_committed += self._typed_segment
+        elif self.typer.apply_diff(backspaces, insertion, hwnd):
+            self._typed_committed += final_seg
+        else:
+            # Modifier was held or window unfocused: keep only what actually reached the screen;
+            # _live_type_finish_worker will deliver the remaining text after key release.
+            self._typed_committed += self._typed_segment
+        self._typed_segment = ""
+        self._typed_seg_id = seg_id + 1
+
+    def _live_type_finish_worker(self, generation: int, full_text: str, hwnd):
+        if generation != self._typed_generation:
+            return
+        on_screen = self._typed_committed + self._typed_segment
+        if on_screen != full_text:
+            backspaces, insertion = compute_live_diff(on_screen, full_text)
+            try:
+                if backspaces == 0 and insertion:
+                    if not self.typer.apply_diff(0, insertion, hwnd):
+                        self.paster.paste(insertion, hwnd)
+                elif 0 < backspaces <= len(self._typed_segment):
+                    self.typer.apply_diff(backspaces, insertion, hwnd)
+                elif not on_screen and full_text:
+                    self.paster.paste(full_text, hwnd)
+            except Exception:
+                pass
+        self._typed_committed = ""
+        self._typed_segment = ""
+        self._typed_seg_id = -1
+        self.signals.paste_complete.emit(full_text, "")
+
+    def _on_live_partial(self, generation: int, seg_id: int, raw: str):
+        if generation != self._recording_generation or self.state not in ("recording", "processing"):
+            return
+        if not raw.strip():
+            return
+        fmt = getattr(self, "_capture_format", "plain")
+        formatted = format_live_segment(
+            raw,
+            self._live_committed_text,
+            is_final=False,
+            code_mode=fmt == "code",
+            customizer=self._apply_user_customizations,
+        )
+        if not formatted:
+            return
+        self._live_last_partial_text = formatted
+        preview = (self._live_committed_text + formatted).strip()
+        if preview:
+            self.pill.set_preview_text(preview[-120:])
+        hwnd = self._target_hwnd
+        self._paste_executor.submit(self._live_type_partial_worker, generation, seg_id, formatted, hwnd)
+
+    def _on_live_commit(self, generation: int, seg_id: int, raw: str):
+        if generation != self._recording_generation or self.state not in ("recording", "processing"):
+            return
+        if not raw.strip():
+            return
+        fmt = getattr(self, "_capture_format", "plain")
+        final_seg = format_live_segment(
+            raw,
+            self._live_committed_text,
+            is_final=True,
+            code_mode=fmt == "code",
+            customizer=self._apply_user_customizations,
+        )
+        if not final_seg:
+            return
+        self._live_committed_text += final_seg
+        self._live_last_partial_text = ""
+        preview = self._live_committed_text.strip()
+        if preview:
+            self.pill.set_preview_text(preview[-120:])
+        hwnd = self._target_hwnd
+        self._paste_executor.submit(self._live_type_commit_worker, generation, seg_id, final_seg, hwnd)
+
+    def _on_live_finished(self, generation: int, error: str):
+        if generation != self._recording_generation:
+            return
+        if self.state != "processing" or self._transcript_handled:
+            return
+        self._transcript_handled = True
+        full_text = self._live_committed_text.strip()
+        if error and not full_text:
+            self._processing_started_at = None
+            self.state = "idle"
+            self._show_error(error if "Groq" in error else "Rozpoznawanie nie powiodło się. Sprawdź model.")
+            return
+        self._record_processing_latency()
+        self._live_committed_text = ""
+        self._live_last_partial_text = ""
+        if not full_text:
+            self.state = "idle"
+            self.pill.set_state("done")
+            self._hide_timer.start(450)
+            return
+        if self.store.get("pill_preview", False):
+            self.pill.set_preview_text(full_text[-120:])
+        else:
+            self.pill.set_preview_text("")
+        self.store.add_history(full_text)
+        self.settings.set_history(self.store.get("history", []))
+        hwnd = self._target_hwnd
+        self._paste_executor.submit(self._live_type_finish_worker, generation, full_text, hwnd)
 
     def _on_stream_chunk(self, generation: int, _index: int, raw: str):
         if generation != self._recording_generation or self.state not in ("recording", "processing"):
@@ -935,12 +1170,17 @@ class VoiceTyperApp:
         if self.state == "recording":
             self._partial_timer.stop()
             self._recording_generation += 1
+            if self._live_session is not None:
+                self._live_session.cancel()
+                self._live_session = None
             if self._stream_transcriber is not None:
                 self._stream_transcriber.cancel()
                 self._stream_transcriber = None
             self._chunker = None
             self._stream_raw_pieces = []
             self._live_inserted_text = ""
+            self._live_committed_text = ""
+            self._live_last_partial_text = ""
             try:
                 if self.audio:
                     self.audio.discard()
@@ -1241,7 +1481,16 @@ class VoiceTyperApp:
                 if answer != QMessageBox.StandardButton.Yes:
                     self.settings.load_settings(self.store.data)
                     return
-        if name == self.engine.model_name and self.engine.ready:
+        if name == GROQ_MODEL_ID and not str(self.store.get("groq_api_key", "")).strip():
+            self.settings.set_model_status(
+                self.engine.ready,
+                False,
+                f"wklej klucz Groq API poniżej · aktywny: {self.engine.model_name}",
+            )
+            return
+        if name == self.engine.model_name and self.engine.ready and (
+            name != GROQ_MODEL_ID or self.engine.api_key == str(self.store.get("groq_api_key", "")).strip()
+        ):
             self.store.set("model", name)
             return
         self.settings.set_model_status(False, False)
@@ -1250,7 +1499,7 @@ class VoiceTyperApp:
         self._model_load_generation += 1
         generation = self._model_load_generation
         previous_engine = self.engine
-        candidate = SpeechEngine(name)
+        candidate = SpeechEngine(name, api_key=self.store.get("groq_api_key", ""))
 
         def worker():
             try:
@@ -1258,6 +1507,7 @@ class VoiceTyperApp:
                 self._unload_preview_engine()
                 previous_engine.unload()
                 candidate.load()
+                candidate.warmup()
                 self.signals.model_switched.emit(generation, candidate, name, "")
             except Exception as exc:
                 error = str(exc)
@@ -1708,6 +1958,9 @@ class VoiceTyperApp:
         self._benchmark_record_timer.stop()
         self._benchmark_cancel.set()
         self._recording_generation += 1
+        if self._live_session is not None:
+            self._live_session.cancel()
+            self._live_session = None
         if self._stream_transcriber is not None:
             self._stream_transcriber.cancel()
             self._stream_transcriber = None

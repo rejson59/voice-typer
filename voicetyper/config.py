@@ -16,6 +16,7 @@ DEFAULTS: dict[str, Any] = {
     "model": "tiny", "autostart": False, "history": [], "history_enabled": True,
     "history_retention_days": 30, "encrypt_history": False, "preview_before_paste": False,
     "live_preview": False, "streaming_chunks": True, "live_insert": False,
+    "gboard_live_typing": True, "groq_api_key": "",
     "auto_stop_silence": False, "auto_stop_seconds": 1.6,
     "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
     "mic_gain": 1.0, "noise_gate": 0.002, "pill_preview": False, "pill_duration": 1.1,
@@ -69,15 +70,19 @@ class SettingsStore:
     def load(self) -> dict[str, Any]:
         with self._lock:
             encrypted_history = None
+            encrypted_groq_key = None
             try:
                 loaded = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     encrypted_history = loaded.pop("history_protected", None)
+                    encrypted_groq_key = loaded.pop("groq_api_key_protected", None)
                     self.data.update(loaded)
             except (OSError, json.JSONDecodeError):
                 pass
             if encrypted_history and self.data.get("encrypt_history"):
                 self.data["history"] = self._unprotect_history(encrypted_history)
+            if encrypted_groq_key:
+                self.data["groq_api_key"] = self._unprotect_secret(encrypted_groq_key)
             self._sanitize()
             if not self.path.exists():
                 self.save()
@@ -97,7 +102,7 @@ class SettingsStore:
             "mode": ("push_to_talk", "toggle"),
             "language": ("pl", "en", "auto"),
             "format_mode": ("plain", "bullets", "code"),
-            "model": ("tiny", "base", "small", "parakeet-v3", "large-v3-turbo"),
+            "model": ("tiny", "base", "small", "parakeet-v3", "large-v3-turbo", "groq-turbo"),
             "release_channel": ("stable", "preview"),
         }
         for key, choices in valid.items():
@@ -105,10 +110,12 @@ class SettingsStore:
                 self.data[key] = DEFAULTS[key]
         if not isinstance(self.data.get("hotkey"), str) or not self.data["hotkey"]:
             self.data["hotkey"] = DEFAULTS["hotkey"]
+        if not isinstance(self.data.get("groq_api_key"), str):
+            self.data["groq_api_key"] = ""
         for key in (
             "autostart", "history_enabled", "encrypt_history", "preview_before_paste",
-            "live_preview", "streaming_chunks", "live_insert", "auto_stop_silence",
-            "pill_preview", "onboarded", "fast_code_updates",
+            "live_preview", "streaming_chunks", "live_insert", "gboard_live_typing",
+            "auto_stop_silence", "pill_preview", "onboarded", "fast_code_updates",
         ):
             if not isinstance(self.data.get(key), bool):
                 self.data[key] = DEFAULTS[key]
@@ -220,11 +227,32 @@ class SettingsStore:
         except Exception:
             return []
 
+    def _unprotect_secret(self, encoded: str) -> str:
+        try:
+            import win32crypt
+            blob = base64.b64decode(encoded)
+            _description, raw = win32crypt.CryptUnprotectData(blob, None, None, None, 0)
+            return raw.decode("utf-8")
+        except Exception:
+            return ""
+
     def save(self) -> None:
         with self._lock:
             self._prune_history()
             payload = deepcopy(self.data)
             payload.pop("history_protected", None)
+            payload.pop("groq_api_key_protected", None)
+            secret = str(payload.get("groq_api_key") or "").strip()
+            if secret and sys.platform == "win32":
+                try:
+                    import win32crypt
+                    encrypted = win32crypt.CryptProtectData(
+                        secret.encode("utf-8"), "VoiceTyper API key", None, None, None, 0
+                    )
+                    payload["groq_api_key_protected"] = base64.b64encode(encrypted).decode("ascii")
+                    payload["groq_api_key"] = ""
+                except Exception:
+                    pass
             if payload.get("encrypt_history"):
                 try:
                     import win32crypt

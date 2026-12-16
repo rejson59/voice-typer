@@ -88,6 +88,10 @@ class SettingsStoreTests(unittest.TestCase):
             store.set("model", "parakeet-v3")
             reopened_parakeet = SettingsStore(path)
             self.assertEqual(reopened_parakeet.get("model"), "parakeet-v3")
+            store.set("model", "groq-turbo")
+            reopened_groq = SettingsStore(path)
+            self.assertEqual(reopened_groq.get("model"), "groq-turbo")
+            self.assertTrue(reopened_groq.get("gboard_live_typing"))
 
     def test_history_can_be_disabled(self):
         with tempfile.TemporaryDirectory() as directory:

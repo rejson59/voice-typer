@@ -707,33 +707,49 @@ class SettingsWindow(QDialog):
 
         card, box = self._card()
         modelrow = QHBoxLayout()
-        modelrow.addWidget(self._section_label("◌", "Model lokalny"))
+        modelrow.addWidget(self._section_label("◌", "Model mowy"))
         modelrow.addStretch()
         self.model_combo = QComboBox()
-        self.model_combo.addItem("⚡ Parakeet v3 · polecany (najszybszy · PL/EN)", "parakeet-v3")
+        self.model_combo.addItem("⚡ Parakeet v3 · polecany offline (najszybszy · PL/EN)", "parakeet-v3")
+        self.model_combo.addItem("🚀 Groq Cloud · Large v3 Turbo (~0,15 s · klucz API)", "groq-turbo")
         self.model_combo.addItem("Tiny · wbudowany (lekki)", "tiny")
         self.model_combo.addItem("Base · zrównoważony (szybki)", "base")
         self.model_combo.addItem("✦ Small · dokładniejszy (szybki)", "small")
-        self.model_combo.addItem("★ Large Turbo · najwyższa dokładność", "large-v3-turbo")
-        self.model_combo.setItemData(0, "NVIDIA Parakeet TDT 0.6B v3 (INT8 ONNX): 4–10× szybszy na CPU niż Whisper Small i ponad 2× mniej błędów po polsku (~640 MB)", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(1, "Wbudowany model offline — najmniejsze zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(2, "Szybkie dekodowanie (beam 1), dobry balans", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(3, "Szybkie dekodowanie (beam 1), wyraźnie wyższa dokładność niż Base", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(4, "Największy model Whisper; pierwsze pobranie >1,5 GB i wysokie zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setToolTip("Polecany dla szybkości i jakości po polsku: Parakeet v3 (~640 MB, ONNX INT8)")
+        self.model_combo.addItem("★ Large Turbo · najwyższa dokładność offline", "large-v3-turbo")
+        self.model_combo.setItemData(0, "NVIDIA Parakeet TDT 0.6B v3 (INT8 ONNX): 4–10× szybszy na CPU niż Whisper Small i ponad 2× mniej błędów po polsku (~640 MB, 100% offline)", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(1, "Opcjonalna chmura Groq LPU (Whisper Large v3 Turbo): ~0,15 s end-to-end i najwyższa jakość po polsku. Wymaga darmowego klucza z console.groq.com.", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(2, "Wbudowany model offline — najmniejsze zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(3, "Szybkie dekodowanie (beam 1), dobry balans", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(4, "Szybkie dekodowanie (beam 1), wyraźnie wyższa dokładność niż Base", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(5, "Największy model Whisper; pierwsze pobranie >1,5 GB i wysokie zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setToolTip("Offline: Parakeet v3 (~640 MB, ONNX INT8). Najszybsza chmura (~0,15 s): Groq Cloud.")
         self.model_combo.view().setStyleSheet(
             "QListView { background:#ffffff; color:#172033; border:1px solid #d6deea; }"
             "QListView::item { color:#172033; min-height:30px; padding:6px 10px; }"
             "QListView::item:selected { background:#e8f0ff; color:#1746a2; }"
         )
-        self.model_combo.currentIndexChanged.connect(lambda _i: self.setting_changed.emit("model", self.model_combo.currentData()))
+        self.model_combo.currentIndexChanged.connect(self._on_model_combo_changed)
         modelrow.addWidget(self.model_combo)
         box.addLayout(modelrow)
+        self.groq_key_row = QWidget()
+        groq_layout = QHBoxLayout(self.groq_key_row)
+        groq_layout.setContentsMargins(0, 0, 0, 0)
+        groq_layout.setSpacing(6)
+        self.groq_key_edit = QLineEdit()
+        self.groq_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.groq_key_edit.setPlaceholderText("Klucz Groq API (gsk_…) — szyfrowany w Windows DPAPI")
+        self.groq_save_button = QPushButton("Zapisz klucz")
+        self.groq_save_button.setMinimumHeight(34)
+        self.groq_save_button.clicked.connect(self._save_groq_key)
+        groq_layout.addWidget(self.groq_key_edit, 1)
+        groq_layout.addWidget(self.groq_save_button)
+        self.groq_key_row.setVisible(False)
+        box.addWidget(self.groq_key_row)
         self.model_status_label = QLabel("Sprawdzam stan modelu…")
         self.model_status_label.setObjectName("hint")
         self.model_status_label.setWordWrap(True)
         box.addWidget(self.model_status_label)
-        model_hint = QLabel("Wskazówka: Parakeet v3 (NVIDIA ONNX INT8, ~640 MB) przetwarza krótkie dyktowania w ułamku sekundy na CPU i świetnie radzi sobie po polsku. Wszystkie modele Whisper używają teraz szybkiego dekodowania beam 1 bez timestampów.")
+        model_hint = QLabel("Wskazówka: Włącz pisanie na żywo poniżej + Parakeet v3 (100% offline, ~640 MB) lub opcjonalny Groq Cloud (~0,15 s z darmowym kluczem console.groq.com), aby uzyskać responsywność jak w Gboardzie na telefonie.")
         model_hint.setObjectName("hint")
         model_hint.setWordWrap(True)
         box.addWidget(model_hint)
@@ -747,9 +763,15 @@ class SettingsWindow(QDialog):
             self.format_buttons[name] = button
             formatrow.addWidget(button)
         box.addLayout(formatrow)
+        self.gboard_live_typing_check = QCheckBox("⚡  Pisanie na żywo słowo po słowie (jak Gboard)")
+        self.gboard_live_typing_check.setToolTip(
+            "Wpisuje słowa bezpośrednio do aktywnego okna w trakcie mówienia (bez schowka) i płynnie poprawia końcówkę — po puszczeniu skrótu tekst jest gotowy prawie natychmiast."
+        )
+        self.gboard_live_typing_check.toggled.connect(self._on_gboard_live_toggled)
+        box.addWidget(self.gboard_live_typing_check)
         self.streaming_chunks_check = QCheckBox("⚡  Przetwarzaj w trakcie mówienia (po pauzach)")
         self.streaming_chunks_check.setToolTip(
-            "Po krótkiej pauzie między zdaniami ukończony fragment rozpoznaje się od razu w tle — po zakończeniu nagrania tekst pojawia się znacznie szybciej."
+            "Tryb klasyczny po pauzach (gdy pisanie słowo po słowie jest wyłączone): po krótkiej pauzie ukończony fragment rozpoznaje się w tle."
         )
         self.streaming_chunks_check.toggled.connect(self._on_streaming_chunks_toggled)
         box.addWidget(self.streaming_chunks_check)
@@ -984,6 +1006,18 @@ class SettingsWindow(QDialog):
         self.settings = settings
         self._load_settings(settings)
 
+    def _on_model_combo_changed(self, _index: int):
+        model_id = self.model_combo.currentData()
+        self.groq_key_row.setVisible(model_id == "groq-turbo")
+        self.setting_changed.emit("model", model_id)
+
+    def _save_groq_key(self):
+        self.setting_changed.emit("groq_api_key", self.groq_key_edit.text().strip())
+
+    def _on_gboard_live_toggled(self, value: bool):
+        self._sync_streaming_controls()
+        self.setting_changed.emit("gboard_live_typing", value)
+
     def _on_streaming_chunks_toggled(self, value: bool):
         self._sync_streaming_controls()
         self.setting_changed.emit("streaming_chunks", value)
@@ -1002,16 +1036,20 @@ class SettingsWindow(QDialog):
         self._queue_slider_setting("auto_stop_seconds", seconds)
 
     def _sync_streaming_controls(self):
-        can_live_insert = self.streaming_chunks_check.isChecked() and not self.preview_check.isChecked()
+        no_confirm = not self.preview_check.isChecked()
+        self.gboard_live_typing_check.setEnabled(no_confirm)
+        gboard_active = self.gboard_live_typing_check.isChecked() and no_confirm
+        self.streaming_chunks_check.setEnabled(not gboard_active)
+        can_live_insert = (not gboard_active) and self.streaming_chunks_check.isChecked() and no_confirm
         self.live_insert_check.setEnabled(can_live_insert)
         self.auto_stop_slider.setEnabled(self.auto_stop_check.isChecked())
 
     def _load_settings(self, settings):
         self._slider_timer.stop()
         self._pending_slider_settings.clear()
-        controls = (self.mic_combo, self.model_combo, self.gain_slider, self.gate_slider,
-                    self.streaming_chunks_check, self.live_insert_check, self.auto_stop_check,
-                    self.auto_stop_slider, self.preview_check, self.live_preview_check,
+        controls = (self.mic_combo, self.model_combo, self.groq_key_edit, self.gain_slider, self.gate_slider,
+                    self.gboard_live_typing_check, self.streaming_chunks_check, self.live_insert_check,
+                    self.auto_stop_check, self.auto_stop_slider, self.preview_check, self.live_preview_check,
                     self.pill_preview_check, self.history_enabled, self.encrypt_check,
                     self.autostart_check, self.fast_updates_check, self.retention_combo,
                     self.channel_combo, self.pill_duration_slider)
@@ -1021,9 +1059,13 @@ class SettingsWindow(QDialog):
             self._set_language_buttons(settings.get("language", "pl"))
             self._set_format_buttons(settings.get("format_mode", "plain"))
             self._fill_devices(settings.get("microphone"))
-            self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(settings.get("model", "tiny"))))
+            selected_model = settings.get("model", "tiny")
+            self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(selected_model)))
+            self.groq_key_edit.setText(str(settings.get("groq_api_key", "")))
+            self.groq_key_row.setVisible(selected_model == "groq-turbo")
             self.gain_slider.setValue(int(float(settings.get("mic_gain", 1.0)) * 100))
             self.gate_slider.setValue(int(float(settings.get("noise_gate", 0.002)) * 1000))
+            self.gboard_live_typing_check.setChecked(settings.get("gboard_live_typing", True))
             self.streaming_chunks_check.setChecked(settings.get("streaming_chunks", True))
             self.live_insert_check.setChecked(settings.get("live_insert", False))
             self.auto_stop_check.setChecked(settings.get("auto_stop_silence", False))
