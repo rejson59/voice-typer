@@ -155,6 +155,49 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(store.get("auto_stop_seconds"), 4.0)
             self.assertIs(store.get("fast_code_updates"), True)
 
+    def test_roadmap_settings_deepgram_key_dpapi_and_stats_roundtrip(self):
+        def protect(raw, *_args):
+            return b"locked:" + raw
+
+        def unprotect(blob, *_args):
+            return ("VoiceTyper secret", blob.removeprefix(b"locked:"))
+
+        fake = types.SimpleNamespace(CryptProtectData=protect, CryptUnprotectData=unprotect)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {"win32crypt": fake}), patch.object(
+            config_module.sys, "platform", "win32"
+        ):
+            path = Path(directory) / "config.json"
+            store = SettingsStore(path)
+            store.set("model", "deepgram-nova3")
+            store.set("deepgram_api_key", "dg_secret_token_999")
+            store.set("ai_edit_hotkey", "ctrl+shift+e")
+            store.set("ai_polish", True)
+            store.set("voice_commands", True)
+            store.set("voice_send_command", True)
+            store.set("sound_cues", True)
+            store.set("duck_audio", True)
+            stats = store.record_stats("Cześć to jest test", "deepgram-nova3", 155)
+            self.assertEqual(stats["total_dictations"], 1)
+            self.assertEqual(stats["total_words"], 4)
+
+            raw = path.read_text(encoding="utf-8")
+            self.assertNotIn("dg_secret_token_999", raw)
+            self.assertIn("deepgram_api_key_protected", raw)
+
+            reopened = SettingsStore(path)
+            self.assertEqual(reopened.get("model"), "deepgram-nova3")
+            self.assertEqual(reopened.get("deepgram_api_key"), "dg_secret_token_999")
+            self.assertEqual(reopened.get("ai_edit_hotkey"), "ctrl+shift+e")
+            self.assertIs(reopened.get("ai_polish"), True)
+            self.assertIs(reopened.get("voice_send_command"), True)
+            self.assertIs(reopened.get("sound_cues"), True)
+            self.assertIs(reopened.get("duck_audio"), True)
+            self.assertEqual(reopened.get("stats")["total_words"], 4)
+
+            cleared = reopened.reset_stats()
+            self.assertEqual(cleared["total_dictations"], 0)
+            self.assertEqual(cleared["total_words"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

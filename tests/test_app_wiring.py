@@ -92,6 +92,15 @@ class AppSignalWiringTests(unittest.TestCase):
         self.assertIn("def _on_live_partial(", source)
         self.assertIn("def _on_live_commit(", source)
         self.assertIn("def _on_live_finished(", source)
+        self.assertIn("edit_key_pressed = Signal()", source)
+        self.assertIn("edit_key_released = Signal()", source)
+        self.assertIn("edit_key_captured = Signal(str)", source)
+        self.assertIn("ai_edit_ready = Signal(int, str, str)", source)
+        self.assertIn("live_polish_ready = Signal(int, str, int, bool, bool, int)", source)
+        self.assertIn("def _begin_ai_edit(", source)
+        self.assertIn("def _on_live_polish_ready(", source)
+        self.assertIn("def _reset_stats(", source)
+        self.assertIn("def _refresh_recent_tray_menu(", source)
 
 
 if __name__ == "__main__":

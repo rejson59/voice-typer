@@ -20,8 +20,18 @@ Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę w zas
 
 ## Funkcje
 
-- PL / EN / automatyczne wykrywanie języka; wybór ultra-szybkiego modelu offline `parakeet-v3` (ONNX INT8, bez 30-sekundowego paddingu, z rozgrzewką silnika po załadowaniu), opcjonalnego trybu chmurowego **Groq Cloud (`whisper-large-v3-turbo`, ~0,15 s end-to-end z darmowym kluczem szyfrowanym w Windows DPAPI)** lub modeli Faster-Whisper (`tiny`, `base`, `small`, `large-v3-turbo`).
-- **Pisanie na żywo słowo po słowie (jak Gboard, domyślnie włączone)**: słowa pojawiają się bezpośrednio w aktywnym polu tekstowym już w trakcie mówienia przez natywne `SendInput` (`KEYEVENTF_UNICODE`, `<1 ms`, bez dotykania schowka), z płynną korektą końcówki i niemal zerowym czasem oczekiwania po zakończeniu wypowiedzi. Dostępny jest też tryb klasyczny po pauzach (`streaming_chunks` / `live_insert`) oraz auto-stop po ciszy (0,8–4,0 s).
+- PL / EN / automatyczne wykrywanie języka; wybór ultra-szybkiego modelu offline **`parakeet-v3`** (ONNX INT8, bez 30-sekundowego paddingu, z rozgrzewką silnika, paskiem postępu pobierania i szybkim przełącznikiem 1-klik), opcjonalnego **prawdziwego streamingu WebSocket Deepgram Nova-3 (`~150 ms`)**, chmury **Groq Cloud (`whisper-large-v3-turbo`, ~0,15 s)** (oba klucze szyfrowane w Windows DPAPI) lub modeli Faster-Whisper (`tiny`, `base`, `small`, `large-v3-turbo`).
+- **Pisanie na żywo słowo po słowie (jak Gboard, domyślnie włączone)**: słowa pojawiają się bezpośrednio w aktywnym polu tekstowym już w trakcie mówienia przez natywne `SendInput` (`KEYEVENTF_UNICODE`, `<1 ms`, bez dotykania schowka), z **anty-migotaniową stabilizacją `LocalAgreement`**, **zakładką audio 0,22 s + deduplikacją słów na granicy okien** i niemal zerowym czasem oczekiwania po zakończeniu wypowiedzi. Dostępny jest też tryb klasyczny po pauzach (`streaming_chunks` / `live_insert`) oraz auto-stop po ciszy (0,8–4,0 s).
+- **Inteligentna korekta AI i głosowa edycja zaznaczonego tekstu (Groq Llama 3.1 8B)**:
+  - Opcjonalne oczyszczanie transkrypcji z przerywników („yyy”, „eee”) i autokorekt („we wtorek, nie czekaj, w środę” → „w środę”) z automatycznym rozpoznawaniem kontekstu aktywnej aplikacji (`chat`, `email`, `code`, `document`).
+  - Dedykowany skrót edycji AI (domyślnie **F10**): zaznacz tekst w dowolnej aplikacji, przytrzymaj skrót i powiedz polecenie (np. *„przetłumacz na angielski”*, *„skróć do 2 zdań”*, *„napisz bardziej formalnie”*) — VoiceTyper automatycznie odczyta zaznaczenie, prześle do AI i wklei gotowy wynik z przywróceniem schowka.
+- **Ergonomia na co dzień**:
+  - Skróty wieloklawiszowe (`Ctrl+Shift+Space`, `Alt+F9` itp.) oraz **boczne przyciski myszy (`Mysz X1`, `Mysz X2`, środkowy)** zarówno dla dyktowania, jak i edycji AI.
+  - Opcjonalne subtelne sygnały dźwiękowe startu/stopu (syntetyzowane w RAM-ie) oraz **automatyczne przyciszanie muzyki / YouTube (Windows Audio Ducking)** na czas nagrywania z bezpiecznym przywracaniem głośności.
+- **Komendy głosowe edycji (PL / EN)** podczas dyktowania: *„usuń ostatnie słowo”* / *„delete last word”*, *„usuń ostatnie zdanie”* / *„delete last sentence”*, *„nowy akapit”* / *„nowa linia”* oraz opcjonalne *„wyślij”* / *„wyślij wiadomość”* (Enter, domyślnie wyłączone dla bezpieczeństwa).
+- **Szybkie podmenu w zasobniku i statystyki**:
+  - Podmenu zasobnika **„Ostatnie dyktowania”** pozwalające skopiować 5 ostatnich wpisów jednym kliknięciem bez otwierania ustawień.
+  - Karta statystyk w zakładce Historia: liczba podyktowanych słów, szacowany zaoszczędzony czas i średnie opóźnienie w milisekundach per model (z możliwością wyzerowania; bez zapisywania treści wypowiedzi).
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
@@ -80,13 +90,18 @@ Konfiguracja lintera znajduje się w `pyproject.toml`.
 - `voicetyper/app.py` — główna orkiestracja: zasobnik, maszyna stanów, audio, modele, benchmark i aktualizacje.
 - `voicetyper/ui.py` — ikona zasobnika, animowana pigułka, ustawienia, podgląd i okno benchmarku.
 - `voicetyper/config.py` — trwałe ustawienia, migracja konfiguracji, retencja i szyfrowanie historii DPAPI.
-- `voicetyper/stt.py` — lokalny silnik mowy (`parakeet-v3` ONNX INT8, Faster-Whisper CPU/CUDA, warm-up) oraz integracja opcjonalnej chmury Groq.
-- `voicetyper/live_typing.py` — ciągłe pisanie na żywo słowo po słowie (sliding-window `RealtimeLiveSession` + `<1 ms` Win32 `SendInput` `KEYEVENTF_UNICODE` diff).
-- `voicetyper/cloud_stt.py` — opcjonalny klient HTTPS Groq (`whisper-large-v3-turbo`, ~0,15 s, klucz szyfrowany DPAPI).
+- `voicetyper/stt.py` — lokalny silnik mowy (`parakeet-v3` ONNX INT8, Faster-Whisper CPU/CUDA, warm-up) oraz integracja opcjonalnych trybów chmurowych (Groq + Deepgram Nova-3).
+- `voicetyper/live_typing.py` — ciągłe pisanie na żywo słowo po słowie (`RealtimeLiveSession`, `LocalAgreementStabilizer`, zakładka 0,22 s + deduplikacja na granicach, `<1 ms` Win32 `SendInput` `KEYEVENTF_UNICODE` diff).
+- `voicetyper/deepgram_stream.py` — bez-zależnościowy klient WebSocket RFC 6455 do strumieniowania na żywo Deepgram Nova-3 (`~150 ms`).
+- `voicetyper/cloud_stt.py` — opcjonalny klient HTTPS dla Groq (`whisper-large-v3-turbo`) oraz fallback HTTP dla Deepgram Nova-3 (klucze szyfrowane DPAPI).
+- `voicetyper/ai_polish.py` — kontekstowa korekta AI (usuwanie przerywników i autokorekt) oraz głosowe przepisywanie zaznaczonego tekstu przez Groq Llama 3.1 8B.
+- `voicetyper/voice_commands.py` — interpreter komend głosowych PL/EN (usuwanie ostatniego słowa/zdania, nowy akapit/linia, opcjonalny Enter).
+- `voicetyper/audio_fx.py` — synteza subtelnych dźwięków start/stop w pamięci (WAV + `PlaySoundW`) i bezpieczne ściszanie dźwięku Windows (Core Audio COM `AudioDucker`).
+- `voicetyper/stats.py` — prywatna agregacja statystyk dyktowania (słowa, zaoszczędzony czas, średnie opóźnienie per model).
 - `voicetyper/streaming.py` — dzielenie mowy na fragmenty po pauzach (VAD chunking), detekcja ciszy (auto-stop) i kolejka rozpoznawania w tle.
 - `voicetyper/audio.py` — przechwytywanie mikrofonu w RAM-ie, bramka szumów i poziom sygnału.
-- `voicetyper/hotkeys.py` — globalny skrót (PTT/toggle), przechwytywanie klawisza i `Esc`.
-- `voicetyper/clipboard.py` — wklejanie Unicode (`SendInput`) z zachowaniem zawartości schowka.
+- `voicetyper/hotkeys.py` — globalne skróty wieloklawiszowe i boczne przyciski myszy (`X1`/`X2`), osobny skrót edycji AI, przechwytywanie i `Esc`.
+- `voicetyper/clipboard.py` — wklejanie Unicode (`SendInput`) i odczyt zaznaczenia (`Ctrl+C`) z pełnym zachowaniem zawartości schowka.
 - `voicetyper/postprocess.py` — czyszczenie transkrypcji, interpunkcja mówiona, słownik i formatowanie.
 - `voicetyper/targeting.py` — wyznaczanie pozycji pola tekstowego (UIA) i przeliczanie współrzędnych High-DPI.
 - `voicetyper/benchmark.py` — obliczanie WER (z normalizacją liczb) i formatowanie raportu benchmarku.

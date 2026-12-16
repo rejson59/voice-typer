@@ -11,14 +11,20 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from .stats import empty_stats, record_dictation_stats, sanitize_stats
+
 DEFAULTS: dict[str, Any] = {
-    "hotkey": "f9", "mode": "push_to_talk", "language": "pl", "microphone": None,
-    "model": "tiny", "autostart": False, "history": [], "history_enabled": True,
-    "history_retention_days": 30, "encrypt_history": False, "preview_before_paste": False,
-    "live_preview": False, "streaming_chunks": True, "live_insert": False,
-    "gboard_live_typing": True, "groq_api_key": "",
+    "hotkey": "f9", "ai_edit_hotkey": "f10", "mode": "push_to_talk", "language": "pl",
+    "microphone": None, "model": "tiny", "autostart": False, "history": [],
+    "history_enabled": True, "history_retention_days": 30, "encrypt_history": False,
+    "preview_before_paste": False, "live_preview": False, "streaming_chunks": True,
+    "live_insert": False, "gboard_live_typing": True,
+    "groq_api_key": "", "deepgram_api_key": "",
+    "ai_polish": False, "sound_cues": True, "duck_audio": False,
+    "voice_commands": True, "voice_send_command": False,
     "auto_stop_silence": False, "auto_stop_seconds": 1.6,
     "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
+    "stats": empty_stats(),
     "mic_gain": 1.0, "noise_gate": 0.002, "pill_preview": False, "pill_duration": 1.1,
     "onboarded": False, "release_channel": "preview", "fast_code_updates": True,
 }
@@ -71,11 +77,13 @@ class SettingsStore:
         with self._lock:
             encrypted_history = None
             encrypted_groq_key = None
+            encrypted_deepgram_key = None
             try:
                 loaded = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     encrypted_history = loaded.pop("history_protected", None)
                     encrypted_groq_key = loaded.pop("groq_api_key_protected", None)
+                    encrypted_deepgram_key = loaded.pop("deepgram_api_key_protected", None)
                     self.data.update(loaded)
             except (OSError, json.JSONDecodeError):
                 pass
@@ -83,6 +91,8 @@ class SettingsStore:
                 self.data["history"] = self._unprotect_history(encrypted_history)
             if encrypted_groq_key:
                 self.data["groq_api_key"] = self._unprotect_secret(encrypted_groq_key)
+            if encrypted_deepgram_key:
+                self.data["deepgram_api_key"] = self._unprotect_secret(encrypted_deepgram_key)
             self._sanitize()
             if not self.path.exists():
                 self.save()
@@ -102,7 +112,10 @@ class SettingsStore:
             "mode": ("push_to_talk", "toggle"),
             "language": ("pl", "en", "auto"),
             "format_mode": ("plain", "bullets", "code"),
-            "model": ("tiny", "base", "small", "parakeet-v3", "large-v3-turbo", "groq-turbo"),
+            "model": (
+                "tiny", "base", "small", "parakeet-v3",
+                "large-v3-turbo", "groq-turbo", "deepgram-nova3",
+            ),
             "release_channel": ("stable", "preview"),
         }
         for key, choices in valid.items():
@@ -110,11 +123,15 @@ class SettingsStore:
                 self.data[key] = DEFAULTS[key]
         if not isinstance(self.data.get("hotkey"), str) or not self.data["hotkey"]:
             self.data["hotkey"] = DEFAULTS["hotkey"]
-        if not isinstance(self.data.get("groq_api_key"), str):
-            self.data["groq_api_key"] = ""
+        if not isinstance(self.data.get("ai_edit_hotkey"), str):
+            self.data["ai_edit_hotkey"] = DEFAULTS["ai_edit_hotkey"]
+        for secret_key in ("groq_api_key", "deepgram_api_key"):
+            if not isinstance(self.data.get(secret_key), str):
+                self.data[secret_key] = ""
         for key in (
             "autostart", "history_enabled", "encrypt_history", "preview_before_paste",
             "live_preview", "streaming_chunks", "live_insert", "gboard_live_typing",
+            "ai_polish", "sound_cues", "duck_audio", "voice_commands", "voice_send_command",
             "auto_stop_silence", "pill_preview", "onboarded", "fast_code_updates",
         ):
             if not isinstance(self.data.get(key), bool):
@@ -124,6 +141,7 @@ class SettingsStore:
         for key in ("dictionary", "replacements", "profiles"):
             if not isinstance(self.data.get(key), dict):
                 self.data[key] = {}
+        self.data["stats"] = sanitize_stats(self.data.get("stats"))
         self.data["history_retention_days"] = self._clamp_int(self.data.get("history_retention_days"), 30, 0, 365)
         self.data["mic_gain"] = self._clamp_float(self.data.get("mic_gain"), 1.0, 0.5, 3.0)
         gate = self._clamp_float(self.data.get("noise_gate"), 0.002, 0.0, 0.08)
@@ -217,6 +235,24 @@ class SettingsStore:
             self.data["history"] = []
             self.save()
 
+    def record_stats(self, text: str, model_name: str, latency_ms: int | None = None) -> dict[str, Any]:
+        with self._lock:
+            updated = record_dictation_stats(
+                self.data.get("stats", empty_stats()),
+                text=text,
+                model_name=model_name,
+                latency_ms=latency_ms,
+            )
+            self.data["stats"] = updated
+            self.save()
+            return updated
+
+    def reset_stats(self) -> dict[str, Any]:
+        with self._lock:
+            self.data["stats"] = empty_stats()
+            self.save()
+            return self.data["stats"]
+
     def _unprotect_history(self, encoded: str) -> list:
         try:
             import win32crypt
@@ -242,17 +278,22 @@ class SettingsStore:
             payload = deepcopy(self.data)
             payload.pop("history_protected", None)
             payload.pop("groq_api_key_protected", None)
-            secret = str(payload.get("groq_api_key") or "").strip()
-            if secret and sys.platform == "win32":
-                try:
-                    import win32crypt
-                    encrypted = win32crypt.CryptProtectData(
-                        secret.encode("utf-8"), "VoiceTyper API key", None, None, None, 0
-                    )
-                    payload["groq_api_key_protected"] = base64.b64encode(encrypted).decode("ascii")
-                    payload["groq_api_key"] = ""
-                except Exception:
-                    pass
+            payload.pop("deepgram_api_key_protected", None)
+            for plain_key, protected_key, label in (
+                ("groq_api_key", "groq_api_key_protected", "VoiceTyper Groq API key"),
+                ("deepgram_api_key", "deepgram_api_key_protected", "VoiceTyper Deepgram API key"),
+            ):
+                secret = str(payload.get(plain_key) or "").strip()
+                if secret and sys.platform == "win32":
+                    try:
+                        import win32crypt
+                        encrypted = win32crypt.CryptProtectData(
+                            secret.encode("utf-8"), label, None, None, None, 0
+                        )
+                        payload[protected_key] = base64.b64encode(encrypted).decode("ascii")
+                        payload[plain_key] = ""
+                    except Exception:
+                        pass
             if payload.get("encrypt_history"):
                 try:
                     import win32crypt

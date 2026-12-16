@@ -17,6 +17,7 @@ _KEYEVENTF_UNICODE = 0x0004
 _VK_BACK = 0x08
 _VK_RETURN = 0x0D
 _VK_SHIFT = 0x10
+_VK_CONTROL = 0x11
 _BLOCKING_MODIFIERS = (0x11, 0x12, 0x5B, 0x5C)  # Ctrl, Alt, LWin, RWin
 VOICETYPER_INJECTED_EXTRA_INFO = 0x56545950  # "VTYP" tag so GlobalHotkey ignores our own SendInput
 
@@ -100,6 +101,73 @@ def _continues_sentence(previous_committed: str) -> bool:
     return not stripped.endswith((".", "!", "?", "\n", ":"))
 
 
+def _word_key(word: str) -> str:
+    return "".join(ch for ch in word if ch.isalnum()).casefold()
+
+
+def deduplicate_boundary_overlap(previous_committed: str, segment: str, max_words: int = 3) -> str:
+    """Remove 1–3 repeated words caused by audio overlap across a max-window split."""
+    prev_tokens = previous_committed.split()
+    seg_tokens = segment.split()
+    if not prev_tokens or not seg_tokens:
+        return segment
+    max_k = min(max_words, len(prev_tokens), len(seg_tokens))
+    for k in range(max_k, 0, -1):
+        prev_tail = [_word_key(w) for w in prev_tokens[-k:]]
+        seg_head = [_word_key(w) for w in seg_tokens[:k]]
+        if all(prev_tail) and prev_tail == seg_head:
+            remainder = " ".join(seg_tokens[k:]).strip()
+            return remainder
+    return segment
+
+
+class LocalAgreementStabilizer:
+    """Lock words confirmed across two consecutive hypotheses to stop live flicker.
+
+    Words appearing identically at the prefix of two consecutive partial passes
+    are locked into ``confirmed_words`` and never rolled back by transient
+    decoding noise on the trailing syllable.
+    """
+
+    def __init__(self) -> None:
+        self._seg_id = -1
+        self._confirmed_words: list[str] = []
+        self._previous_words: list[str] = []
+
+    def reset(self, seg_id: int = -1) -> None:
+        self._seg_id = seg_id
+        self._confirmed_words = []
+        self._previous_words = []
+
+    def stabilize(self, seg_id: int, hypothesis: str) -> str:
+        """Return a flicker-free partial hypothesis for ``seg_id``."""
+        if seg_id != self._seg_id:
+            self.reset(seg_id)
+        stripped = hypothesis.strip()
+        if not stripped:
+            return " ".join(self._confirmed_words)
+        words = stripped.split()
+
+        if self._previous_words:
+            # Find the longest word-level prefix agreed between previous and current passes.
+            limit = min(len(self._previous_words), len(words))
+            agreed = 0
+            while agreed < limit and _word_key(self._previous_words[agreed]) == _word_key(words[agreed]):
+                agreed += 1
+            # Keep confirmed prefix strictly monotonic — never shrink once agreed.
+            if agreed > len(self._confirmed_words):
+                self._confirmed_words = list(words[:agreed])
+
+        self._previous_words = words
+
+        if not self._confirmed_words:
+            return stripped
+        # Preserve locked prefix verbatim and append only the newer tail words.
+        tail = words[len(self._confirmed_words) :] if len(words) >= len(self._confirmed_words) else []
+        merged = self._confirmed_words + tail
+        return " ".join(merged)
+
+
 def format_live_segment(
     raw: str,
     previous_committed: str = "",
@@ -114,6 +182,7 @@ def format_live_segment(
     cleaned = clean_transcript(raw, code_mode=code_mode)
     if customizer is not None:
         cleaned = customizer(cleaned)
+    cleaned = deduplicate_boundary_overlap(previous_committed, cleaned)
     cleaned = cleaned.strip(" ")
     if not cleaned:
         return ""
@@ -244,9 +313,66 @@ class UnicodeTyper:
                 return False
         return True
 
+    def send_enter(self, target_hwnd: int | None = None) -> bool:
+        """Send a plain Enter keypress (used for explicit 'wyślij' voice command)."""
+        if sys.platform != "win32":
+            return False
+        if target_hwnd and not self.is_target_focused(target_hwnd):
+            return False
+        if self.modifiers_blocking_typing():
+            return False
+        extra = VOICETYPER_INJECTED_EXTRA_INFO
+        events = [
+            _INPUT(type=_INPUT_KEYBOARD, ki=_KEYBDINPUT(wVk=_VK_RETURN, dwExtraInfo=extra)),
+            _INPUT(
+                type=_INPUT_KEYBOARD,
+                ki=_KEYBDINPUT(wVk=_VK_RETURN, dwFlags=_KEYEVENTF_KEYUP, dwExtraInfo=extra),
+            ),
+        ]
+        array = (_INPUT * len(events))(*events)
+        sent = ctypes.windll.user32.SendInput(len(events), ctypes.byref(array), ctypes.sizeof(_INPUT))
+        return sent == len(events)
 
-def _cut_at_quietest(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray]:
-    """Split a long uninterrupted segment at its quietest 50 ms window in the last 1.6 s."""
+    def send_ctrl_backspace(self, count: int = 1, target_hwnd: int | None = None) -> bool:
+        """Send ``Ctrl+Backspace`` ``count`` times to delete preceding words in the active field."""
+        if count <= 0 or sys.platform != "win32":
+            return False
+        if target_hwnd and not self.is_target_focused(target_hwnd):
+            return False
+        if self.modifiers_blocking_typing():
+            return False
+        extra = VOICETYPER_INJECTED_EXTRA_INFO
+        events: list[_INPUT] = []
+        for _ in range(int(count)):
+            events.append(_INPUT(type=_INPUT_KEYBOARD, ki=_KEYBDINPUT(wVk=_VK_CONTROL, dwExtraInfo=extra)))
+            events.append(_INPUT(type=_INPUT_KEYBOARD, ki=_KEYBDINPUT(wVk=_VK_BACK, dwExtraInfo=extra)))
+            events.append(
+                _INPUT(
+                    type=_INPUT_KEYBOARD,
+                    ki=_KEYBDINPUT(wVk=_VK_BACK, dwFlags=_KEYEVENTF_KEYUP, dwExtraInfo=extra),
+                )
+            )
+            events.append(
+                _INPUT(
+                    type=_INPUT_KEYBOARD,
+                    ki=_KEYBDINPUT(wVk=_VK_CONTROL, dwFlags=_KEYEVENTF_KEYUP, dwExtraInfo=extra),
+                )
+            )
+        array = (_INPUT * len(events))(*events)
+        sent = ctypes.windll.user32.SendInput(len(events), ctypes.byref(array), ctypes.sizeof(_INPUT))
+        return sent == len(events)
+
+
+def _cut_at_quietest(
+    samples: np.ndarray,
+    sample_rate: int,
+    overlap_seconds: float = 0.22,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Split a long uninterrupted segment at its quietest 50 ms window with boundary overlap.
+
+    Keeping ~220 ms of overlap in the tail preserves consonants at the cut point;
+    ``deduplicate_boundary_overlap`` trims any repeated word when joining text.
+    """
     window = max(1, int(sample_rate * 0.05))
     search_len = min(samples.size // 2, int(sample_rate * 1.6))
     if search_len < window * 2:
@@ -260,7 +386,9 @@ def _cut_at_quietest(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray,
         if energy < best_energy:
             best_energy = energy
             best_cut = pos + window // 2
-    return samples[:best_cut].copy(), samples[best_cut:].copy()
+    overlap = min(best_cut, max(0, int(sample_rate * overlap_seconds)))
+    tail_start = max(0, best_cut - overlap)
+    return samples[:best_cut].copy(), samples[tail_start:].copy()
 
 
 class RealtimeLiveSession:

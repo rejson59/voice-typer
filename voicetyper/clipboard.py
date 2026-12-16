@@ -18,6 +18,7 @@ else:
 _INPUT_KEYBOARD = 1
 _KEYEVENTF_KEYUP = 0x0002
 _VK_CONTROL = 0x11
+_VK_C = 0x43
 _VK_V = 0x56
 _VK_Z = 0x5A
 _CONFLICTING_MODIFIERS = (0xA0, 0xA1, 0xA4, 0xA5, 0x5B, 0x5C)  # L/R Shift, L/R Alt, L/R Win
@@ -232,6 +233,38 @@ class ClipboardPaster:
                 win32clipboard.CloseClipboard()
         except Exception:
             pass
+
+    def read_selection(self, target_hwnd: int | None = None) -> str:
+        """Copy the current text selection in ``target_hwnd`` and restore the previous clipboard."""
+        if sys.platform != "win32":
+            return ""
+        sentinel = f"__VOICETYPER_SEL_{time.monotonic_ns()}__"
+        with self._lock:
+            self._cancel_restore_timer_locked()
+            snapshot = self._pending_snapshot if self._pending_snapshot is not None else self._snapshot()
+            self._pending_snapshot = None
+        try:
+            self._write_text(sentinel)
+            if target_hwnd and not self._is_foreground(target_hwnd):
+                self._focus_target(target_hwnd)
+            self._send_ctrl_chord(_VK_C)
+            selected = ""
+            for _ in range(12):
+                time.sleep(0.015)
+                current = self._read_text()
+                if current is not None and current != sentinel:
+                    selected = current
+                    break
+            return selected.strip()
+        except Exception:
+            return ""
+        finally:
+            try:
+                current = self._read_text()
+                if current is not None:
+                    self._restore(snapshot, current)
+            except Exception:
+                pass
 
     @staticmethod
     def _send_paste() -> None:

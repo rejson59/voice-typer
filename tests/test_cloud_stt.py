@@ -66,6 +66,32 @@ class CloudSttTests(unittest.TestCase):
                 cloud_stt.transcribe_groq(samples, "gsk_bad")
         self.assertIn("401", str(ctx.exception))
 
+    def test_transcribe_deepgram_http_posts_wav_and_parses_transcript(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout=12.0):
+            captured["url"] = request.full_url
+            captured["auth"] = request.headers.get("Authorization")
+            captured["body"] = request.data
+            return _FakeResponse({
+                "results": {
+                    "channels": [
+                        {"alternatives": [{"transcript": "  Test Deepgram HTTP. "}]}
+                    ]
+                }
+            })
+
+        samples = np.full(1600, 0.05, dtype=np.float32)
+        with patch.object(cloud_stt, "cloud_urlopen", side_effect=fake_urlopen):
+            text = cloud_stt.transcribe_deepgram_http(samples, "dg_key_123", language="pl")
+        self.assertEqual(text, "Test Deepgram HTTP.")
+        self.assertIn("api.deepgram.com/v1/listen", captured["url"])
+        self.assertEqual(captured["auth"], "Token dg_key_123")
+        self.assertIn(b"RIFF", captured["body"])
+
+        with self.assertRaises(ValueError):
+            cloud_stt.transcribe_deepgram_http(samples, "")
+
 
 if __name__ == "__main__":
     unittest.main()
