@@ -132,6 +132,10 @@ build_info = project / "assets" / "build_info.json"
 if build_info.is_file():
     datas.append((str(build_info), "assets"))
 
+app_ico = project / "assets" / "voicetyper.ico"
+if app_ico.is_file():
+    datas.append((str(app_ico), "assets"))
+
 # Remove duplicates while keeping order, which keeps the spec reproducible.
 hiddenimports = list(dict.fromkeys(hiddenimports))
 

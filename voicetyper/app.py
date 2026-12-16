@@ -51,6 +51,7 @@ from .config import DEFAULTS, SettingsStore, app_directory, resolve_capture_opti
 from .benchmark import word_error_rate
 from .deepgram_stream import DeepgramLiveSession
 from .hotkeys import GlobalHotkey
+from .icons import app_icon, vector_icon
 from .live_typing import (
     LocalAgreementStabilizer,
     RealtimeLiveSession,
@@ -58,6 +59,7 @@ from .live_typing import (
     compute_live_diff,
     format_live_segment,
 )
+from .logging_setup import get_log_file_path, get_logger, open_log_file, open_log_folder
 from .postprocess import apply_customizations, apply_format, clean_transcript
 from .streaming import (
     SpeechChunker,
@@ -66,6 +68,7 @@ from .streaming import (
     join_chunk_transcripts,
 )
 from .stt import DEEPGRAM_MODEL_ID, GROQ_MODEL_ID, PARAKEET_MODEL_ID, SpeechEngine
+from .theme import apply_application_theme, get_palette, resolve_theme_name
 from .voice_commands import apply_voice_commands
 from .targeting import (
     focused_caret_bounds,
@@ -73,15 +76,20 @@ from .targeting import (
     physical_point_to_logical,
     physical_rect_to_logical,
 )
-from .ui import ModelBenchmarkDialog, Pill, PreviewDialog, SettingsWindow, tray_icon
+from .ui import ModelBenchmarkDialog, Pill, PreviewDialog, SettingsWindow
 from .updater import (
+    DEFAULT_UPDATE_SOURCE_URL,
     download_installer,
+    fetch_manifest_update,
     fetch_releases,
+    format_update_error,
     schedule_app_restart,
     schedule_installer_after_exit,
     select_latest_release,
     validate_release_url,
 )
+
+LOGGER = get_logger("voicetyper.app")
 
 
 class Signals(QObject):
@@ -199,26 +207,50 @@ class VoiceTyperApp:
         self._update_plan_lock = threading.Lock()
         self._processing_started_at: float | None = None
         self._last_latency_ms: int | None = None
-        self._tray = QSystemTrayIcon(tray_icon(), app)
-        self._tray.setToolTip("VoiceTyper · dyktowanie")
+
+        # Apply the configured/system theme to QApplication before any window is
+        # constructed so Windows never shows an unstyled white flash on startup.
+        self._palette = apply_application_theme(self.app, str(self.store.get("theme", "system")))
+        self._effective_theme = self._palette.name
+
+        self._tray = QSystemTrayIcon(app_icon(), app)
+        self._tray.setToolTip("VoiceTyper · gotowy do dyktowania")
         self._menu = QMenu()
-        open_action = QAction("⚙  Ustawienia", self._menu)
-        open_action.triggered.connect(self.open_settings)
-        self._menu.addAction(open_action)
-        self._recent_menu = self._menu.addMenu("◷  Ostatnie dyktowania")
-        undo_action = QAction("↶  Cofnij ostatnie wklejenie", self._menu)
-        undo_action.triggered.connect(self._undo_last_paste)
-        self._menu.addAction(undo_action)
+        self._open_action = QAction("Otwórz VoiceTyper", self._menu)
+        self._open_action.triggered.connect(self.open_settings)
+        self._menu.addAction(self._open_action)
+
+        self._dictate_action = QAction("Rozpocznij dyktowanie", self._menu)
+        self._dictate_action.triggered.connect(self._tray_toggle_dictation)
+        self._menu.addAction(self._dictate_action)
+
+        self._recent_menu = self._menu.addMenu("Ostatnie dyktowania")
+        self._undo_action = QAction("Cofnij ostatnie wklejenie", self._menu)
+        self._undo_action.triggered.connect(self._undo_last_paste)
+        self._menu.addAction(self._undo_action)
+
         self._menu.addSeparator()
-        quit_action = QAction("⏻  Zamknij", self._menu)
-        quit_action.triggered.connect(self.quit)
-        self._menu.addAction(quit_action)
+        self._settings_action = QAction("Ustawienia", self._menu)
+        self._settings_action.triggered.connect(self.open_settings)
+        self._menu.addAction(self._settings_action)
+
+        self._updates_action = QAction("Sprawdź aktualizacje", self._menu)
+        self._updates_action.triggered.connect(self._tray_check_updates)
+        self._menu.addAction(self._updates_action)
+
+        self._menu.addSeparator()
+        self._quit_action = QAction("Zamknij całkowicie", self._menu)
+        self._quit_action.triggered.connect(self.quit)
+        self._menu.addAction(self._quit_action)
+
+        self._refresh_tray_icons()
         self._refresh_recent_tray_menu()
+        self._menu.aboutToShow.connect(self._refresh_tray_icons)
         self._tray.setContextMenu(self._menu)
         self._tray.activated.connect(self._tray_activated)
         self._tray.show()
 
-        self.pill = Pill(self.store.get("pill_position"))
+        self.pill = Pill(self.store.get("pill_position"), palette=self._palette)
         self.pill.moved.connect(lambda x, y: self.store.set("pill_position", [x, y]))
         self.pill.hide()
         self._hide_timer = QTimer()
@@ -233,9 +265,17 @@ class VoiceTyperApp:
         self._benchmark_record_timer = QTimer()
         self._benchmark_record_timer.setInterval(1000)
         self._benchmark_record_timer.timeout.connect(self._benchmark_record_tick)
+        self._theme_watch_timer = QTimer()
+        self._theme_watch_timer.setInterval(4000)
+        self._theme_watch_timer.timeout.connect(self._sync_system_theme)
 
         devices = [] if self.smoke_test else self._devices()
-        self.settings = SettingsWindow(self.store.data, self.store.get("history", []), devices)
+        self.settings = SettingsWindow(
+            self.store.data,
+            self.store.get("history", []),
+            devices,
+            palette=self._palette,
+        )
         self.settings.hotkey_requested.connect(self._start_hotkey_capture)
         self.settings.edit_hotkey_requested.connect(self._start_edit_hotkey_capture)
         self.settings.edit_hotkey_clear_requested.connect(self._clear_edit_hotkey)
@@ -257,7 +297,12 @@ class VoiceTyperApp:
         self.settings.profile_delete_requested.connect(self._delete_profile)
         self.settings.retry_model_requested.connect(self._retry_model)
         self.settings.benchmark_requested.connect(self._open_benchmark)
+        self.settings.window_geometry_changed.connect(self._save_window_geometry)
+        self.settings.quit_requested.connect(self.quit)
+        self.settings.open_log_requested.connect(self._open_log_file)
+        self.settings.open_log_folder_requested.connect(self._open_log_folder)
         self.settings.closed.connect(self._on_settings_closed)
+        self.settings.set_version_info(f"v{__version__} · {self._version_summary()}", str(get_log_file_path()))
 
         self.signals.key_pressed.connect(self._hotkey_pressed, Qt.ConnectionType.QueuedConnection)
         self.signals.key_released.connect(self._hotkey_released, Qt.ConnectionType.QueuedConnection)
@@ -302,18 +347,93 @@ class VoiceTyperApp:
             edit_captured=self.signals.edit_key_captured.emit,
         )
         if not self.smoke_test:
+            self._theme_watch_timer.start()
             self._warm_model()
             try:
                 self._write_autostart(bool(self.store.get("autostart", False)), persist=False)
-            except OSError:
-                pass
+            except OSError as exc:
+                LOGGER.warning("Could not sync Windows autostart entry: %s", exc)
             if not self.store.get("onboarded", False):
-                self.open_settings()
                 self.store.set("onboarded", True)
+                self.open_settings()
+            elif not bool(self.store.get("start_minimized", True)):
+                self.open_settings()
             if getattr(sys, "frozen", False):
                 QTimer.singleShot(1500, self._confirm_overlay_healthy)
-                QTimer.singleShot(12000, lambda: self._check_updates(silent=True))
+                if bool(self.store.get("auto_check_updates", True)):
+                    QTimer.singleShot(12000, lambda: self._check_updates(silent=True))
             self.settings.set_update_status(self._version_summary())
+
+    def _refresh_tray_icons(self) -> None:
+        if not hasattr(self, "_open_action"):
+            return
+        palette = self._palette
+        color = palette.text_secondary
+        self._open_action.setIcon(vector_icon("sliders", color, size=15))
+        self._dictate_action.setIcon(vector_icon("mic", palette.accent, size=15))
+        self._recent_menu.setIcon(vector_icon("history", color, size=15))
+        self._undo_action.setIcon(vector_icon("undo", color, size=15))
+        self._settings_action.setIcon(vector_icon("settings", color, size=15))
+        self._updates_action.setIcon(vector_icon("download", color, size=15))
+        self._quit_action.setIcon(vector_icon("power", palette.danger, size=15))
+        hotkey_label = str(self.store.get("hotkey", "f9")).upper()
+        if self.state == "recording":
+            self._dictate_action.setText(f"Zatrzymaj dyktowanie ({hotkey_label})")
+        else:
+            self._dictate_action.setText(f"Rozpocznij dyktowanie ({hotkey_label})")
+        self._dictate_action.setEnabled(self.state in ("idle", "recording"))
+        can_undo = bool(self._last_paste_hwnd and (time.monotonic() - self._last_paste_at <= 7))
+        self._undo_action.setEnabled(can_undo)
+        if hasattr(self, "settings") and self.settings.isVisible() and not self.settings.isMinimized():
+            self._open_action.setText("Pokaż na wierzchu")
+        else:
+            self._open_action.setText("Otwórz VoiceTyper")
+
+    def _apply_theme(self, requested: str) -> None:
+        palette = get_palette(requested)
+        self._palette = palette
+        self._effective_theme = palette.name
+        apply_application_theme(self.app, palette)
+        self.pill.apply_theme(palette)
+        self.settings.apply_theme(palette)
+        if self._pending_dialog is not None:
+            self._pending_dialog.apply_theme(palette)
+        if self._benchmark_dialog is not None:
+            self._benchmark_dialog.apply_theme(palette)
+        self._refresh_tray_icons()
+
+    def _sync_system_theme(self) -> None:
+        if str(self.store.get("theme", "system")) != "system":
+            return
+        current = resolve_theme_name("system")
+        if current != self._effective_theme:
+            self._apply_theme("system")
+
+    def _save_window_geometry(self, geometry: dict) -> None:
+        try:
+            self.store.set("window_geometry", geometry)
+        except Exception as exc:
+            LOGGER.warning("Could not persist window geometry: %s", exc)
+
+    def _open_log_file(self) -> None:
+        if not open_log_file():
+            self.settings.set_banner("Nie udało się otworzyć pliku logu.", "error")
+
+    def _open_log_folder(self) -> None:
+        if not open_log_folder():
+            self.settings.set_banner("Nie udało się otworzyć folderu logów.", "error")
+
+    def _tray_toggle_dictation(self) -> None:
+        if self.state == "recording":
+            self._finish_recording()
+        elif self.state == "idle":
+            self._begin_recording()
+        self._refresh_tray_icons()
+
+    def _tray_check_updates(self) -> None:
+        self.open_settings()
+        self.settings.select_tab(4)
+        self._check_updates(silent=False)
 
     @staticmethod
     def _devices():
@@ -416,14 +536,30 @@ class VoiceTyperApp:
             self._show_error("Model niedostępny. Sprawdź połączenie.")
 
     def _tray_activated(self, reason):
-        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.open_settings()
+        elif reason == QSystemTrayIcon.ActivationReason.Trigger:
+            if (
+                self.settings.isVisible()
+                and not self.settings.isMinimized()
+                and self.settings.isActiveWindow()
+            ):
+                self.settings.hide()
+            else:
+                self.open_settings()
 
     def open_settings(self):
         self.settings.set_history(self.store.get("history", []))
         self.settings.set_stats(self.store.get("stats", {}))
         self.settings.load_settings(self.store.data)
-        self.settings.set_profile_status(self._last_app_name or "bieżąca aplikacja", self._last_app_key in self.store.get("profiles", {}))
+        self.settings.set_profile_status(
+            self._last_app_name or "bieżąca aplikacja",
+            self._last_app_key in self.store.get("profiles", {}),
+        )
+        self.settings.set_version_info(f"v{__version__} · {self._version_summary()}", str(get_log_file_path()))
+        state = self.settings.windowState()
+        if state & Qt.WindowState.WindowMinimized:
+            self.settings.setWindowState(state & ~Qt.WindowState.WindowMinimized)
         self.settings.show()
         self.settings.raise_()
         self.settings.activateWindow()
@@ -451,6 +587,7 @@ class VoiceTyperApp:
         self.store.set("hotkey", name)
         self.hotkeys.set_hotkey(name)
         self.settings.set_hotkey(name)
+        self._refresh_tray_icons()
 
     def _edit_hotkey_captured(self, name: str):
         self.store.set("ai_edit_hotkey", name)
@@ -498,11 +635,38 @@ class VoiceTyperApp:
             try:
                 self._write_autostart(bool(value), persist=True)
             except OSError as exc:
+                LOGGER.warning("Autostart update failed: %s", exc)
                 self.settings.load_settings(self.store.data)
                 self._show_error(f"Autostart: {exc}")
             return
         if key == "model":
             self._switch_model(str(value))
+            return
+        if key == "theme":
+            try:
+                self.store.set("theme", str(value))
+                self._apply_theme(str(self.store.get("theme", "system")))
+            except Exception as exc:
+                LOGGER.warning("Theme switch failed: %s", exc)
+                self._show_error(f"Motyw: {exc}")
+            return
+        if key == "update_source_url":
+            raw_url = str(value or "").strip()
+            previous = str(self.store.get("update_source_url", ""))
+            self.store.set("update_source_url", raw_url)
+            saved = str(self.store.get("update_source_url", ""))
+            if raw_url and not saved:
+                self.store.set("update_source_url", previous)
+                self.settings.load_settings(self.store.data)
+                self.settings.set_banner(
+                    "Źródło aktualizacji musi zaczynać się od https:// (np. adres manifestu JSON).",
+                    "error",
+                )
+            else:
+                self.settings.set_banner(
+                    "Zapisano źródło aktualizacji." if saved else "Przywrócono domyślne źródło GitHub Releases.",
+                    "success",
+                )
             return
         if key == "groq_api_key":
             cleaned_key = str(value or "").strip()
@@ -517,6 +681,7 @@ class VoiceTyperApp:
                 if wants_groq and cleaned_key:
                     self._switch_model(GROQ_MODEL_ID)
             except Exception as exc:
+                LOGGER.warning("Groq API key save failed: %s", exc)
                 self._show_error(f"Klucz Groq API: {exc}")
             return
         if key == "deepgram_api_key":
@@ -532,6 +697,7 @@ class VoiceTyperApp:
                 if wants_dg and cleaned_key:
                     self._switch_model(DEEPGRAM_MODEL_ID)
             except Exception as exc:
+                LOGGER.warning("Deepgram API key save failed: %s", exc)
                 self._show_error(f"Klucz Deepgram API: {exc}")
             return
         if key == "microphone":
@@ -550,6 +716,7 @@ class VoiceTyperApp:
             elif key == "history_retention_days":
                 self.settings.set_history(self.store.get("history", []))
         except Exception as exc:
+            LOGGER.warning("Setting '%s' update failed: %s", key, exc)
             self._show_error(f"Ustawienie: {exc}")
             self.settings.load_settings(self.store.data)
 
@@ -1522,7 +1689,9 @@ class VoiceTyperApp:
         else:
             self.pill.set_preview_text("")
         if self.store.get("preview_before_paste", False):
-            self._pending_dialog = PreviewDialog(text, self.settings)
+            self._pending_dialog = PreviewDialog(
+                text, self.settings, palette=self._palette
+            )
             self._pending_dialog.accepted_text.connect(self._accept_preview)
             self._pending_dialog.rejected.connect(self._cancel_preview)
             self._pending_dialog.show()
@@ -1671,7 +1840,7 @@ class VoiceTyperApp:
             self._benchmark_dialog.raise_()
             self._benchmark_dialog.activateWindow()
             return
-        dialog = ModelBenchmarkDialog(self.settings)
+        dialog = ModelBenchmarkDialog(self.settings, palette=self._palette)
         dialog.start_recording_requested.connect(self._benchmark_start_recording)
         dialog.stop_recording_requested.connect(self._benchmark_stop_recording)
         dialog.run_requested.connect(self._run_model_benchmark)
@@ -1962,6 +2131,7 @@ class VoiceTyperApp:
         self._model_loading = False
         self.state = "idle"
         if error:
+            LOGGER.warning("Model switch to '%s' failed: %s", name, error[:400])
             self.settings.load_settings(self.store.data)
             self.settings.set_model_status(
                 self.engine.ready, not self.engine.ready, self._model_status_detail() if self.engine.ready else ""
@@ -1972,11 +2142,6 @@ class VoiceTyperApp:
             )
             if self.settings.isVisible():
                 QMessageBox.warning(self.settings, "Nie udało się zmienić modelu", message)
-            else:
-                self._tray.showMessage(
-                    "VoiceTyper — zmiana modelu nieudana", message,
-                    QSystemTrayIcon.MessageIcon.Warning, 12000,
-                )
             self._show_error(f"Nie udało się załadować {name}; poprzedni model został przywrócony.")
             return
         self.engine = engine
@@ -2068,14 +2233,21 @@ class VoiceTyperApp:
                 "auto_stop_silence": self.store.get("auto_stop_silence"),
                 "auto_stop_seconds": self.store.get("auto_stop_seconds"),
                 "release_channel": self.store.get("release_channel"),
+                "theme": self.store.get("theme"),
+                "close_to_tray": self.store.get("close_to_tray"),
+                "minimize_to_tray": self.store.get("minimize_to_tray"),
+                "start_minimized": self.store.get("start_minimized"),
+                "auto_check_updates": self.store.get("auto_check_updates"),
                 "autostart": self.store.get("autostart"),
                 "history_enabled": self.store.get("history_enabled"),
                 "encrypt_history": self.store.get("encrypt_history"),
+                "log_file": str(get_log_file_path()),
                 "audio_devices": [name for name, _ in self._devices()],
             }
             Path(path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-            QMessageBox.information(self.settings, "VoiceTyper", "Raport zapisany.")
+            self.settings.set_banner("Raport diagnostyczny został zapisany.", "success")
         except OSError as exc:
+            LOGGER.warning("Diagnostics export failed: %s", exc)
             self._show_error(f"Raport: {exc}")
 
     def _updates_dir(self) -> Path:
@@ -2086,6 +2258,7 @@ class VoiceTyperApp:
             mark_overlay_healthy(self._updates_dir())
         except Exception:
             pass
+        self.settings.set_version_info(f"v{__version__} · {self._version_summary()}", str(get_log_file_path()))
         self.settings.set_update_status(self._version_summary())
 
     def _active_code_sha(self) -> str | None:
@@ -2112,10 +2285,11 @@ class VoiceTyperApp:
         self._update_check_in_progress = True
         self._silent_update_check = silent
         status_text = (
-            "Sprawdzanie pełnych wydań GitHub…"
+            "Sprawdzanie pełnych wydań…"
             if force_release
             else "Sprawdzanie aktualizacji…"
         )
+        self.settings.set_update_progress(None)
         self.settings.set_update_busy(True, status_text if not silent else None)
         threading.Thread(target=self._update_worker, args=(force_release,), daemon=True).start()
 
@@ -2151,12 +2325,43 @@ class VoiceTyperApp:
             return overlay_files, base_native, overlay_files
         return base_py, base_native, {}
 
+    def _custom_manifest_url(self) -> str:
+        raw = str(self.store.get("update_source_url", "") or "").strip()
+        if not raw or raw == DEFAULT_UPDATE_SOURCE_URL:
+            return ""
+        return raw
+
     def _check_github_releases(self, fallback_reason: str = ""):
+        custom_manifest = self._custom_manifest_url()
+        if custom_manifest:
+            candidate = fetch_manifest_update(
+                custom_manifest,
+                current_version=__version__,
+                current_build=self._build_number(),
+            )
+            if candidate:
+                payload = json.dumps({
+                    "digest": candidate.get("digest", ""),
+                    "version": candidate.get("version") or candidate.get("tag", ""),
+                    "notes": candidate.get("notes", ""),
+                    "source": "manifest",
+                })
+                self.signals.update_check.emit(candidate["url"], "update", payload)
+                return
+            self.signals.update_check.emit("", "current", "manifest")
+            return
+
         preview = self.store.get("release_channel", DEFAULTS["release_channel"]) == "preview"
         releases = fetch_releases(include_prerelease=preview)
         candidate = select_latest_release(releases, self._build_number(), include_prerelease=preview)
         if candidate:
-            self.signals.update_check.emit(candidate["url"], "update", candidate["digest"])
+            payload = json.dumps({
+                "digest": candidate.get("digest", ""),
+                "version": candidate.get("tag", ""),
+                "notes": candidate.get("notes", ""),
+                "source": "github",
+            })
+            self.signals.update_check.emit(candidate["url"], "update", payload)
             return
         if fallback_reason:
             self.signals.update_check.emit("", "release_pending", fallback_reason)
@@ -2165,7 +2370,12 @@ class VoiceTyperApp:
 
     def _update_worker(self, force_release: bool = False):
         try:
-            use_fast = (not force_release) and bool(self.store.get("fast_code_updates", True))
+            custom_manifest = self._custom_manifest_url()
+            use_fast = (
+                (not force_release)
+                and (not custom_manifest)
+                and bool(self.store.get("fast_code_updates", True))
+            )
             if use_fast:
                 try:
                     remote = fetch_main_tree()
@@ -2195,13 +2405,15 @@ class VoiceTyperApp:
                     # plan.status == "needs_release": fall back cleanly to GitHub Releases.
                     self._check_github_releases(fallback_reason=plan.reason)
                     return
-                except Exception:
-                    # If direct main comparison fails (e.g. API rate limit), fall back to GitHub Releases.
+                except Exception as exc:
+                    LOGGER.info("Fast code sync check fell back to releases: %s", exc)
                     self._check_github_releases()
                     return
             self._check_github_releases()
         except Exception as exc:
-            self.signals.update_check.emit("", "error", str(exc))
+            friendly = format_update_error(exc)
+            LOGGER.warning("Update check failed: %s (%s)", friendly, exc)
+            self.signals.update_check.emit("", "error", friendly)
 
     def _update_result(self, url, status, detail=""):
         silent_check = self._silent_update_check
@@ -2212,6 +2424,7 @@ class VoiceTyperApp:
             self._silent_update_check = False
         if status not in ("downloaded", "code_applied"):
             self.settings.set_update_busy(False)
+            self.settings.set_update_progress(None)
 
         if status == "code_update":
             with self._update_plan_lock:
@@ -2232,21 +2445,21 @@ class VoiceTyperApp:
                 parts.append(f"{deleted_count} usuniętych")
             delta_desc = ", ".join(parts) or "aktualizacja kodu"
             self.settings.set_update_status(f"Dostępna szybka aktualizacja z main@{short_sha} ({delta_desc}, ~{kb} KB)")
-            self.settings.show()
-            self.settings.raise_()
-            self.settings.activateWindow()
+            if silent_check:
+                # Never interrupt user work with an unsolicited popup on startup.
+                return
+            self.open_settings()
+            self.settings.select_tab(4)
             if not getattr(sys, "frozen", False):
-                if not silent_check:
-                    QMessageBox.information(
-                        self.settings, "VoiceTyper",
-                        f"Na gałęzi main jest nowszy kod ({short_sha}, {delta_desc}, ~{kb} KB).\n"
-                        "W trybie deweloperskim uruchom `git pull`, aby zaktualizować lokalne pliki.",
-                    )
+                self.settings.set_banner(
+                    f"Nowszy kod na main ({short_sha}: {delta_desc}, ~{kb} KB). Uruchom git pull w trybie deweloperskim.",
+                    "info",
+                )
                 return
             if plan is None:
                 return
             answer = QMessageBox.question(
-                self.settings, "VoiceTyper",
+                self.settings, "Aktualizacja VoiceTyper",
                 f"Dostępna szybka aktualizacja kodu z main ({short_sha}: {delta_desc}, ~{kb} KB).\n"
                 "Pobrać zmienione pliki i uruchomić ponownie w kilka sekund?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -2255,23 +2468,27 @@ class VoiceTyperApp:
             if answer == QMessageBox.StandardButton.Yes:
                 self._update_download_in_progress = True
                 self.settings.set_update_busy(True, "Pobieranie plików z main…")
+                self.settings.set_update_progress(0, "Pobieranie plików z main…")
                 threading.Thread(target=self._download_code_update_worker, args=(plan,), daemon=True).start()
         elif status == "code_applied":
+            self.settings.set_update_progress(100, "Uruchamianie ponownie z nową wersją…")
             self.settings.set_update_busy(True, "Uruchamianie ponownie z nową wersją…")
             try:
                 schedule_app_restart(os.getpid(), Path(sys.executable))
                 self.quit()
             except Exception as exc:
+                LOGGER.error("Restart after code update failed: %s", exc)
+                self.settings.set_update_progress(None)
                 self.settings.set_update_busy(False, "Zaktualizowano — uruchom ponownie ręcznie")
-                QMessageBox.warning(
-                    self.settings, "VoiceTyper",
-                    f"Nowe pliki z main są gotowe, ale automatyczny restart nie wystartował: {exc}\n"
-                    "Uruchom ponownie VoiceTyper, aby użyć nowej wersji.",
+                self.settings.set_banner(
+                    f"Nowe pliki są gotowe, ale automatyczny restart nie wystartował: {exc}",
+                    "error",
                 )
         elif status == "code_error":
+            LOGGER.warning("Fast code update failed: %s", detail)
             self.settings.set_update_busy(False, "Szybka aktualizacja nie powiodła się")
             answer = QMessageBox.question(
-                self.settings, "VoiceTyper",
+                self.settings, "Aktualizacja VoiceTyper",
                 f"Szybka aktualizacja plików z main nie powiodła się:\n{detail}\n\n"
                 "Czy spróbować awaryjnej aktualizacji przez pełny instalator z wydania GitHub?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -2283,48 +2500,79 @@ class VoiceTyperApp:
             self.settings.set_update_available(False)
             self.settings.set_update_status("Wymagany pełny instalator (oczekiwanie na wydanie)")
             if not silent_check:
-                QMessageBox.information(
-                    self.settings, "VoiceTyper",
-                    f"{detail}\n\nPełny instalator w GitHub Releases nie jest jeszcze gotowy — spróbuj ponownie za kilka minut.",
+                self.settings.set_banner(
+                    f"{detail} Pełny instalator w GitHub Releases nie jest jeszcze gotowy.",
+                    "info",
                 )
         elif status == "update" and url:
+            meta: dict = {}
+            try:
+                loaded = json.loads(detail)
+                if isinstance(loaded, dict):
+                    meta = loaded
+            except Exception:
+                meta = {"digest": detail}
+            digest = str(meta.get("digest", "")).strip()
+            version_label = str(meta.get("version", "")).strip() or "nowa wersja"
+            notes = str(meta.get("notes", "")).strip()
+
             self.settings.set_update_available(True)
-            if not detail:
+            self.settings.set_update_status(f"Dostępna aktualizacja · {version_label}")
+            if not digest:
                 self.settings.set_update_status("Brak sumy kontrolnej aktualizacji")
                 if not silent_check:
-                    QMessageBox.warning(self.settings, "VoiceTyper", "To wydanie nie publikuje sumy SHA-256; pobieranie zostało zablokowane.")
+                    self.settings.set_banner(
+                        "To wydanie nie publikuje sumy SHA-256 — pobieranie zostało zablokowane ze względów bezpieczeństwa.",
+                        "error",
+                    )
                 return
-            self.settings.show()
-            self.settings.raise_()
-            self.settings.activateWindow()
+            if silent_check:
+                # Quietly highlight availability in Settings without stealing focus.
+                return
+            self.open_settings()
+            self.settings.select_tab(4)
             if not getattr(sys, "frozen", False):
                 try:
                     validate_release_url(url)
                 except ValueError as exc:
                     self.settings.set_update_status("Nieprawidłowy adres aktualizacji")
-                    QMessageBox.warning(self.settings, "VoiceTyper", str(exc))
+                    self.settings.set_banner(str(exc), "error")
                     return
-                QMessageBox.information(self.settings, "VoiceTyper", "Dostępna jest aktualizacja. Zainstaluj ją z pobranego instalatora.")
+                self.settings.set_banner(f"Dostępna aktualizacja ({version_label}). Otwieranie instalatora…", "info")
                 QDesktopServices.openUrl(QUrl(url))
                 return
-            answer = QMessageBox.question(self.settings, "VoiceTyper", "Dostępna jest pełna aktualizacja z wydania GitHub. Pobrać i zainstalować teraz?",
-                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                          QMessageBox.StandardButton.Yes)
+            prompt = f"Dostępna jest aktualizacja VoiceTyper ({version_label})."
+            if notes:
+                excerpt = notes[:500] + ("…" if len(notes) > 500 else "")
+                prompt += f"\n\nCo nowego:\n{excerpt}"
+            prompt += "\n\nPobrać i uruchomić instalator teraz?"
+            answer = QMessageBox.question(
+                self.settings,
+                "Aktualizacja VoiceTyper",
+                prompt,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
             if answer == QMessageBox.StandardButton.Yes:
                 self._update_download_in_progress = True
                 self.settings.set_update_busy(True, "Pobieranie instalatora…")
-                threading.Thread(target=self._download_update_worker, args=(url, detail), daemon=True).start()
+                self.settings.set_update_progress(0, "Pobieranie instalatora…")
+                threading.Thread(target=self._download_update_worker, args=(url, digest), daemon=True).start()
         elif status == "downloaded":
+            self.settings.set_update_progress(100, "Uruchamianie instalatora…")
             self.settings.set_update_busy(True, "Instalowanie aktualizacji…")
             try:
                 schedule_installer_after_exit(Path(url), os.getpid(), Path(sys.executable))
                 self.quit()
             except Exception as exc:
+                LOGGER.error("Installer handoff failed: %s", exc)
+                self.settings.set_update_progress(None)
                 self.settings.set_update_busy(False, "Nie udało się uruchomić instalatora")
-                QMessageBox.warning(self.settings, "VoiceTyper", f"Aktualizacja pobrana, ale instalacja nie wystartowała: {exc}")
+                self.settings.set_banner(f"Aktualizacja pobrana, ale instalacja nie wystartowała: {exc}", "error")
         elif status == "download_error":
+            LOGGER.warning("Update download failed: %s", detail)
             self.settings.set_update_busy(False, "Pobieranie nie powiodło się")
-            QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się pobrać aktualizacji: {detail}")
+            self.settings.set_banner(f"Nie udało się pobrać aktualizacji: {detail}", "error")
         elif status == "current":
             self.settings.set_update_available(False)
             self.settings.set_update_status(f"Aktualna · {self._version_summary()}")
@@ -2332,16 +2580,16 @@ class VoiceTyperApp:
                 message = (
                     "Wszystkie pliki aplikacji są zgodne z najnowszą wersją na main."
                     if detail == "main"
-                    else "Brak nowszej wersji w wybranym kanale."
+                    else "Masz już najnowszą dostępną wersję VoiceTyper."
                 )
-                QMessageBox.information(self.settings, "VoiceTyper", message)
+                self.settings.set_banner(message, "success")
         else:
-            self.settings.set_update_status("Błąd sprawdzania aktualizacji")
+            self.settings.set_update_status("Nie udało się sprawdzić aktualizacji")
             if not silent_check:
-                QMessageBox.warning(self.settings, "VoiceTyper", f"Nie udało się sprawdzić aktualizacji: {detail}")
+                self.settings.set_banner(detail or "Nie udało się sprawdzić aktualizacji.", "error")
 
     def _update_progress(self, percent):
-        self.settings.set_update_status(f"Pobieranie aktualizacji · {percent}%")
+        self.settings.set_update_progress(percent, f"Pobieranie aktualizacji · {percent}%")
 
     def _download_code_update_worker(self, plan: CodeSyncPlan):
         try:
@@ -2352,7 +2600,7 @@ class VoiceTyperApp:
             apply_code_update(plan, self._updates_dir(), self._build_number(), progress=on_progress)
             self.signals.update_check.emit(plan.commit_sha, "code_applied", "")
         except Exception as exc:
-            self.signals.update_check.emit("", "code_error", str(exc))
+            self.signals.update_check.emit("", "code_error", format_update_error(exc))
 
     def _download_update_worker(self, url, digest):
         try:
@@ -2362,7 +2610,7 @@ class VoiceTyperApp:
             installer = download_installer(url, digest, root / "VoiceTyper-Setup.exe", self.signals.update_progress.emit)
             self.signals.update_check.emit(str(installer), "downloaded", "")
         except Exception as exc:
-            self.signals.update_check.emit("", "download_error", str(exc))
+            self.signals.update_check.emit("", "download_error", format_update_error(exc))
 
     def _reset_settings(self):
         answer = QMessageBox.question(self.settings, "VoiceTyper", "Przywrócić ustawienia domyślne?",
@@ -2377,30 +2625,37 @@ class VoiceTyperApp:
         self._unload_preview_engine()
         self.store.reset(preserve_keys=("history", "model"))
         self.settings.load_settings(self.store.data)
+        self._apply_theme(str(self.store.get("theme", "system")))
         self.hotkeys.set_hotkey(self.store.get("hotkey", "f9"))
         self.hotkeys.set_edit_hotkey(self.store.get("ai_edit_hotkey", "f10"))
+        self._refresh_tray_icons()
         self._refresh_recent_tray_menu()
         if self.engine.model_name != DEFAULTS["model"]:
             self._switch_model(DEFAULTS["model"])
         elif self.store.get("model") != DEFAULTS["model"]:
             self.store.set("model", DEFAULTS["model"])
             self.settings.load_settings(self.store.data)
+        self.settings.set_banner("Przywrócono ustawienia domyślne.", "info")
 
     def _show_error(self, message: str):
         # Never clobber self.state here: errors raised while busy (e.g. trying to
         # switch models during recording) must not corrupt the active state machine.
+        LOGGER.warning("Application notice: %s", message)
+        if hasattr(self, "settings") and self.settings.isVisible():
+            self.settings.set_banner(message, "error")
         self.pill.set_preview_text("Błąd")
         self.pill.set_state("error")
         self.pill.reveal()
         self._hide_timer.start(1700)
         self._tray.setToolTip(f"VoiceTyper · {message}")
-        QTimer.singleShot(3500, lambda: self._tray.setToolTip("VoiceTyper · dyktowanie"))
+        QTimer.singleShot(3500, lambda: self._tray.setToolTip("VoiceTyper · gotowy do dyktowania"))
 
     def quit(self):
         self._hide_timer.stop()
         self._undo_timer.stop()
         self._partial_timer.stop()
         self._benchmark_record_timer.stop()
+        self._theme_watch_timer.stop()
         self._benchmark_cancel.set()
         self.ducker.restore()
         self._recording_generation += 1
@@ -2435,5 +2690,6 @@ class VoiceTyperApp:
         self.hotkeys.stop()
         self._tray.hide()
         self.pill.hide()
+        self.settings.prepare_for_quit()
         self.settings.close()
         self.app.quit()

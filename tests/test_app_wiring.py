@@ -101,6 +101,71 @@ class AppSignalWiringTests(unittest.TestCase):
         self.assertIn("def _on_live_polish_ready(", source)
         self.assertIn("def _reset_stats(", source)
         self.assertIn("def _refresh_recent_tray_menu(", source)
+        self.assertIn("def _apply_theme(", source)
+        self.assertIn("def _sync_system_theme(", source)
+        self.assertIn("def _save_window_geometry(", source)
+        self.assertIn("def _open_log_file(", source)
+        self.assertIn("def _open_log_folder(", source)
+        self.assertIn("def _tray_toggle_dictation(", source)
+        self.assertIn("def _tray_check_updates(", source)
+
+    def test_pyinstaller_spec_embeds_icon_and_disables_console(self):
+        spec = (ROOT / "VoiceTyper.spec").read_text(encoding="utf-8")
+        self.assertIn("console=False", spec)
+        self.assertIn('assets" / "voicetyper.ico', spec)
+        self.assertIn("datas.append((str(app_ico),", spec)
+
+    def test_no_todo_or_placeholder_markers_in_package(self):
+        for py_file in sorted((ROOT / "voicetyper").rglob("*.py")):
+            text = py_file.read_text(encoding="utf-8")
+            self.assertNotIn("TODO", text, f"Found TODO placeholder in {py_file}")
+            self.assertNotIn("FIXME", text, f"Found FIXME placeholder in {py_file}")
+            self.assertNotIn("NotImplementedError", text, f"Found NotImplementedError stub in {py_file}")
+
+    def test_all_ui_window_and_dialog_attributes_called_by_app_exist(self):
+        ui_tree = ast.parse(UI_PATH.read_text(encoding="utf-8"))
+        app_tree = ast.parse(APP_PATH.read_text(encoding="utf-8"))
+        main_tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+        qt_common = {
+            "show", "hide", "close", "raise_", "activateWindow", "isVisible",
+            "isMinimized", "isActiveWindow", "windowState", "setWindowState",
+            "winId", "reject", "rejected", "finished", "width", "height",
+        }
+
+        def class_members(class_name: str) -> set[str]:
+            cls = next(n for n in ui_tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+            names: set[str] = set()
+            for node in cls.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    names.add(node.name)
+                elif isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            names.add(target.id)
+            for node in ast.walk(cls):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+                            names.add(target.attr)
+            return names
+
+        for attr_name, cls_name in (
+            ("settings", "SettingsWindow"),
+            ("pill", "Pill"),
+            ("_benchmark_dialog", "ModelBenchmarkDialog"),
+            ("_pending_dialog", "PreviewDialog"),
+        ):
+            members = class_members(cls_name) | qt_common
+            used: set[str] = set()
+            for tree in (app_tree, main_tree):
+                for node in ast.walk(tree):
+                    if (
+                        isinstance(node, ast.Attribute)
+                        and isinstance(node.value, ast.Attribute)
+                        and node.value.attr == attr_name
+                    ):
+                        used.add(node.attr)
+            self.assertEqual(used - members, set(), f"Missing members on {cls_name}: {sorted(used - members)}")
 
 
 if __name__ == "__main__":

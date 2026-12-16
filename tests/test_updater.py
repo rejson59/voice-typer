@@ -13,7 +13,10 @@ from voicetyper.updater import (
     _build_handoff_script,
     _build_restart_script,
     download_installer,
+    fetch_manifest_update,
     fetch_releases,
+    format_update_error,
+    parse_semver,
     select_latest_release,
     validate_release_url,
 )
@@ -185,6 +188,74 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("$target=4321;", script)
         self.assertIn("Start-Process -FilePath", script)
         self.assertNotIn("VoiceTyper-Setup.exe", script)
+
+    def test_parse_semver_and_format_update_error(self):
+        self.assertEqual(parse_semver("1.2.3"), (1, 2, 3))
+        self.assertEqual(parse_semver("v2.10.4-rc1"), (2, 10, 4))
+        self.assertGreater(parse_semver("1.10.0"), parse_semver("1.2.9"))
+
+        rate_limit = urllib.error.HTTPError("https://api.github.com/...", 429, "Too Many Requests", {}, io.BytesIO(b""))
+        self.assertIn("limit", format_update_error(rate_limit).lower())
+
+        not_found = urllib.error.HTTPError("https://example.com/manifest.json", 404, "Not Found", {}, io.BytesIO(b""))
+        self.assertIn("404", format_update_error(not_found))
+
+        offline = urllib.error.URLError("Name or service not known")
+        self.assertIn("połączenia", format_update_error(offline).lower())
+
+        timed_out = TimeoutError("timed out")
+        self.assertIn("czas", format_update_error(timed_out).lower())
+
+    def test_select_latest_release_extracts_changelog_notes(self):
+        releases = [
+            {
+                "tag_name": "voicetyper-windows-70",
+                "draft": False,
+                "prerelease": False,
+                "body": "- Dark mode\n- Faster live typing",
+                "assets": [{
+                    "name": "VoiceTyper-Setup.exe",
+                    "browser_download_url": "https://github.com/rejson59/voice-typer/releases/download/voicetyper-windows-70/VoiceTyper-Setup.exe",
+                    "digest": "sha256:" + "a" * 64,
+                }],
+            },
+        ]
+        chosen = select_latest_release(releases, current_build=60, include_prerelease=False)
+        self.assertIsNotNone(chosen)
+        self.assertIn("Dark mode", chosen["notes"])
+
+    def test_fetch_manifest_update_detects_newer_version_and_validates_https(self):
+        manifest = json.dumps({
+            "version": "1.2.0",
+            "build": 75,
+            "url": "https://github.com/rejson59/voice-typer/releases/download/voicetyper-windows-75/VoiceTyper-Setup.exe",
+            "sha256": "e" * 64,
+            "notes": "Nowy minimalistyczny interfejs i tryb ciemny.",
+        }).encode("utf-8")
+
+        with patch("urllib.request.urlopen", return_value=FakeResponse(manifest, url="https://updates.example.com/latest.json")):
+            candidate = fetch_manifest_update(
+                "https://updates.example.com/latest.json",
+                current_version="1.0.0",
+                current_build=60,
+            )
+            self.assertIsNotNone(candidate)
+            self.assertEqual(candidate["version"], "1.2.0")
+            self.assertEqual(candidate["digest"], "sha256:" + "e" * 64)
+            self.assertIn("tryb ciemny", candidate["notes"])
+
+        # Already up to date -> returns None
+        with patch("urllib.request.urlopen", return_value=FakeResponse(manifest, url="https://updates.example.com/latest.json")):
+            self.assertIsNone(
+                fetch_manifest_update(
+                    "https://updates.example.com/latest.json",
+                    current_version="1.2.0",
+                    current_build=75,
+                )
+            )
+
+        with self.assertRaises(ValueError):
+            fetch_manifest_update("http://insecure.example.com/latest.json", current_version="1.0.0")
 
 
 if __name__ == "__main__":

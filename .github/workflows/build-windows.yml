@@ -179,7 +179,28 @@ jobs:
             $installedExe = Join-Path $env:LOCALAPPDATA "VoiceTyper\VoiceTyper.exe"
           }
           if (-not (Test-Path $installedExe)) { throw "Installed executable is missing." }
-          $app = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test" -PassThru
+          $shell = New-Object -ComObject WScript.Shell
+          $lnk = $shell.CreateShortcut($shortcut)
+          if ($lnk.TargetPath -ne $installedExe) {
+            throw "Start menu shortcut target '$($lnk.TargetPath)' does not match '$installedExe'."
+          }
+          if ([string]::IsNullOrWhiteSpace($lnk.IconLocation)) {
+            throw "Start menu shortcut does not define an icon location."
+          }
+          $bundledIcoCandidates = @(
+            (Join-Path (Split-Path $installedExe -Parent) "_internal\assets\voicetyper.ico"),
+            (Join-Path (Split-Path $installedExe -Parent) "assets\voicetyper.ico")
+          )
+          $bundledIco = $bundledIcoCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $bundledIco) {
+            throw "Bundled voicetyper.ico asset is missing from the installed bundle."
+          }
+          .\.build-venv\Scripts\python.exe -c "import sys; from PIL import Image; img = Image.open(sys.argv[1]); sizes = set(img.ico.sizes()); expected = {(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)}; assert expected.issubset(sizes), f'Missing ICO sizes: {expected - sizes}'" "$bundledIco"
+          if ($LASTEXITCODE -ne 0) { throw "Installed voicetyper.ico does not contain all required multi-size frames." }
+          $appLog = Join-Path $env:LOCALAPPDATA "VoiceTyper\logs\voicetyper.log"
+          Remove-Item $appLog -Force -ErrorAction SilentlyContinue
+          # Launch from an unrelated working directory to prove CWD-independent resource resolution.
+          $app = Start-Process -FilePath $installedExe -WorkingDirectory $env:RUNNER_TEMP -ArgumentList "--smoke-test" -PassThru
           if (-not $app.WaitForExit(45000)) {
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Write-Host "::error::App launch smoke test timed out."
@@ -189,6 +210,14 @@ jobs:
           if ($app.ExitCode -ne 0) {
             Write-Host "::error::App launch smoke test failed with exit code $($app.ExitCode)."
             throw "App launch smoke test failed: $($app.ExitCode)"
+          }
+          if (-not (Test-Path $appLog)) {
+            throw "Rotating application log file was not created at $appLog"
+          }
+          $logText = Get-Content $appLog -Raw
+          if ($logText -match "\|\s*(ERROR|CRITICAL)\s*\||Traceback") {
+            Write-Host $logText
+            throw "Application log recorded errors during clean smoke launch."
           }
           $mutexTest = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-single-instance" -Wait -PassThru
           if ($mutexTest.ExitCode -ne 0) {

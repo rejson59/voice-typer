@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .stats import empty_stats, record_dictation_stats, sanitize_stats
+from .window_chrome import sanitize_window_geometry
 
 DEFAULTS: dict[str, Any] = {
     "hotkey": "f9", "ai_edit_hotkey": "f10", "mode": "push_to_talk", "language": "pl",
@@ -27,6 +28,13 @@ DEFAULTS: dict[str, Any] = {
     "stats": empty_stats(),
     "mic_gain": 1.0, "noise_gate": 0.002, "pill_preview": False, "pill_duration": 1.1,
     "onboarded": False, "release_channel": "preview", "fast_code_updates": True,
+    "theme": "system",
+    "close_to_tray": True,
+    "minimize_to_tray": False,
+    "start_minimized": True,
+    "auto_check_updates": True,
+    "update_source_url": "",
+    "window_geometry": None,
 }
 
 
@@ -117,6 +125,7 @@ class SettingsStore:
                 "large-v3-turbo", "groq-turbo", "deepgram-nova3",
             ),
             "release_channel": ("stable", "preview"),
+            "theme": ("system", "dark", "light"),
         }
         for key, choices in valid.items():
             if self.data.get(key) not in choices:
@@ -128,14 +137,25 @@ class SettingsStore:
         for secret_key in ("groq_api_key", "deepgram_api_key"):
             if not isinstance(self.data.get(secret_key), str):
                 self.data[secret_key] = ""
+        source_url = self.data.get("update_source_url")
+        if not isinstance(source_url, str):
+            self.data["update_source_url"] = ""
+        else:
+            cleaned_url = source_url.strip()
+            if cleaned_url and not cleaned_url.lower().startswith("https://"):
+                self.data["update_source_url"] = ""
+            else:
+                self.data["update_source_url"] = cleaned_url
         for key in (
             "autostart", "history_enabled", "encrypt_history", "preview_before_paste",
             "live_preview", "streaming_chunks", "live_insert", "gboard_live_typing",
             "ai_polish", "sound_cues", "duck_audio", "voice_commands", "voice_send_command",
             "auto_stop_silence", "pill_preview", "onboarded", "fast_code_updates",
+            "close_to_tray", "minimize_to_tray", "start_minimized", "auto_check_updates",
         ):
             if not isinstance(self.data.get(key), bool):
                 self.data[key] = DEFAULTS[key]
+        self.data["window_geometry"] = sanitize_window_geometry(self.data.get("window_geometry"))
         if self.data.get("microphone") is not None and not isinstance(self.data.get("microphone"), str):
             self.data["microphone"] = None
         for key in ("dictionary", "replacements", "profiles"):
