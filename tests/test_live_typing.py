@@ -203,6 +203,39 @@ class RealtimeLiveSessionTests(unittest.TestCase):
         session.cancel()
         session._worker.join(timeout=2.0)
 
+    def test_local_agreement_stabilizer_and_boundary_overlap_dedup(self):
+        from voicetyper.live_typing import (
+            LocalAgreementStabilizer,
+            deduplicate_boundary_overlap,
+        )
+
+        stab = LocalAgreementStabilizer()
+        # Pass 1 -> shows words immediately.
+        self.assertEqual(stab.stabilize(0, "Ala ma"), "Ala ma")
+        # Pass 2 agrees on "Ala ma" -> locks prefix and appends new tail words.
+        self.assertEqual(stab.stabilize(0, "Ala ma kota"), "Ala ma kota")
+        # Pass 3: transient ASR jitter tries to flip "Ala" -> "Ola", locked prefix prevents flicker!
+        self.assertEqual(stab.stabilize(0, "Ola ma kota i psa"), "Ala ma kota i psa")
+        # Pass 4: transient short decode cannot shrink locked prefix.
+        self.assertEqual(stab.stabilize(0, "Ala"), "Ala ma")
+        # Switching segment resets stabilizer cleanly.
+        self.assertEqual(stab.stabilize(1, "Nowe zdanie"), "Nowe zdanie")
+        stab.reset()
+
+        # Boundary overlap deduplication removes 1-3 repeated words across window boundary.
+        self.assertEqual(
+            deduplicate_boundary_overlap("Wczoraj poszliśmy do sklepu", "do sklepu kupić chleb."),
+            "kupić chleb.",
+        )
+        self.assertEqual(
+            deduplicate_boundary_overlap("Dzisiaj jest super,", "super dzień na spacer."),
+            "dzień na spacer.",
+        )
+        self.assertEqual(
+            deduplicate_boundary_overlap("Całkiem inne zdanie", "Nowy początek"),
+            "Nowy początek",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

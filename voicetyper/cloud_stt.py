@@ -13,6 +13,7 @@ import numpy as np
 
 GROQ_TRANSCRIPTION_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_MODEL_NAME = "whisper-large-v3-turbo"
+DEEPGRAM_LISTEN_URL = "https://api.deepgram.com/v1/listen"
 USER_AGENT = "VoiceTyper"
 
 
@@ -104,3 +105,53 @@ def transcribe_groq(
     if not isinstance(payload, dict):
         return ""
     return str(payload.get("text") or "").strip()
+
+
+def transcribe_deepgram_http(
+    samples: np.ndarray,
+    api_key: str,
+    *,
+    language: str | None = "pl",
+    sample_rate: int = 16000,
+    timeout: float = 12.0,
+) -> str:
+    """Fallback single-shot HTTPS transcription for Deepgram Nova-3 (used when WS streaming is off)."""
+    key = (api_key or "").strip()
+    if not key:
+        raise ValueError("Brak klucza Deepgram API. Wklej klucz z console.deepgram.com w Ustawieniach.")
+    params = {
+        "model": "nova-3",
+        "punctuate": "true",
+        "smart_format": "true",
+        "language": language if (language and language != "auto") else "multi",
+    }
+    url = f"{DEEPGRAM_LISTEN_URL}?{urllib.parse.urlencode(params)}"
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname != "api.deepgram.com":
+        raise ValueError("Nieprawidłowy adres usługi Deepgram.")
+    wav_bytes = encode_wav_pcm16(samples, sample_rate=sample_rate)
+    request = urllib.request.Request(
+        url,
+        data=wav_bytes,
+        headers={
+            "Authorization": f"Token {key}",
+            "Content-Type": "audio/wav",
+            "User-Agent": USER_AGENT,
+        },
+        method="POST",
+    )
+    try:
+        with cloud_urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise RuntimeError(f"Nieprawidłowy klucz Deepgram API (HTTP {exc.code}).") from exc
+        if exc.code == 429:
+            raise RuntimeError("Przekroczono limit zapytań Deepgram API (HTTP 429).") from exc
+        raise RuntimeError(f"Błąd Deepgram API (HTTP {exc.code}).") from exc
+    try:
+        return str(
+            payload["results"]["channels"][0]["alternatives"][0]["transcript"]
+        ).strip()
+    except (KeyError, IndexError, TypeError):
+        return ""

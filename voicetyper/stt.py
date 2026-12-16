@@ -12,6 +12,7 @@ import numpy as np
 PARAKEET_MODEL_ID = "parakeet-v3"
 PARAKEET_ONNX_NAME = "nemo-parakeet-tdt-0.6b-v3"
 GROQ_MODEL_ID = "groq-turbo"
+DEEPGRAM_MODEL_ID = "deepgram-nova3"
 SAMPLE_RATE = 16000
 _PARAKEET_MAX_WINDOW_SAMPLES = SAMPLE_RATE * 20
 _PARAKEET_SPLIT_THRESHOLD_SAMPLES = SAMPLE_RATE * 22
@@ -119,9 +120,11 @@ class SpeechEngine:
             self._engine_kind = "onnx_asr"
         elif model_name == GROQ_MODEL_ID:
             self._engine_kind = "groq_cloud"
+        elif model_name == DEEPGRAM_MODEL_ID:
+            self._engine_kind = "deepgram_ws"
         else:
             self._engine_kind = "whisper"
-        self._device = "cloud" if self._engine_kind == "groq_cloud" else "cpu"
+        self._device = "cloud" if self._engine_kind in ("groq_cloud", "deepgram_ws") else "cpu"
         self._lock = threading.RLock()
         self._error: Exception | None = None
 
@@ -136,16 +139,22 @@ class SpeechEngine:
     @property
     def is_fast_linear_encoder(self) -> bool:
         """True for engines whose compute scales linearly with audio length (no 30 s padding)."""
-        return self._engine_kind in ("onnx_asr", "groq_cloud")
+        return self._engine_kind in ("onnx_asr", "groq_cloud", "deepgram_ws")
 
     @property
     def is_cloud(self) -> bool:
-        return self._engine_kind == "groq_cloud"
+        return self._engine_kind in ("groq_cloud", "deepgram_ws")
+
+    @property
+    def is_streaming_websocket(self) -> bool:
+        return self._engine_kind == "deepgram_ws"
 
     @property
     def backend_label(self) -> str:
         if self._engine_kind == "groq_cloud":
             return "Chmura · Groq LPU (~0,15 s)"
+        if self._engine_kind == "deepgram_ws":
+            return "Chmura · Deepgram Nova-3 WebSocket (~0,15 s)"
         if self._device == "cuda":
             return "GPU · CUDA"
         if self._device == "dml":
@@ -156,10 +165,17 @@ class SpeechEngine:
 
     def _load_groq(self) -> None:
         if not self.api_key:
-            raise ValueError("Brak klucza Groq API. Wklej bezpłatny klucz w Ustawieniach → Głos i model.")
+            raise ValueError("Brak klucza Groq API. Wklej bezpłatny klucz w Ustawieniach → Model mowy.")
         self._model = "groq"
         self._device = "cloud"
         self._engine_kind = "groq_cloud"
+
+    def _load_deepgram(self) -> None:
+        if not self.api_key:
+            raise ValueError("Brak klucza Deepgram API. Wklej klucz z console.deepgram.com w Ustawieniach.")
+        self._model = "deepgram"
+        self._device = "cloud"
+        self._engine_kind = "deepgram_ws"
 
     def _load_parakeet(self) -> None:
         import onnx_asr
@@ -251,6 +267,8 @@ class SpeechEngine:
                     self._load_parakeet()
                 elif self.model_name == GROQ_MODEL_ID:
                     self._load_groq()
+                elif self.model_name == DEEPGRAM_MODEL_ID:
+                    self._load_deepgram()
                 else:
                     self._load_whisper()
                 self._error = None
@@ -261,7 +279,7 @@ class SpeechEngine:
     def warmup(self) -> None:
         """Run a tiny dummy decode after loading so the first real dictation has zero JIT lag."""
         with self._lock:
-            if self._model is None or self._engine_kind == "groq_cloud":
+            if self._model is None or self.is_cloud:
                 return
             try:
                 sample = np.full(int(SAMPLE_RATE * 0.35), 0.0005, dtype=np.float32)
@@ -303,6 +321,16 @@ class SpeechEngine:
             self.api_key,
             language=language,
             prompt=prompt,
+            sample_rate=SAMPLE_RATE,
+        )
+
+    def _transcribe_deepgram(self, samples: np.ndarray, language: str | None) -> str:
+        from .cloud_stt import transcribe_deepgram_http
+
+        return transcribe_deepgram_http(
+            samples,
+            self.api_key,
+            language=language,
             sample_rate=SAMPLE_RATE,
         )
 
@@ -367,4 +395,6 @@ class SpeechEngine:
                 return self._transcribe_parakeet(samples)
             if self._engine_kind == "groq_cloud":
                 return self._transcribe_groq(samples, language, context_terms)
+            if self._engine_kind == "deepgram_ws":
+                return self._transcribe_deepgram(samples, language)
             return self._transcribe_whisper(audio, language, vad_filter, context_terms)

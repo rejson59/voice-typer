@@ -119,6 +119,20 @@ class SpeechEngineTests(unittest.TestCase):
         self.assertTrue(groq_ready.ready)
         self.assertIn("Groq", groq_ready.backend_label)
 
+        from voicetyper.stt import DEEPGRAM_MODEL_ID
+
+        dg = SpeechEngine(DEEPGRAM_MODEL_ID)
+        self.assertTrue(dg.is_cloud)
+        self.assertTrue(dg.is_streaming_websocket)
+        self.assertTrue(dg.is_fast_linear_encoder)
+        with self.assertRaises(ValueError):
+            dg.load()
+
+        dg_ready = SpeechEngine(DEEPGRAM_MODEL_ID, api_key="dg_demo")
+        dg_ready.load()
+        self.assertTrue(dg_ready.ready)
+        self.assertIn("Deepgram", dg_ready.backend_label)
+
 
 if __name__ == "__main__":
     unittest.main()

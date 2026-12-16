@@ -32,7 +32,9 @@ from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
 
 from . import __version__
+from .ai_polish import detect_app_category, polish_transcript_groq, rewrite_selection_groq
 from .audio import AudioCapture
+from .audio_fx import AudioDucker, play_cue
 from .clipboard import ClipboardPaster
 from .code_sync import (
     CodeSyncPlan,
@@ -47,8 +49,10 @@ from .code_sync import (
 )
 from .config import DEFAULTS, SettingsStore, app_directory, resolve_capture_options
 from .benchmark import word_error_rate
+from .deepgram_stream import DeepgramLiveSession
 from .hotkeys import GlobalHotkey
 from .live_typing import (
+    LocalAgreementStabilizer,
     RealtimeLiveSession,
     UnicodeTyper,
     compute_live_diff,
@@ -61,7 +65,8 @@ from .streaming import (
     format_incremental_paste,
     join_chunk_transcripts,
 )
-from .stt import GROQ_MODEL_ID, PARAKEET_MODEL_ID, SpeechEngine
+from .stt import DEEPGRAM_MODEL_ID, GROQ_MODEL_ID, PARAKEET_MODEL_ID, SpeechEngine
+from .voice_commands import apply_voice_commands
 from .targeting import (
     focused_caret_bounds,
     focused_text_bounds,
@@ -82,14 +87,19 @@ from .updater import (
 class Signals(QObject):
     key_pressed = Signal()
     key_released = Signal()
+    edit_key_pressed = Signal()
+    edit_key_released = Signal()
     escape = Signal()
     key_captured = Signal(str)
+    edit_key_captured = Signal(str)
     key_capture_cancelled = Signal()
     show_settings = Signal()
     level = Signal(float)
     model_ready = Signal(int, bool, str)
     model_switched = Signal(int, object, str, str)
     transcript = Signal(str, str)
+    ai_edit_ready = Signal(int, str, str)
+    live_polish_ready = Signal(int, str, int, bool, bool, int)
     partial_text = Signal(int, str)
     stream_chunk = Signal(int, int, str)
     stream_finished = Signal(int, str)
@@ -113,7 +123,10 @@ class _NoopHotkeys:
     def set_hotkey(self, _hotkey):
         pass
 
-    def capture_next(self):
+    def set_edit_hotkey(self, _hotkey):
+        pass
+
+    def capture_next(self, _target: str = "hotkey"):
         pass
 
     def cancel_capture(self):
@@ -129,21 +142,28 @@ class VoiceTyperApp:
         self.smoke_test = smoke_test
         self.store = SettingsStore()
         self.signals = Signals()
+        initial_model = self.store.get("model", "tiny")
         self.engine = SpeechEngine(
-            self.store.get("model", "tiny"),
-            api_key=self.store.get("groq_api_key", ""),
+            initial_model,
+            api_key=self._api_key_for_model(initial_model),
         )
         self.preview_engine: SpeechEngine | None = None
         self.audio: AudioCapture | None = None
         self.test_audio: AudioCapture | None = None
         self.paster = ClipboardPaster()
         self.typer = UnicodeTyper()
+        self.ducker = AudioDucker()
         self.state = "idle"
         self._target_hwnd: int | None = None
         self._last_app_key = ""
         self._last_app_name = ""
+        self._capture_app_category = "default"
+        self._recording_mode = "dictate"  # "dictate" or "ai_edit"
+        self._ai_edit_selection = ""
         self._last_paste_hwnd: int | None = None
         self._last_paste_at = 0.0
+        self._last_dictated_text = ""
+        self._pending_press_enter = False
         self._pending_dialog: PreviewDialog | None = None
         self._transcript_handled = False
         self._model_loading = False
@@ -152,7 +172,8 @@ class VoiceTyperApp:
         self._partial_busy = threading.Lock()
         self._chunker: SpeechChunker | None = None
         self._stream_transcriber: StreamingTranscriber | None = None
-        self._live_session: RealtimeLiveSession | None = None
+        self._live_session: RealtimeLiveSession | DeepgramLiveSession | None = None
+        self._live_stabilizer = LocalAgreementStabilizer()
         self._stream_raw_pieces: list[str] = []
         self._capture_live_insert = False
         self._capture_gboard_live = False
@@ -184,6 +205,7 @@ class VoiceTyperApp:
         open_action = QAction("⚙  Ustawienia", self._menu)
         open_action.triggered.connect(self.open_settings)
         self._menu.addAction(open_action)
+        self._recent_menu = self._menu.addMenu("◷  Ostatnie dyktowania")
         undo_action = QAction("↶  Cofnij ostatnie wklejenie", self._menu)
         undo_action.triggered.connect(self._undo_last_paste)
         self._menu.addAction(undo_action)
@@ -191,6 +213,7 @@ class VoiceTyperApp:
         quit_action = QAction("⏻  Zamknij", self._menu)
         quit_action.triggered.connect(self.quit)
         self._menu.addAction(quit_action)
+        self._refresh_recent_tray_menu()
         self._tray.setContextMenu(self._menu)
         self._tray.activated.connect(self._tray_activated)
         self._tray.show()
@@ -214,12 +237,15 @@ class VoiceTyperApp:
         devices = [] if self.smoke_test else self._devices()
         self.settings = SettingsWindow(self.store.data, self.store.get("history", []), devices)
         self.settings.hotkey_requested.connect(self._start_hotkey_capture)
+        self.settings.edit_hotkey_requested.connect(self._start_edit_hotkey_capture)
+        self.settings.edit_hotkey_clear_requested.connect(self._clear_edit_hotkey)
         self.settings.setting_changed.connect(self._set_setting)
         self.settings.microphone_test_requested.connect(self._toggle_microphone_test)
         self.settings.refresh_devices_requested.connect(self._refresh_devices)
         self.settings.copy_requested.connect(self._copy_history)
         self.settings.delete_history_requested.connect(self._delete_history)
         self.settings.clear_history_requested.connect(self._clear_history)
+        self.settings.reset_stats_requested.connect(self._reset_stats)
         self.settings.undo_requested.connect(self._undo_last_paste)
         self.settings.dictionary_added.connect(self._add_dictionary_entry)
         self.settings.dictionary_removed.connect(self._remove_dictionary_entry)
@@ -235,14 +261,19 @@ class VoiceTyperApp:
 
         self.signals.key_pressed.connect(self._hotkey_pressed, Qt.ConnectionType.QueuedConnection)
         self.signals.key_released.connect(self._hotkey_released, Qt.ConnectionType.QueuedConnection)
+        self.signals.edit_key_pressed.connect(self._edit_hotkey_pressed, Qt.ConnectionType.QueuedConnection)
+        self.signals.edit_key_released.connect(self._edit_hotkey_released, Qt.ConnectionType.QueuedConnection)
         self.signals.escape.connect(self._escape, Qt.ConnectionType.QueuedConnection)
         self.signals.key_captured.connect(self._hotkey_captured, Qt.ConnectionType.QueuedConnection)
+        self.signals.edit_key_captured.connect(self._edit_hotkey_captured, Qt.ConnectionType.QueuedConnection)
         self.signals.key_capture_cancelled.connect(self._hotkey_capture_cancelled, Qt.ConnectionType.QueuedConnection)
         self.signals.show_settings.connect(self.open_settings, Qt.ConnectionType.QueuedConnection)
         self.signals.level.connect(self._set_live_level, Qt.ConnectionType.QueuedConnection)
         self.signals.model_ready.connect(self._model_loaded, Qt.ConnectionType.QueuedConnection)
         self.signals.model_switched.connect(self._model_switched, Qt.ConnectionType.QueuedConnection)
         self.signals.transcript.connect(self._transcript_ready, Qt.ConnectionType.QueuedConnection)
+        self.signals.ai_edit_ready.connect(self._ai_edit_ready, Qt.ConnectionType.QueuedConnection)
+        self.signals.live_polish_ready.connect(self._on_live_polish_ready, Qt.ConnectionType.QueuedConnection)
         self.signals.partial_text.connect(self._show_partial_preview, Qt.ConnectionType.QueuedConnection)
         self.signals.stream_chunk.connect(self._on_stream_chunk, Qt.ConnectionType.QueuedConnection)
         self.signals.stream_finished.connect(self._on_stream_finished, Qt.ConnectionType.QueuedConnection)
@@ -265,6 +296,10 @@ class VoiceTyperApp:
             self.signals.escape.emit,
             self.signals.key_captured.emit,
             self.signals.key_capture_cancelled.emit,
+            edit_hotkey=self.store.get("ai_edit_hotkey", "f10"),
+            edit_pressed=self.signals.edit_key_pressed.emit,
+            edit_released=self.signals.edit_key_released.emit,
+            edit_captured=self.signals.edit_key_captured.emit,
         )
         if not self.smoke_test:
             self._warm_model()
@@ -286,6 +321,55 @@ class VoiceTyperApp:
             return AudioCapture.input_devices()
         except Exception:
             return []
+
+    def _api_key_for_model(self, model_name: str) -> str:
+        if model_name == GROQ_MODEL_ID:
+            return str(self.store.get("groq_api_key", "")).strip()
+        if model_name == DEEPGRAM_MODEL_ID:
+            return str(self.store.get("deepgram_api_key", "")).strip()
+        return ""
+
+    def _play_cue(self, kind: str) -> None:
+        if self.store.get("sound_cues", True):
+            play_cue(kind)
+
+    def _duck_audio_async(self) -> None:
+        if self.store.get("duck_audio", False):
+            threading.Thread(target=self.ducker.duck, name="VoiceTyper-duck", daemon=True).start()
+
+    def _restore_audio_async(self) -> None:
+        threading.Thread(target=self.ducker.restore, name="VoiceTyper-unduck", daemon=True).start()
+
+    def _refresh_recent_tray_menu(self) -> None:
+        if not hasattr(self, "_recent_menu"):
+            return
+        self._recent_menu.clear()
+        rows = self.store.get("history", [])[:5]
+        if not rows:
+            empty = QAction("Brak ostatnich dyktowań", self._recent_menu)
+            empty.setEnabled(False)
+            self._recent_menu.addAction(empty)
+            return
+        for entry in rows:
+            text = entry.get("text", "") if isinstance(entry, dict) else str(entry)
+            if not text.strip():
+                continue
+            compact = " ".join(text.split())
+            label = (compact[:48] + "…") if len(compact) > 48 else compact
+            action = QAction(label, self._recent_menu)
+            action.triggered.connect(lambda _checked=False, value=text: self._copy_history(value))
+            self._recent_menu.addAction(action)
+
+    def _record_completed_dictation(self, text: str) -> None:
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return
+        self._last_dictated_text = cleaned
+        self.store.add_history(cleaned)
+        self.settings.set_history(self.store.get("history", []))
+        self._refresh_recent_tray_menu()
+        stats = self.store.record_stats(cleaned, self.engine.model_name, self._last_latency_ms)
+        self.settings.set_stats(stats)
 
     def _warm_model(self):
         self._model_loading = True
@@ -337,6 +421,7 @@ class VoiceTyperApp:
 
     def open_settings(self):
         self.settings.set_history(self.store.get("history", []))
+        self.settings.set_stats(self.store.get("stats", {}))
         self.settings.load_settings(self.store.data)
         self.settings.set_profile_status(self._last_app_name or "bieżąca aplikacja", self._last_app_key in self.store.get("profiles", {}))
         self.settings.show()
@@ -347,18 +432,34 @@ class VoiceTyperApp:
         self._stop_microphone_test()
         if self.hotkeys.cancel_capture():
             self.settings.set_hotkey(self.store.get("hotkey", "f9"))
+            self.settings.set_edit_hotkey(self.store.get("ai_edit_hotkey", "f10"))
 
     def _start_hotkey_capture(self):
         self.settings.set_capture_hint()
-        self.hotkeys.capture_next()
+        self.hotkeys.capture_next("hotkey")
+
+    def _start_edit_hotkey_capture(self):
+        self.settings.set_edit_capture_hint()
+        self.hotkeys.capture_next("edit_hotkey")
+
+    def _clear_edit_hotkey(self):
+        self.store.set("ai_edit_hotkey", "")
+        self.hotkeys.set_edit_hotkey("")
+        self.settings.set_edit_hotkey("")
 
     def _hotkey_captured(self, name: str):
         self.store.set("hotkey", name)
         self.hotkeys.set_hotkey(name)
         self.settings.set_hotkey(name)
 
+    def _edit_hotkey_captured(self, name: str):
+        self.store.set("ai_edit_hotkey", name)
+        self.hotkeys.set_edit_hotkey(name)
+        self.settings.set_edit_hotkey(name)
+
     def _hotkey_capture_cancelled(self):
         self.settings.set_hotkey(self.store.get("hotkey", "f9"))
+        self.settings.set_edit_hotkey(self.store.get("ai_edit_hotkey", "f10"))
 
     def _hotkey_pressed(self):
         if self.store.get("mode", "push_to_talk") == "toggle":
@@ -370,7 +471,20 @@ class VoiceTyperApp:
             self._begin_recording()
 
     def _hotkey_released(self):
-        if self.store.get("mode", "push_to_talk") == "push_to_talk":
+        if self.store.get("mode", "push_to_talk") == "push_to_talk" and self._recording_mode == "dictate":
+            self._finish_recording()
+
+    def _edit_hotkey_pressed(self):
+        if self.store.get("mode", "push_to_talk") == "toggle":
+            if self.state == "idle":
+                self._begin_ai_edit()
+            elif self.state == "recording" and self._recording_mode == "ai_edit":
+                self._finish_recording()
+        else:
+            self._begin_ai_edit()
+
+    def _edit_hotkey_released(self):
+        if self.store.get("mode", "push_to_talk") == "push_to_talk" and self._recording_mode == "ai_edit":
             self._finish_recording()
 
     def _unload_preview_engine(self):
@@ -394,7 +508,8 @@ class VoiceTyperApp:
             cleaned_key = str(value or "").strip()
             try:
                 self.store.set("groq_api_key", cleaned_key)
-                self.engine.api_key = cleaned_key
+                if self.engine.model_name == GROQ_MODEL_ID:
+                    self.engine.api_key = cleaned_key
                 selected_in_ui = getattr(self.settings, "model_combo", None)
                 wants_groq = self.store.get("model") == GROQ_MODEL_ID or (
                     selected_in_ui is not None and selected_in_ui.currentData() == GROQ_MODEL_ID
@@ -403,6 +518,21 @@ class VoiceTyperApp:
                     self._switch_model(GROQ_MODEL_ID)
             except Exception as exc:
                 self._show_error(f"Klucz Groq API: {exc}")
+            return
+        if key == "deepgram_api_key":
+            cleaned_key = str(value or "").strip()
+            try:
+                self.store.set("deepgram_api_key", cleaned_key)
+                if self.engine.model_name == DEEPGRAM_MODEL_ID:
+                    self.engine.api_key = cleaned_key
+                selected_in_ui = getattr(self.settings, "model_combo", None)
+                wants_dg = self.store.get("model") == DEEPGRAM_MODEL_ID or (
+                    selected_in_ui is not None and selected_in_ui.currentData() == DEEPGRAM_MODEL_ID
+                )
+                if wants_dg and cleaned_key:
+                    self._switch_model(DEEPGRAM_MODEL_ID)
+            except Exception as exc:
+                self._show_error(f"Klucz Deepgram API: {exc}")
             return
         if key == "microphone":
             self._stop_microphone_test()
@@ -623,14 +753,68 @@ class VoiceTyperApp:
             return 0.32, 0.45, 0.50, 5.5
         return 0.45, 0.60, 0.55, 6.5
 
+    def _begin_ai_edit(self):
+        if self.state != "idle":
+            return
+        groq_key = str(self.store.get("groq_api_key", "")).strip()
+        if not groq_key:
+            self._show_error("Edycja AI wymaga klucza Groq API (wklej go w Ustawieniach).")
+            return
+        self._stop_microphone_test()
+        self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
+        self._capture_app_category = detect_app_category(self._last_app_key)
+        selected = self.paster.read_selection(self._target_hwnd)
+        if not selected:
+            self._show_error("Zaznacz najpierw tekst, który chcesz przeredagować głosem.")
+            return
+        profile = self._profile_for(self._last_app_key)
+        self._capture_language, self._capture_format = resolve_capture_options(self.store.data, profile)
+        settings = self.store.data
+        self._recording_mode = "ai_edit"
+        self._ai_edit_selection = selected
+        self._recording_generation += 1
+        generation = self._recording_generation
+        try:
+            self._hide_timer.stop()
+            self.audio = AudioCapture(
+                settings.get("microphone"),
+                self.signals.level.emit,
+                settings.get("mic_gain", 1.0),
+                settings.get("noise_gate", 0.002),
+                store_chunks=True,
+            )
+            self.audio.start()
+            self._transcript_handled = False
+            self.state = "recording"
+            self._play_cue("start")
+            self._duck_audio_async()
+            self.pill.set_preview_text("✦ Powiedz polecenie edycji…")
+            self.pill.set_state("listening")
+            fast_pos, wants_uia = self._pill_position_fast(self._target_hwnd)
+            self.pill.reveal(fast_pos)
+            if wants_uia and self._target_hwnd:
+                self._refine_pill_position_async(self._target_hwnd, generation)
+        except Exception as exc:
+            self._restore_audio_async()
+            self._recording_mode = "dictate"
+            self._ai_edit_selection = ""
+            self.audio = None
+            self.state = "idle"
+            self._show_error(f"Mikrofon niedostępny: {exc}")
+
     def _begin_recording(self):
         if self.state != "idle":
             return
         self._stop_microphone_test()
         self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
+        self._capture_app_category = detect_app_category(self._last_app_key)
         profile = self._profile_for(self._last_app_key)
         self._capture_language, self._capture_format = resolve_capture_options(self.store.data, profile)
+        if not profile and self._capture_app_category == "code" and self.store.get("format_mode") == "plain":
+            self._capture_format = "code"
         settings = self.store.data
+        self._recording_mode = "dictate"
+        self._ai_edit_selection = ""
         use_auto_stop = (
             bool(settings.get("auto_stop_silence", False))
             and settings.get("mode", "push_to_talk") == "toggle"
@@ -652,38 +836,52 @@ class VoiceTyperApp:
         self._live_inserted_text = ""
         self._live_committed_text = ""
         self._live_last_partial_text = ""
+        self._live_stabilizer.reset()
         self._recording_generation += 1
         generation = self._recording_generation
         chunker: SpeechChunker | None = None
         transcriber: StreamingTranscriber | None = None
-        live_session: RealtimeLiveSession | None = None
+        live_session: RealtimeLiveSession | DeepgramLiveSession | None = None
         frame_callback = None
 
         try:
             self._hide_timer.stop()
             if use_gboard_live:
                 self._paste_executor.submit(self._reset_typed_state, generation)
-                step_sec, min_speech_sec, pause_sec, max_win_sec = self._gboard_tuning()
-                live_session = RealtimeLiveSession(
-                    self.engine,
-                    language=None if self._capture_language == "auto" else self._capture_language,
-                    context_terms=self._speech_context_terms(),
-                    sample_rate=AudioCapture.sample_rate,
-                    noise_gate=settings.get("noise_gate", 0.002),
-                    step_interval=step_sec,
-                    min_speech_seconds=min_speech_sec,
-                    min_new_seconds=min(0.24, step_sec),
-                    pause_commit_seconds=pause_sec,
-                    max_window_seconds=max_win_sec,
-                    auto_stop_silence_seconds=auto_stop_sec,
-                    on_partial=lambda seg_id, text, gen=generation: self.signals.live_partial.emit(gen, seg_id, text),
-                    on_commit=lambda seg_id, text, gen=generation: self.signals.live_commit.emit(gen, seg_id, text),
-                    on_finished=lambda error, gen=generation: self.signals.live_finished.emit(gen, error),
-                    on_auto_stop=lambda gen=generation: self.signals.auto_stop.emit(gen),
-                )
+                if self.engine.is_streaming_websocket:
+                    live_session = DeepgramLiveSession(
+                        self._api_key_for_model(DEEPGRAM_MODEL_ID),
+                        language=None if self._capture_language == "auto" else self._capture_language,
+                        sample_rate=AudioCapture.sample_rate,
+                        noise_gate=settings.get("noise_gate", 0.002),
+                        auto_stop_silence_seconds=auto_stop_sec,
+                        on_partial=lambda seg_id, text, gen=generation: self.signals.live_partial.emit(gen, seg_id, text),
+                        on_commit=lambda seg_id, text, gen=generation: self.signals.live_commit.emit(gen, seg_id, text),
+                        on_finished=lambda error, gen=generation: self.signals.live_finished.emit(gen, error),
+                        on_auto_stop=lambda gen=generation: self.signals.auto_stop.emit(gen),
+                    )
+                else:
+                    step_sec, min_speech_sec, pause_sec, max_win_sec = self._gboard_tuning()
+                    live_session = RealtimeLiveSession(
+                        self.engine,
+                        language=None if self._capture_language == "auto" else self._capture_language,
+                        context_terms=self._speech_context_terms(),
+                        sample_rate=AudioCapture.sample_rate,
+                        noise_gate=settings.get("noise_gate", 0.002),
+                        step_interval=step_sec,
+                        min_speech_seconds=min_speech_sec,
+                        min_new_seconds=min(0.24, step_sec),
+                        pause_commit_seconds=pause_sec,
+                        max_window_seconds=max_win_sec,
+                        auto_stop_silence_seconds=auto_stop_sec,
+                        on_partial=lambda seg_id, text, gen=generation: self.signals.live_partial.emit(gen, seg_id, text),
+                        on_commit=lambda seg_id, text, gen=generation: self.signals.live_commit.emit(gen, seg_id, text),
+                        on_finished=lambda error, gen=generation: self.signals.live_finished.emit(gen, error),
+                        on_auto_stop=lambda gen=generation: self.signals.auto_stop.emit(gen),
+                    )
                 frame_callback = live_session.feed
             elif use_streaming or use_auto_stop:
-                # Linear-time encoders (Parakeet TDT / Groq) thrive on short chunks, whereas
+                # Linear-time encoders (Parakeet TDT / Groq / Deepgram) thrive on short chunks, whereas
                 # Whisper always pads every pass to 30 s so slightly longer phrase chunks
                 # avoid multiplying total CPU work on short sentences.
                 if self.engine.is_fast_linear_encoder:
@@ -747,6 +945,8 @@ class VoiceTyperApp:
             self._live_session = live_session
             self._transcript_handled = False
             self.state = "recording"
+            self._play_cue("start")
+            self._duck_audio_async()
             self.pill.set_preview_text("")
             self.pill.set_state("listening")
             fast_pos, wants_uia = self._pill_position_fast(self._target_hwnd)
@@ -758,6 +958,7 @@ class VoiceTyperApp:
             if settings.get("live_preview", False) and not (use_streaming or use_gboard_live):
                 self._partial_timer.start()
         except Exception as exc:
+            self._restore_audio_async()
             if live_session is not None:
                 live_session.cancel()
             if transcriber is not None:
@@ -776,6 +977,7 @@ class VoiceTyperApp:
     def _finish_recording(self):
         if self.state != "recording" or self.audio is None:
             return
+        self._restore_audio_async()
         try:
             samples = self.audio.stop()
         except Exception as exc:
@@ -787,14 +989,29 @@ class VoiceTyperApp:
                 self._stream_transcriber = None
             self._chunker = None
             self.audio = None
+            self._recording_mode = "dictate"
+            self._ai_edit_selection = ""
             self.state = "idle"
             self._show_error(f"Mikrofon: {exc}")
             return
         self.audio = None
         self._partial_timer.stop()
+        self._play_cue("stop")
         self._processing_started_at = time.perf_counter()
         self.state = "processing"
         self.pill.set_state("processing")
+        if self._recording_mode == "ai_edit":
+            generation = self._recording_generation
+            selected = self._ai_edit_selection
+            self._ai_edit_selection = ""
+            self._recording_mode = "dictate"
+            threading.Thread(
+                target=self._run_ai_edit_worker,
+                args=(generation, self.engine, samples, selected, self._capture_language, self._capture_app_category),
+                name="VoiceTyper-ai-edit",
+                daemon=True,
+            ).start()
+            return
         if self._live_session is not None:
             session = self._live_session
             self._live_session = None
@@ -815,6 +1032,42 @@ class VoiceTyperApp:
         threading.Thread(
             target=self._transcribe, args=(engine, samples, language, context_terms), daemon=True
         ).start()
+
+    def _run_ai_edit_worker(self, generation: int, engine, samples, selected: str, language: str, app_category: str):
+        try:
+            with self._partial_busy:
+                instruction = engine.transcribe(
+                    samples,
+                    None if language == "auto" else language,
+                    context_terms=self._speech_context_terms(),
+                ).strip()
+            if not instruction:
+                self.signals.ai_edit_ready.emit(generation, "", "Nie rozpoznano polecenia edycji.")
+                return
+            groq_key = str(self.store.get("groq_api_key", "")).strip()
+            rewritten = rewrite_selection_groq(
+                selected,
+                instruction,
+                groq_key,
+                app_category=app_category,
+            )
+            self.signals.ai_edit_ready.emit(generation, rewritten, "")
+        except Exception as exc:
+            self.signals.ai_edit_ready.emit(generation, "", str(exc))
+
+    def _ai_edit_ready(self, generation: int, rewritten: str, error: str):
+        if generation != self._recording_generation or self.state != "processing" or self._transcript_handled:
+            return
+        self._transcript_handled = True
+        if error:
+            self._processing_started_at = None
+            self.state = "idle"
+            self._show_error(error[:140])
+            return
+        self._record_processing_latency()
+        press_enter = getattr(self, "_pending_press_enter", False)
+        self._pending_press_enter = False
+        self._deliver_final_text(rewritten, press_enter=press_enter)
 
     def _speech_context_terms(self):
         """Return the user's preferred spellings for local ASR context."""
@@ -925,22 +1178,44 @@ class VoiceTyperApp:
         self._typed_segment = ""
         self._typed_seg_id = seg_id + 1
 
-    def _live_type_finish_worker(self, generation: int, full_text: str, hwnd):
+    def _live_type_finish_worker(
+        self,
+        generation: int,
+        full_text: str,
+        hwnd,
+        *,
+        delete_words: int = 0,
+        delete_sentence: bool = False,
+        press_enter: bool = False,
+        allow_full_replace: bool = False,
+        prev_sentence_len: int = 0,
+    ):
         if generation != self._typed_generation:
             return
         on_screen = self._typed_committed + self._typed_segment
-        if on_screen != full_text:
-            backspaces, insertion = compute_live_diff(on_screen, full_text)
-            try:
+        try:
+            if delete_sentence:
+                total_backspaces = len(on_screen) + prev_sentence_len
+                if total_backspaces > 0:
+                    self.typer.apply_diff(total_backspaces, "", hwnd)
+            elif delete_words > 0 and not full_text:
+                if on_screen:
+                    self.typer.apply_diff(len(on_screen), "", hwnd)
+                self.typer.send_ctrl_backspace(delete_words, hwnd)
+            elif on_screen != full_text:
+                backspaces, insertion = compute_live_diff(on_screen, full_text)
                 if backspaces == 0 and insertion:
                     if not self.typer.apply_diff(0, insertion, hwnd):
                         self.paster.paste(insertion, hwnd)
-                elif 0 < backspaces <= len(self._typed_segment):
-                    self.typer.apply_diff(backspaces, insertion, hwnd)
+                elif 0 < backspaces <= (len(on_screen) if allow_full_replace else len(self._typed_segment)):
+                    if not self.typer.apply_diff(backspaces, insertion, hwnd) and not on_screen and full_text:
+                        self.paster.paste(full_text, hwnd)
                 elif not on_screen and full_text:
                     self.paster.paste(full_text, hwnd)
-            except Exception:
-                pass
+            if press_enter:
+                self.typer.send_enter(hwnd)
+        except Exception:
+            pass
         self._typed_committed = ""
         self._typed_segment = ""
         self._typed_seg_id = -1
@@ -951,9 +1226,10 @@ class VoiceTyperApp:
             return
         if not raw.strip():
             return
+        stabilized = self._live_stabilizer.stabilize(seg_id, raw)
         fmt = getattr(self, "_capture_format", "plain")
         formatted = format_live_segment(
-            raw,
+            stabilized,
             self._live_committed_text,
             is_final=False,
             code_mode=fmt == "code",
@@ -991,34 +1267,133 @@ class VoiceTyperApp:
         hwnd = self._target_hwnd
         self._paste_executor.submit(self._live_type_commit_worker, generation, seg_id, final_seg, hwnd)
 
+    def _maybe_polish_text(self, text: str) -> str:
+        if not text or not self.store.get("ai_polish", False):
+            return text
+        groq_key = str(self.store.get("groq_api_key", "")).strip()
+        if not groq_key:
+            return text
+        try:
+            return polish_transcript_groq(
+                text,
+                groq_key,
+                language=self._capture_language,
+                app_category=self._capture_app_category,
+            )
+        except Exception:
+            return text
+
     def _on_live_finished(self, generation: int, error: str):
         if generation != self._recording_generation:
             return
         if self.state != "processing" or self._transcript_handled:
             return
         self._transcript_handled = True
-        full_text = self._live_committed_text.strip()
-        if error and not full_text:
+        raw_full = self._live_committed_text.strip()
+        if error and not raw_full:
             self._processing_started_at = None
             self.state = "idle"
-            self._show_error(error if "Groq" in error else "Rozpoznawanie nie powiodło się. Sprawdź model.")
+            self._show_error(
+                error if ("Groq" in error or "Deepgram" in error) else "Rozpoznawanie nie powiodło się. Sprawdź model."
+            )
             return
-        self._record_processing_latency()
         self._live_committed_text = ""
         self._live_last_partial_text = ""
-        if not full_text:
+        if not raw_full:
+            self._record_processing_latency()
             self.state = "idle"
             self.pill.set_state("done")
             self._hide_timer.start(450)
             return
-        if self.store.get("pill_preview", False):
-            self.pill.set_preview_text(full_text[-120:])
+
+        cmd = apply_voice_commands(
+            raw_full,
+            enabled=bool(self.store.get("voice_commands", True)),
+            allow_send=bool(self.store.get("voice_send_command", False)),
+        )
+        hwnd = self._target_hwnd
+        prev_sentence_len = (
+            len(self._last_dictated_text)
+            if (cmd.delete_sentence and self._last_paste_hwnd == hwnd and self._last_dictated_text)
+            else 0
+        )
+
+        needs_ai_polish = (
+            bool(self.store.get("ai_polish", False))
+            and bool(str(self.store.get("groq_api_key", "")).strip())
+            and bool(cmd.text)
+            and not cmd.delete_sentence
+        )
+        if needs_ai_polish:
+            def polish_and_finish():
+                polished = self._maybe_polish_text(cmd.text)
+                self.signals.live_polish_ready.emit(
+                    generation,
+                    polished,
+                    cmd.delete_words,
+                    cmd.delete_sentence,
+                    cmd.press_enter,
+                    prev_sentence_len,
+                )
+
+            threading.Thread(target=polish_and_finish, name="VoiceTyper-ai-polish", daemon=True).start()
+            return
+
+        self._record_processing_latency()
+        final_text = cmd.text
+        if final_text:
+            if self.store.get("pill_preview", False):
+                self.pill.set_preview_text(final_text[-120:])
+            else:
+                self.pill.set_preview_text("")
+            self._record_completed_dictation(final_text)
         else:
             self.pill.set_preview_text("")
-        self.store.add_history(full_text)
-        self.settings.set_history(self.store.get("history", []))
+        changed_by_command = (final_text != raw_full) or cmd.delete_words > 0 or cmd.delete_sentence
+        self._paste_executor.submit(
+            self._live_type_finish_worker,
+            generation,
+            final_text,
+            hwnd,
+            delete_words=cmd.delete_words,
+            delete_sentence=cmd.delete_sentence,
+            press_enter=cmd.press_enter,
+            allow_full_replace=changed_by_command,
+            prev_sentence_len=prev_sentence_len,
+        )
+
+    def _on_live_polish_ready(
+        self,
+        generation: int,
+        polished: str,
+        delete_words: int,
+        delete_sentence: bool,
+        press_enter: bool,
+        prev_sentence_len: int,
+    ):
+        if generation != self._recording_generation or self.state != "processing":
+            return
+        self._record_processing_latency()
+        if polished:
+            if self.store.get("pill_preview", False):
+                self.pill.set_preview_text(polished[-120:])
+            else:
+                self.pill.set_preview_text("")
+            self._record_completed_dictation(polished)
+        else:
+            self.pill.set_preview_text("")
         hwnd = self._target_hwnd
-        self._paste_executor.submit(self._live_type_finish_worker, generation, full_text, hwnd)
+        self._paste_executor.submit(
+            self._live_type_finish_worker,
+            generation,
+            polished,
+            hwnd,
+            delete_words=delete_words,
+            delete_sentence=delete_sentence,
+            press_enter=press_enter,
+            allow_full_replace=True,
+            prev_sentence_len=prev_sentence_len,
+        )
 
     def _on_stream_chunk(self, generation: int, _index: int, raw: str):
         if generation != self._recording_generation or self.state not in ("recording", "processing"):
@@ -1065,8 +1440,7 @@ class VoiceTyperApp:
                 self.pill.set_preview_text(full_text[-120:])
             else:
                 self.pill.set_preview_text("")
-            self.store.add_history(full_text)
-            self.settings.set_history(self.store.get("history", []))
+            self._record_completed_dictation(full_text)
             # Emit completion through the single-worker paste executor so the pill
             # flips to "done" strictly after the final live chunk has been pasted.
             self._paste_executor.submit(lambda text=full_text: self.signals.paste_complete.emit(text, ""))
@@ -1094,6 +1468,55 @@ class VoiceTyperApp:
             self.pill.set_state("done")
             self._hide_timer.start(500)
             return
+        cmd = apply_voice_commands(
+            text,
+            enabled=bool(self.store.get("voice_commands", True)),
+            allow_send=bool(self.store.get("voice_send_command", False)),
+        )
+        if cmd.delete_sentence or (cmd.delete_words > 0 and not cmd.text):
+            hwnd = self._target_hwnd
+            prev_len = (
+                len(self._last_dictated_text)
+                if (cmd.delete_sentence and self._last_paste_hwnd == hwnd and self._last_dictated_text)
+                else 0
+            )
+            def _do_delete():
+                if cmd.delete_sentence and prev_len > 0:
+                    self.typer.apply_diff(prev_len, "", hwnd)
+                elif cmd.delete_words > 0:
+                    self.typer.send_ctrl_backspace(cmd.delete_words, hwnd)
+                self.signals.paste_complete.emit("", "")
+
+            self._paste_executor.submit(_do_delete)
+            return
+
+        final_text = cmd.text
+        if not final_text.strip():
+            if cmd.press_enter:
+                hwnd = self._target_hwnd
+                self._paste_executor.submit(
+                    lambda: (self.typer.send_enter(hwnd), self.signals.paste_complete.emit("", ""))
+                )
+                return
+            self.state = "idle"
+            self.pill.set_state("done")
+            self._hide_timer.start(500)
+            return
+
+        if self.store.get("ai_polish", False) and str(self.store.get("groq_api_key", "")).strip():
+            self._pending_press_enter = cmd.press_enter
+            def polish_worker():
+                polished = self._maybe_polish_text(final_text)
+                self.signals.ai_edit_ready.emit(self._recording_generation, polished, "")
+
+            # Reuse _ai_edit_ready handler safely on main thread after polishing.
+            self._transcript_handled = False
+            threading.Thread(target=polish_worker, name="VoiceTyper-ai-polish", daemon=True).start()
+            return
+
+        self._deliver_final_text(final_text, press_enter=cmd.press_enter)
+
+    def _deliver_final_text(self, text: str, press_enter: bool = False):
         if self.store.get("pill_preview", False):
             self.pill.set_preview_text(text[:120])
         else:
@@ -1106,7 +1529,7 @@ class VoiceTyperApp:
             self._pending_dialog.raise_()
             self._pending_dialog.activateWindow()
             return
-        self._commit_text(text)
+        self._commit_text(text, press_enter=press_enter)
 
     def _accept_preview(self, text: str):
         self._pending_dialog = None
@@ -1121,11 +1544,10 @@ class VoiceTyperApp:
         self.pill.set_state("done")
         self._hide_timer.start(450)
 
-    def _commit_text(self, text: str):
-        self.store.add_history(text)
-        self.settings.set_history(self.store.get("history", []))
+    def _commit_text(self, text: str, press_enter: bool = False):
+        self._record_completed_dictation(text)
         self.pill.set_state("processing")
-        self._paste_executor.submit(self._paste_worker, text, self._target_hwnd)
+        self._paste_executor.submit(self._paste_worker, text, self._target_hwnd, press_enter)
 
     def _live_paste_worker(self, text, hwnd):
         try:
@@ -1133,9 +1555,11 @@ class VoiceTyperApp:
         except Exception:
             pass
 
-    def _paste_worker(self, text, hwnd):
+    def _paste_worker(self, text, hwnd, press_enter: bool = False):
         try:
             self.paster.paste(text, hwnd)
+            if press_enter:
+                self.typer.send_enter(hwnd)
             self.signals.paste_complete.emit(text, "")
         except Exception as exc:
             self.signals.paste_complete.emit("", str(exc))
@@ -1143,12 +1567,14 @@ class VoiceTyperApp:
     def _paste_complete(self, text: str, error: str):
         self.state = "idle"
         if error:
+            self._play_cue("error")
             self._show_error("Nie udało się wkleić tekstu.")
             return
         self._last_paste_hwnd = self._target_hwnd
         self._last_paste_at = time.monotonic()
         self.settings.set_undo_available(True)
         self._undo_timer.start(7000)
+        self._play_cue("done")
         self.pill.set_state("done")
         duration = int(float(self.store.get("pill_duration", 1.1)) * 1000)
         self._hide_timer.start(max(300, duration))
@@ -1169,7 +1595,10 @@ class VoiceTyperApp:
     def _escape(self):
         if self.state == "recording":
             self._partial_timer.stop()
+            self._restore_audio_async()
             self._recording_generation += 1
+            self._recording_mode = "dictate"
+            self._ai_edit_selection = ""
             if self._live_session is not None:
                 self._live_session.cancel()
                 self._live_session = None
@@ -1481,15 +1910,23 @@ class VoiceTyperApp:
                 if answer != QMessageBox.StandardButton.Yes:
                     self.settings.load_settings(self.store.data)
                     return
-        if name == GROQ_MODEL_ID and not str(self.store.get("groq_api_key", "")).strip():
+        if name == GROQ_MODEL_ID and not self._api_key_for_model(GROQ_MODEL_ID):
             self.settings.set_model_status(
                 self.engine.ready,
                 False,
                 f"wklej klucz Groq API poniżej · aktywny: {self.engine.model_name}",
             )
             return
+        if name == DEEPGRAM_MODEL_ID and not self._api_key_for_model(DEEPGRAM_MODEL_ID):
+            self.settings.set_model_status(
+                self.engine.ready,
+                False,
+                f"wklej klucz Deepgram API poniżej · aktywny: {self.engine.model_name}",
+            )
+            return
+        wanted_key = self._api_key_for_model(name)
         if name == self.engine.model_name and self.engine.ready and (
-            name != GROQ_MODEL_ID or self.engine.api_key == str(self.store.get("groq_api_key", "")).strip()
+            not self.engine.is_cloud or self.engine.api_key == wanted_key
         ):
             self.store.set("model", name)
             return
@@ -1499,7 +1936,7 @@ class VoiceTyperApp:
         self._model_load_generation += 1
         generation = self._model_load_generation
         previous_engine = self.engine
-        candidate = SpeechEngine(name, api_key=self.store.get("groq_api_key", ""))
+        candidate = SpeechEngine(name, api_key=wanted_key)
 
         def worker():
             try:
@@ -1565,6 +2002,7 @@ class VoiceTyperApp:
     def _delete_history(self, index):
         self.store.delete_history(index)
         self.settings.set_history(self.store.get("history", []))
+        self._refresh_recent_tray_menu()
 
     def _clear_history(self):
         answer = QMessageBox.question(self.settings, "VoiceTyper", "Usunąć całą historię?",
@@ -1573,6 +2011,11 @@ class VoiceTyperApp:
         if answer == QMessageBox.StandardButton.Yes:
             self.store.clear_history()
             self.settings.set_history([])
+            self._refresh_recent_tray_menu()
+
+    def _reset_stats(self):
+        stats = self.store.reset_stats()
+        self.settings.set_stats(stats)
 
     def _copy_history(self, text: str):
         try:
@@ -1935,6 +2378,8 @@ class VoiceTyperApp:
         self.store.reset(preserve_keys=("history", "model"))
         self.settings.load_settings(self.store.data)
         self.hotkeys.set_hotkey(self.store.get("hotkey", "f9"))
+        self.hotkeys.set_edit_hotkey(self.store.get("ai_edit_hotkey", "f10"))
+        self._refresh_recent_tray_menu()
         if self.engine.model_name != DEFAULTS["model"]:
             self._switch_model(DEFAULTS["model"])
         elif self.store.get("model") != DEFAULTS["model"]:
@@ -1957,6 +2402,7 @@ class VoiceTyperApp:
         self._partial_timer.stop()
         self._benchmark_record_timer.stop()
         self._benchmark_cancel.set()
+        self.ducker.restore()
         self._recording_generation += 1
         if self._live_session is not None:
             self._live_session.cancel()

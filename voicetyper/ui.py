@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (
     QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
+from .hotkeys import format_hotkey_label
+from .stats import format_model_latency_summary, format_saved_time, sanitize_stats
+
 BG = "#f4f7fb"
 PANEL = "#ffffff"
 EDGE = "#e2e8f0"
@@ -516,6 +519,9 @@ class SettingsWindow(QDialog):
     copy_requested = Signal(str)
     delete_history_requested = Signal(int)
     clear_history_requested = Signal()
+    reset_stats_requested = Signal()
+    edit_hotkey_requested = Signal()
+    edit_hotkey_clear_requested = Signal()
     undo_requested = Signal()
     dictionary_added = Signal(str, str)
     dictionary_removed = Signal(str)
@@ -638,10 +644,13 @@ class SettingsWindow(QDialog):
 
         card, box = self._card()
         keyrow = QHBoxLayout()
-        keyrow.addWidget(self._section_label("⌨", "Skrót"))
+        keyrow.addWidget(self._section_label("⌨", "Skrót dyktowania"))
         keyrow.addStretch()
-        self.hotkey_button = icon_button(GlobalHotkeyLabel(self.settings.get("hotkey", "f9")), "Zmień klawisz aktywacji")
-        self.hotkey_button.setFixedWidth(96)
+        self.hotkey_button = icon_button(
+            GlobalHotkeyLabel(self.settings.get("hotkey", "f9")),
+            "Kliknij, aby ustawić skrót (klawisz, kombinację np. Alt+Space lub boczny przycisk myszy)",
+        )
+        self.hotkey_button.setFixedWidth(116)
         self.hotkey_button.clicked.connect(lambda _checked=False: self.hotkey_requested.emit())
         keyrow.addWidget(self.hotkey_button)
         self.ptt_button = icon_button("⇧", "Push-to-Talk: przytrzymaj", True)
@@ -651,6 +660,26 @@ class SettingsWindow(QDialog):
         keyrow.addWidget(self.ptt_button)
         keyrow.addWidget(self.toggle_button)
         box.addLayout(keyrow)
+
+        editrow = QHBoxLayout()
+        editrow.addWidget(self._section_label("✦", "Edycja AI zaznaczenia"))
+        editrow.addStretch()
+        self.edit_hotkey_button = icon_button(
+            GlobalHotkeyLabel(self.settings.get("ai_edit_hotkey", "f10")),
+            "Zaznacz tekst, wciśnij ten skrót i powiedz np. «przetłumacz na angielski» lub «skróć»",
+        )
+        self.edit_hotkey_button.setFixedWidth(116)
+        self.edit_hotkey_button.clicked.connect(lambda _checked=False: self.edit_hotkey_requested.emit())
+        editrow.addWidget(self.edit_hotkey_button)
+        self.clear_edit_hotkey_button = icon_button("×", "Wyłącz skrót Edycji AI")
+        self.clear_edit_hotkey_button.clicked.connect(lambda _checked=False: self.edit_hotkey_clear_requested.emit())
+        editrow.addWidget(self.clear_edit_hotkey_button)
+        box.addLayout(editrow)
+
+        hotkey_hint = QLabel("Skrót obsługuje pojedyncze klawisze, kombinacje (np. Alt+Space, Ctrl+Win) oraz boczne przyciski myszy (X1/X2).")
+        hotkey_hint.setObjectName("hint")
+        hotkey_hint.setWordWrap(True)
+        box.addWidget(hotkey_hint)
 
         langrow = QHBoxLayout()
         langrow.addWidget(self._section_label("文", "Język"))
@@ -711,18 +740,20 @@ class SettingsWindow(QDialog):
         modelrow.addStretch()
         self.model_combo = QComboBox()
         self.model_combo.addItem("⚡ Parakeet v3 · polecany offline (najszybszy · PL/EN)", "parakeet-v3")
+        self.model_combo.addItem("🌊 Deepgram Nova-3 · WebSocket na żywo (~0,15 s)", "deepgram-nova3")
         self.model_combo.addItem("🚀 Groq Cloud · Large v3 Turbo (~0,15 s · klucz API)", "groq-turbo")
         self.model_combo.addItem("Tiny · wbudowany (lekki)", "tiny")
         self.model_combo.addItem("Base · zrównoważony (szybki)", "base")
         self.model_combo.addItem("✦ Small · dokładniejszy (szybki)", "small")
         self.model_combo.addItem("★ Large Turbo · najwyższa dokładność offline", "large-v3-turbo")
         self.model_combo.setItemData(0, "NVIDIA Parakeet TDT 0.6B v3 (INT8 ONNX): 4–10× szybszy na CPU niż Whisper Small i ponad 2× mniej błędów po polsku (~640 MB, 100% offline)", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(1, "Opcjonalna chmura Groq LPU (Whisper Large v3 Turbo): ~0,15 s end-to-end i najwyższa jakość po polsku. Wymaga darmowego klucza z console.groq.com.", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(2, "Wbudowany model offline — najmniejsze zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(3, "Szybkie dekodowanie (beam 1), dobry balans", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(4, "Szybkie dekodowanie (beam 1), wyraźnie wyższa dokładność niż Base", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setItemData(5, "Największy model Whisper; pierwsze pobranie >1,5 GB i wysokie zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
-        self.model_combo.setToolTip("Offline: Parakeet v3 (~640 MB, ONNX INT8). Najszybsza chmura (~0,15 s): Groq Cloud.")
+        self.model_combo.setItemData(1, "Prawdziwy streaming WebSocket Deepgram Nova-3 (~150 ms słowo po słowie, dokładnie jak Gboard). Wymaga klucza z console.deepgram.com.", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(2, "Opcjonalna chmura Groq LPU (Whisper Large v3 Turbo): ~0,15 s end-to-end i najwyższa jakość po polsku. Wymaga darmowego klucza z console.groq.com.", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(3, "Wbudowany model offline — najmniejsze zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(4, "Szybkie dekodowanie (beam 1), dobry balans", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(5, "Szybkie dekodowanie (beam 1), wyraźnie wyższa dokładność niż Base", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setItemData(6, "Największy model Whisper; pierwsze pobranie >1,5 GB i wysokie zużycie pamięci", Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setToolTip("Offline: Parakeet v3 (~640 MB, ONNX INT8). Chmura na żywo (~0,15 s): Deepgram Nova-3 lub Groq Cloud.")
         self.model_combo.view().setStyleSheet(
             "QListView { background:#ffffff; color:#172033; border:1px solid #d6deea; }"
             "QListView::item { color:#172033; min-height:30px; padding:6px 10px; }"
@@ -731,13 +762,24 @@ class SettingsWindow(QDialog):
         self.model_combo.currentIndexChanged.connect(self._on_model_combo_changed)
         modelrow.addWidget(self.model_combo)
         box.addLayout(modelrow)
+        self.quick_parakeet_button = QPushButton("⚡  Przełącz na polecany offline: Parakeet v3 (~640 MB, 4–10× szybszy)")
+        self.quick_parakeet_button.setMinimumHeight(34)
+        self.quick_parakeet_button.clicked.connect(self._switch_to_parakeet)
+        self.quick_parakeet_button.setVisible(False)
+        box.addWidget(self.quick_parakeet_button)
+        self.model_progress = QProgressBar()
+        self.model_progress.setRange(0, 0)
+        self.model_progress.setTextVisible(False)
+        self.model_progress.setFixedHeight(6)
+        self.model_progress.setVisible(False)
+        box.addWidget(self.model_progress)
         self.groq_key_row = QWidget()
         groq_layout = QHBoxLayout(self.groq_key_row)
         groq_layout.setContentsMargins(0, 0, 0, 0)
         groq_layout.setSpacing(6)
         self.groq_key_edit = QLineEdit()
         self.groq_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.groq_key_edit.setPlaceholderText("Klucz Groq API (gsk_…) — szyfrowany w Windows DPAPI")
+        self.groq_key_edit.setPlaceholderText("Klucz Groq API (gsk_…) — dla Groq Cloud, Korekty AI i Edycji AI (DPAPI)")
         self.groq_save_button = QPushButton("Zapisz klucz")
         self.groq_save_button.setMinimumHeight(34)
         self.groq_save_button.clicked.connect(self._save_groq_key)
@@ -745,6 +787,20 @@ class SettingsWindow(QDialog):
         groq_layout.addWidget(self.groq_save_button)
         self.groq_key_row.setVisible(False)
         box.addWidget(self.groq_key_row)
+        self.deepgram_key_row = QWidget()
+        dg_layout = QHBoxLayout(self.deepgram_key_row)
+        dg_layout.setContentsMargins(0, 0, 0, 0)
+        dg_layout.setSpacing(6)
+        self.deepgram_key_edit = QLineEdit()
+        self.deepgram_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.deepgram_key_edit.setPlaceholderText("Klucz Deepgram API — dla WebSocket streamingu Nova-3 (DPAPI)")
+        self.deepgram_save_button = QPushButton("Zapisz klucz")
+        self.deepgram_save_button.setMinimumHeight(34)
+        self.deepgram_save_button.clicked.connect(self._save_deepgram_key)
+        dg_layout.addWidget(self.deepgram_key_edit, 1)
+        dg_layout.addWidget(self.deepgram_save_button)
+        self.deepgram_key_row.setVisible(False)
+        box.addWidget(self.deepgram_key_row)
         self.model_status_label = QLabel("Sprawdzam stan modelu…")
         self.model_status_label.setObjectName("hint")
         self.model_status_label.setWordWrap(True)
@@ -765,10 +821,40 @@ class SettingsWindow(QDialog):
         box.addLayout(formatrow)
         self.gboard_live_typing_check = QCheckBox("⚡  Pisanie na żywo słowo po słowie (jak Gboard)")
         self.gboard_live_typing_check.setToolTip(
-            "Wpisuje słowa bezpośrednio do aktywnego okna w trakcie mówienia (bez schowka) i płynnie poprawia końcówkę — po puszczeniu skrótu tekst jest gotowy prawie natychmiast."
+            "Wpisuje słowa bezpośrednio do aktywnego okna w trakcie mówienia (bez schowka) ze stabilizacją LocalAgreement i nakładką na granicach zdań."
         )
         self.gboard_live_typing_check.toggled.connect(self._on_gboard_live_toggled)
         box.addWidget(self.gboard_live_typing_check)
+        self.ai_polish_check = QCheckBox("✨  Korekta AI: usuwa zająknięcia i autokorekty (Groq Llama)")
+        self.ai_polish_check.setToolTip(
+            "Wymaga darmowego klucza Groq API. Usuwa zająknięcia („yyy”, „nie czekaj”) i dopasowuje styl do aktywnej aplikacji (czat / mail / kod)."
+        )
+        self.ai_polish_check.toggled.connect(self._on_ai_polish_toggled)
+        box.addWidget(self.ai_polish_check)
+        self.voice_commands_check = QCheckBox("🗣  Komendy głosowe („usuń ostatnie słowo/zdanie”, „nowy akapit”)")
+        self.voice_commands_check.setToolTip(
+            "Rozpoznaje polskie i angielskie polecenia edycji w trakcie dyktowania."
+        )
+        self.voice_commands_check.toggled.connect(self._on_voice_commands_toggled)
+        box.addWidget(self.voice_commands_check)
+        self.voice_send_check = QCheckBox("↵  Komenda „wyślij” naciska Enter (komunikatory / czaty)")
+        self.voice_send_check.setToolTip(
+            "Gdy powiesz na końcu wypowiedzi «wyślij» lub «wyślij wiadomość», VoiceTyper naciśnie Enter."
+        )
+        self.voice_send_check.toggled.connect(lambda value: self.setting_changed.emit("voice_send_command", value))
+        box.addWidget(self.voice_send_check)
+        self.sound_cues_check = QCheckBox("🔔  Subtelny dźwięk start / stop dyktowania")
+        self.sound_cues_check.setToolTip(
+            "Cichy impuls dźwiękowy przy rozpoczęciu i zakończeniu nagrywania (jak dyktowanie w telefonie)."
+        )
+        self.sound_cues_check.toggled.connect(lambda value: self.setting_changed.emit("sound_cues", value))
+        box.addWidget(self.sound_cues_check)
+        self.duck_audio_check = QCheckBox("🔉  Automatycznie ściszaj muzykę i YouTube podczas mówienia")
+        self.duck_audio_check.setToolTip(
+            "Na czas nagrywania obniża głośność Windows do ~25%, a po zakończeniu przywraca poprzedni poziom."
+        )
+        self.duck_audio_check.toggled.connect(lambda value: self.setting_changed.emit("duck_audio", value))
+        box.addWidget(self.duck_audio_check)
         self.streaming_chunks_check = QCheckBox("⚡  Przetwarzaj w trakcie mówienia (po pauzach)")
         self.streaming_chunks_check.setToolTip(
             "Tryb klasyczny po pauzach (gdy pisanie słowo po słowie jest wyłączone): po krótkiej pauzie ukończony fragment rozpoznaje się w tle."
@@ -832,6 +918,25 @@ class SettingsWindow(QDialog):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 5, 0, 0)
+        layout.setSpacing(8)
+        stats_card, stats_box = self._card()
+        stats_head = QHBoxLayout()
+        stats_head.addWidget(self._section_label("▥", "Statystyki"))
+        stats_head.addStretch()
+        self.reset_stats_button = icon_button("↺", "Wyzeruj statystyki")
+        self.reset_stats_button.clicked.connect(lambda _checked=False: self.reset_stats_requested.emit())
+        stats_head.addWidget(self.reset_stats_button)
+        stats_box.addLayout(stats_head)
+        self.stats_summary_label = QLabel("Dyktowania: 0 · Słowa: 0 · Zaoszczędzony czas: 0 s")
+        self.stats_summary_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.stats_summary_label.setWordWrap(True)
+        stats_box.addWidget(self.stats_summary_label)
+        self.stats_latency_label = QLabel("Brak pomiarów opóźnienia modeli.")
+        self.stats_latency_label.setObjectName("hint")
+        self.stats_latency_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.stats_latency_label.setWordWrap(True)
+        stats_box.addWidget(self.stats_latency_label)
+        layout.addWidget(stats_card)
         tools = QHBoxLayout()
         self.history_search = QLineEdit()
         self.history_search.setPlaceholderText("⌕")
@@ -1008,11 +1113,34 @@ class SettingsWindow(QDialog):
 
     def _on_model_combo_changed(self, _index: int):
         model_id = self.model_combo.currentData()
-        self.groq_key_row.setVisible(model_id == "groq-turbo")
+        self._sync_model_helper_rows(model_id)
         self.setting_changed.emit("model", model_id)
+
+    def _switch_to_parakeet(self):
+        idx = self.model_combo.findData("parakeet-v3")
+        if idx >= 0:
+            self.model_combo.setCurrentIndex(idx)
+
+    def _sync_model_helper_rows(self, model_id: str | None = None):
+        current = model_id if model_id is not None else self.model_combo.currentData()
+        wants_groq = current == "groq-turbo" or self.ai_polish_check.isChecked()
+        self.groq_key_row.setVisible(wants_groq)
+        self.deepgram_key_row.setVisible(current == "deepgram-nova3")
+        self.quick_parakeet_button.setVisible(current in ("tiny", "base", "small"))
 
     def _save_groq_key(self):
         self.setting_changed.emit("groq_api_key", self.groq_key_edit.text().strip())
+
+    def _save_deepgram_key(self):
+        self.setting_changed.emit("deepgram_api_key", self.deepgram_key_edit.text().strip())
+
+    def _on_ai_polish_toggled(self, value: bool):
+        self._sync_model_helper_rows()
+        self.setting_changed.emit("ai_polish", value)
+
+    def _on_voice_commands_toggled(self, value: bool):
+        self._sync_streaming_controls()
+        self.setting_changed.emit("voice_commands", value)
 
     def _on_gboard_live_toggled(self, value: bool):
         self._sync_streaming_controls()
@@ -1043,12 +1171,16 @@ class SettingsWindow(QDialog):
         can_live_insert = (not gboard_active) and self.streaming_chunks_check.isChecked() and no_confirm
         self.live_insert_check.setEnabled(can_live_insert)
         self.auto_stop_slider.setEnabled(self.auto_stop_check.isChecked())
+        self.voice_send_check.setEnabled(self.voice_commands_check.isChecked())
 
     def _load_settings(self, settings):
         self._slider_timer.stop()
         self._pending_slider_settings.clear()
-        controls = (self.mic_combo, self.model_combo, self.groq_key_edit, self.gain_slider, self.gate_slider,
-                    self.gboard_live_typing_check, self.streaming_chunks_check, self.live_insert_check,
+        controls = (self.mic_combo, self.model_combo, self.groq_key_edit, self.deepgram_key_edit,
+                    self.gain_slider, self.gate_slider, self.gboard_live_typing_check,
+                    self.ai_polish_check, self.voice_commands_check, self.voice_send_check,
+                    self.sound_cues_check, self.duck_audio_check,
+                    self.streaming_chunks_check, self.live_insert_check,
                     self.auto_stop_check, self.auto_stop_slider, self.preview_check, self.live_preview_check,
                     self.pill_preview_check, self.history_enabled, self.encrypt_check,
                     self.autostart_check, self.fast_updates_check, self.retention_combo,
@@ -1062,10 +1194,15 @@ class SettingsWindow(QDialog):
             selected_model = settings.get("model", "tiny")
             self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(selected_model)))
             self.groq_key_edit.setText(str(settings.get("groq_api_key", "")))
-            self.groq_key_row.setVisible(selected_model == "groq-turbo")
+            self.deepgram_key_edit.setText(str(settings.get("deepgram_api_key", "")))
             self.gain_slider.setValue(int(float(settings.get("mic_gain", 1.0)) * 100))
             self.gate_slider.setValue(int(float(settings.get("noise_gate", 0.002)) * 1000))
             self.gboard_live_typing_check.setChecked(settings.get("gboard_live_typing", True))
+            self.ai_polish_check.setChecked(settings.get("ai_polish", False))
+            self.voice_commands_check.setChecked(settings.get("voice_commands", True))
+            self.voice_send_check.setChecked(settings.get("voice_send_command", False))
+            self.sound_cues_check.setChecked(settings.get("sound_cues", True))
+            self.duck_audio_check.setChecked(settings.get("duck_audio", False))
             self.streaming_chunks_check.setChecked(settings.get("streaming_chunks", True))
             self.live_insert_check.setChecked(settings.get("live_insert", False))
             self.auto_stop_check.setChecked(settings.get("auto_stop_silence", False))
@@ -1083,7 +1220,10 @@ class SettingsWindow(QDialog):
             self.retention_combo.setCurrentIndex(max(0, self.retention_combo.findData(settings.get("history_retention_days", 30))))
             self.channel_combo.setCurrentIndex(max(0, self.channel_combo.findData(settings.get("release_channel", "preview"))))
             self.hotkey_button.setText(GlobalHotkeyLabel(settings.get("hotkey", "f9")))
+            self.edit_hotkey_button.setText(GlobalHotkeyLabel(settings.get("ai_edit_hotkey", "f10")))
+            self._sync_model_helper_rows(selected_model)
             self._sync_streaming_controls()
+            self.set_stats(settings.get("stats", {}))
         finally:
             for control, old_state in old_states:
                 control.blockSignals(old_state)
@@ -1222,13 +1362,31 @@ class SettingsWindow(QDialog):
     def set_hotkey(self, name):
         self.hotkey_button.setText(GlobalHotkeyLabel(name))
 
+    def set_edit_hotkey(self, name):
+        self.edit_hotkey_button.setText(GlobalHotkeyLabel(name))
+
     def set_capture_hint(self):
         self.hotkey_button.setText("…")
+
+    def set_edit_capture_hint(self):
+        self.edit_hotkey_button.setText("…")
+
+    def set_stats(self, stats: dict):
+        if not hasattr(self, "stats_summary_label"):
+            return
+        clean = sanitize_stats(stats)
+        self.stats_summary_label.setText(
+            f"Dyktowania: {clean['total_dictations']} · Słowa: {clean['total_words']} · "
+            f"Zaoszczędzony czas: {format_saved_time(clean['saved_seconds'])}"
+        )
+        self.stats_latency_label.setText(format_model_latency_summary(clean))
 
     def set_model_status(self, ready, error=False, detail: str = ""):
         self._model_ready = ready
         self.status_button.setText("●" if ready else ("!" if error else "◌"))
         self.status_button.setToolTip("Model gotowy" if ready else ("Błąd modelu — kliknij, aby ponowić" if error else "Ładowanie modelu w tle"))
+        if hasattr(self, "model_progress"):
+            self.model_progress.setVisible((not ready) and (not error))
         if hasattr(self, "model_status_label"):
             if ready:
                 suffix = f" · {detail}" if detail else ""
@@ -1262,6 +1420,4 @@ class SettingsWindow(QDialog):
 
 
 def GlobalHotkeyLabel(name: str) -> str:
-    labels = {"ctrl_r": "R-Ctrl", "ctrl_l": "L-Ctrl", "alt_r": "R-Alt", "alt_l": "L-Alt",
-              "shift_r": "R-Shift", "shift_l": "L-Shift", "esc": "Esc", "space": "Space"}
-    return labels.get(name, name.upper() if name.startswith("f") and name[1:].isdigit() else name.upper())
+    return format_hotkey_label(name)
