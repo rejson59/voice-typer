@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voicetyper.stt import PARAKEET_MODEL_ID, SpeechEngine, optimal_cpu_threads
+from voicetyper.stt import GROQ_MODEL_ID, PARAKEET_MODEL_ID, SpeechEngine, optimal_cpu_threads
 
 
 class FakeWhisperModel:
@@ -100,6 +100,24 @@ class SpeechEngineTests(unittest.TestCase):
         self.assertTrue(engine.ready)
         engine.unload()
         self.assertFalse(engine.ready)
+
+    def test_warmup_runs_short_decode_and_groq_cloud_requires_api_key(self):
+        engine = SpeechEngine(PARAKEET_MODEL_ID)
+        fake = FakeParakeetModel()
+        engine._model = fake
+        engine.warmup()
+        self.assertEqual(len(fake.windows), 1)
+
+        groq = SpeechEngine(GROQ_MODEL_ID)
+        self.assertTrue(groq.is_cloud)
+        self.assertTrue(groq.is_fast_linear_encoder)
+        with self.assertRaises(ValueError):
+            groq.load()
+
+        groq_ready = SpeechEngine(GROQ_MODEL_ID, api_key="gsk_demo")
+        groq_ready.load()
+        self.assertTrue(groq_ready.ready)
+        self.assertIn("Groq", groq_ready.backend_label)
 
 
 if __name__ == "__main__":

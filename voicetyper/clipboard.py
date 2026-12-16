@@ -240,7 +240,10 @@ class ClipboardPaster:
     @staticmethod
     def _key_input(vk: int, key_up: bool = False) -> _INPUT:
         flags = _KEYEVENTF_KEYUP if key_up else 0
-        return _INPUT(type=_INPUT_KEYBOARD, ki=_KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0))
+        return _INPUT(
+            type=_INPUT_KEYBOARD,
+            ki=_KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0x56545950),
+        )
 
     @classmethod
     def _send_ctrl_chord(cls, vk: int) -> None:

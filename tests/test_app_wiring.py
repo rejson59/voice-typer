@@ -86,6 +86,12 @@ class AppSignalWiringTests(unittest.TestCase):
         self.assertIn("def _confirm_overlay_healthy(", source)
         self.assertIn("pill_reposition = Signal(int, int, int)", source)
         self.assertIn("def _on_pill_reposition(", source)
+        self.assertIn("live_partial = Signal(int, int, str)", source)
+        self.assertIn("live_commit = Signal(int, int, str)", source)
+        self.assertIn("live_finished = Signal(int, str)", source)
+        self.assertIn("def _on_live_partial(", source)
+        self.assertIn("def _on_live_commit(", source)
+        self.assertIn("def _on_live_finished(", source)
 
 
 if __name__ == "__main__":

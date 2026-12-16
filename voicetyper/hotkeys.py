@@ -1,12 +1,15 @@
 """System-wide keyboard listener for configurable PTT/toggle and Escape."""
 from __future__ import annotations
 
+import sys
 import threading
 
 try:
     from pynput import keyboard
 except Exception:  # pragma: no cover - headless test environments without display server
     keyboard = None
+
+VOICETYPER_INJECTED_EXTRA_INFO = 0x56545950
 
 
 class GlobalHotkey:
@@ -34,9 +37,17 @@ class GlobalHotkey:
         if start_listener:
             if keyboard is None:
                 raise RuntimeError("Moduł pynput.keyboard jest niedostępny.")
-            self._listener = keyboard.Listener(on_press=self._press, on_release=self._release)
+            kwargs = {}
+            if sys.platform == "win32":
+                kwargs["win32_event_filter"] = self._win32_event_filter
+            self._listener = keyboard.Listener(on_press=self._press, on_release=self._release, **kwargs)
             self._listener.daemon = True
             self._listener.start()
+
+    @staticmethod
+    def _win32_event_filter(_msg, data) -> bool:
+        """Ignore synthetic keystrokes injected by VoiceTyper itself while letting external remappers work."""
+        return getattr(data, "dwExtraInfo", 0) != VOICETYPER_INJECTED_EXTRA_INFO
 
     @staticmethod
     def key_name(key) -> str | None:

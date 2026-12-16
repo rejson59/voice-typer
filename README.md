@@ -20,9 +20,8 @@ Po uruchomieniu aplikacja pozostaje w zasobniku systemowym. Kliknij ikonę w zas
 
 ## Funkcje
 
-- PL / EN / automatyczne wykrywanie języka; wybór ultra-szybkiego modelu `parakeet-v3` (ONNX INT8, bez 30-sekundowego paddingu) lub modeli Faster-Whisper (`tiny`, `base`, `small`, `large-v3-turbo`) ze zoptymalizowanym dekodowaniem `beam 1`, `without_timestamps=True`, scalaniem kolejki chunków i nieblokującym startem nagrywania.
-- Test mikrofonu, odświeżanie urządzeń, automatyczny powrót do domyślnego mikrofonu, wzmocnienie i filtr ciszy; pozycjonowanie pigułki korzysta z caret Win32 lub UI Automation dla edytorów przeglądarkowych z przeliczaniem współrzędnych High-DPI.
-- Przetwarzanie w trakcie mówienia (VAD chunking po krótkich pauzach) — ukończone zdania rozpoznają się w tle jeszcze przed zakończeniem nagrania; dodatkowo opcjonalne wklejanie zdanie po zdaniu na bieżąco oraz automatyczne kończenie nagrania po ciszy w trybie przełączania (0,8–4,0 s).
+- PL / EN / automatyczne wykrywanie języka; wybór ultra-szybkiego modelu offline `parakeet-v3` (ONNX INT8, bez 30-sekundowego paddingu, z rozgrzewką silnika po załadowaniu), opcjonalnego trybu chmurowego **Groq Cloud (`whisper-large-v3-turbo`, ~0,15 s end-to-end z darmowym kluczem szyfrowanym w Windows DPAPI)** lub modeli Faster-Whisper (`tiny`, `base`, `small`, `large-v3-turbo`).
+- **Pisanie na żywo słowo po słowie (jak Gboard, domyślnie włączone)**: słowa pojawiają się bezpośrednio w aktywnym polu tekstowym już w trakcie mówienia przez natywne `SendInput` (`KEYEVENTF_UNICODE`, `<1 ms`, bez dotykania schowka), z płynną korektą końcówki i niemal zerowym czasem oczekiwania po zakończeniu wypowiedzi. Dostępny jest też tryb klasyczny po pauzach (`streaming_chunks` / `live_insert`) oraz auto-stop po ciszy (0,8–4,0 s).
 - Opcjonalny podgląd częściowego rozpoznania, korekta tekstu przed wklejeniem, format zwykły / lista / kod oraz szybkie cofnięcie ostatniego wklejenia.
 - Prywatny słownik zamian i profile formatowania przypisane do aktywnej aplikacji; wybrany język jest zawsze stosowany globalnie i nie może zostać po cichu nadpisany profilem.
 - Historia z wyszukiwaniem, usuwaniem wpisów, limitem przechowywania i opcjonalnym szyfrowaniem Windows DPAPI; można też całkowicie wyłączyć zapisywanie historii.
@@ -81,7 +80,9 @@ Konfiguracja lintera znajduje się w `pyproject.toml`.
 - `voicetyper/app.py` — główna orkiestracja: zasobnik, maszyna stanów, audio, modele, benchmark i aktualizacje.
 - `voicetyper/ui.py` — ikona zasobnika, animowana pigułka, ustawienia, podgląd i okno benchmarku.
 - `voicetyper/config.py` — trwałe ustawienia, migracja konfiguracji, retencja i szyfrowanie historii DPAPI.
-- `voicetyper/stt.py` — niezależny lokalny silnik Faster-Whisper CPU/int8.
+- `voicetyper/stt.py` — lokalny silnik mowy (`parakeet-v3` ONNX INT8, Faster-Whisper CPU/CUDA, warm-up) oraz integracja opcjonalnej chmury Groq.
+- `voicetyper/live_typing.py` — ciągłe pisanie na żywo słowo po słowie (sliding-window `RealtimeLiveSession` + `<1 ms` Win32 `SendInput` `KEYEVENTF_UNICODE` diff).
+- `voicetyper/cloud_stt.py` — opcjonalny klient HTTPS Groq (`whisper-large-v3-turbo`, ~0,15 s, klucz szyfrowany DPAPI).
 - `voicetyper/streaming.py` — dzielenie mowy na fragmenty po pauzach (VAD chunking), detekcja ciszy (auto-stop) i kolejka rozpoznawania w tle.
 - `voicetyper/audio.py` — przechwytywanie mikrofonu w RAM-ie, bramka szumów i poziom sygnału.
 - `voicetyper/hotkeys.py` — globalny skrót (PTT/toggle), przechwytywanie klawisza i `Esc`.
