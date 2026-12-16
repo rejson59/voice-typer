@@ -198,6 +198,41 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(cleared["total_dictations"], 0)
             self.assertEqual(cleared["total_words"], 0)
 
+    def test_ui_theme_tray_updater_and_window_geometry_persistence_and_sanitization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            store = SettingsStore(path)
+            store.set("theme", "dark")
+            store.set("close_to_tray", False)
+            store.set("minimize_to_tray", True)
+            store.set("start_minimized", False)
+            store.set("auto_check_updates", False)
+            store.set("update_source_url", "https://updates.example.com/voicetyper.json")
+            store.set("window_geometry", {"x": 140, "y": 90, "w": 1020, "h": 710, "maximized": True})
+
+            reopened = SettingsStore(path)
+            self.assertEqual(reopened.get("theme"), "dark")
+            self.assertIs(reopened.get("close_to_tray"), False)
+            self.assertIs(reopened.get("minimize_to_tray"), True)
+            self.assertIs(reopened.get("start_minimized"), False)
+            self.assertIs(reopened.get("auto_check_updates"), False)
+            self.assertEqual(reopened.get("update_source_url"), "https://updates.example.com/voicetyper.json")
+            self.assertEqual(
+                reopened.get("window_geometry"),
+                {"x": 140, "y": 90, "w": 1020, "h": 710, "maximized": True},
+            )
+
+            # Corrupt/untrusted values must fall back safely.
+            path.write_text(json.dumps({
+                "theme": "neon-rainbow",
+                "update_source_url": "http://insecure.example.com/manifest.json",
+                "window_geometry": {"x": "bad", "y": 10, "w": 50, "h": 50},
+            }), encoding="utf-8")
+            sanitized = SettingsStore(path)
+            self.assertEqual(sanitized.get("theme"), "system")
+            self.assertEqual(sanitized.get("update_source_url"), "")
+            self.assertIsNone(sanitized.get("window_geometry"))
+
 
 if __name__ == "__main__":
     unittest.main()

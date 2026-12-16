@@ -37,9 +37,9 @@ Name: "desktopicon"; Description: "Utwórz skrót na pulpicie"; GroupDescription
 Source: "..\dist\VoiceTyper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; IconFilename: "{app}\VoiceTyper.exe"
+Name: "{autoprograms}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; WorkingDir: "{app}"; IconFilename: "{app}\VoiceTyper.exe"; Comment: "Minimalistyczne dyktowanie głosowe dla Windows"
 Name: "{autoprograms}\Odinstaluj VoiceTyper"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; Tasks: desktopicon; IconFilename: "{app}\VoiceTyper.exe"
+Name: "{autodesktop}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; WorkingDir: "{app}"; Tasks: desktopicon; IconFilename: "{app}\VoiceTyper.exe"; Comment: "Minimalistyczne dyktowanie głosowe dla Windows"
 
 [Run]
 Filename: "{app}\VoiceTyper.exe"; Description: "Uruchom VoiceTyper"; Flags: postinstall nowait skipifsilent

@@ -24,6 +24,41 @@ _ALLOWED_DOWNLOAD_HOSTS = {
 _MAX_INSTALLER_BYTES = 512 * 1024 * 1024
 _ASSET_NAME = "VoiceTyper-Setup.exe"
 _TAG_PREFIX = "voicetyper-windows-"
+DEFAULT_UPDATE_SOURCE_URL = f"https://api.github.com/repos/{_REPO}/releases"
+
+
+def parse_semver(version: str) -> tuple[int, ...]:
+    """Parse a semantic version string such as '1.2.3' or 'v1.2.3' into an integer tuple."""
+    cleaned = str(version or "").strip().lstrip("vV")
+    parts = []
+    for token in cleaned.split("."):
+        digits = ""
+        for ch in token:
+            if ch.isdigit():
+                digits += ch
+            else:
+                break
+        if digits:
+            parts.append(int(digits))
+    return tuple(parts) if parts else (0,)
+
+
+def format_update_error(exc: Exception) -> str:
+    """Turn network, rate-limit, and verification exceptions into concise Polish user messages."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in (403, 429):
+            return "Przekroczono chwilowy limit zapytań serwera aktualizacji (HTTP 403/429). Spróbuj później."
+        if exc.code == 404:
+            return "Nie znaleziono źródła aktualizacji (HTTP 404)."
+        return f"Serwer aktualizacji zwrócił błąd HTTP {exc.code}."
+    if isinstance(exc, urllib.error.URLError):
+        return "Brak połączenia z serwerem aktualizacji. Sprawdź dostęp do internetu."
+    if isinstance(exc, TimeoutError):
+        return "Przekroczono czas oczekiwania na odpowiedź serwera aktualizacji."
+    if isinstance(exc, json.JSONDecodeError):
+        return "Manifest aktualizacji ma nieprawidłowy format JSON."
+    text = str(exc).strip()
+    return text if text else "Nie udało się sprawdzić aktualizacji."
 
 
 def validate_release_url(url: str) -> None:
@@ -100,10 +135,54 @@ def select_latest_release(
         best = {
             "build_number": number,
             "tag_name": release.get("tag_name", ""),
+            "version": release.get("name") or release.get("tag_name", ""),
+            "notes": str(release.get("body") or "").strip(),
             "url": asset.get("browser_download_url", ""),
             "digest": asset.get("digest") or "",
         }
     return best
+
+
+def fetch_manifest_update(
+    manifest_url: str,
+    current_version: str,
+    current_build: int = 0,
+    timeout: int = 8,
+) -> dict[str, Any] | None:
+    """Check an optional custom HTTPS JSON update manifest.
+
+    Expected JSON keys: ``version`` (str), optional ``build_number`` (int),
+    ``download_url`` (or ``url``), ``sha256`` (or ``digest``), and optional ``notes`` (str).
+    """
+    parsed = urllib.parse.urlparse(manifest_url.strip())
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Adres źródła aktualizacji musi zaczynać się od https://.")
+    headers = {"User-Agent": "VoiceTyper-UpdateChecker", "Accept": "application/json"}
+    with urllib.request.urlopen(Request(manifest_url.strip(), headers=headers), timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("Manifest aktualizacji musi być obiektem JSON.")
+    remote_version = str(payload.get("version") or "").strip()
+    remote_build = int(payload.get("build_number") or 0)
+    download_url = str(payload.get("download_url") or payload.get("url") or "").strip()
+    digest = str(payload.get("sha256") or payload.get("digest") or "").strip()
+    notes = str(payload.get("notes") or payload.get("changelog") or "").strip()
+    if not download_url:
+        raise ValueError("Manifest aktualizacji nie zawiera adresu instalatora.")
+    validate_release_url(download_url)
+
+    newer_by_build = remote_build > int(current_build) and remote_build > 0
+    newer_by_ver = bool(remote_version) and parse_semver(remote_version) > parse_semver(current_version)
+    if not (newer_by_build or newer_by_ver):
+        return None
+    return {
+        "build_number": remote_build,
+        "tag_name": remote_version or f"build-{remote_build}",
+        "version": remote_version or f"build {remote_build}",
+        "notes": notes,
+        "url": download_url,
+        "digest": digest if digest.startswith("sha256:") else (f"sha256:{digest}" if digest else ""),
+    }
 
 
 def fetch_releases(include_prerelease: bool, per_page: int = 100, timeout: int = 8) -> list[dict[str, Any]]:

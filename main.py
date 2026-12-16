@@ -304,6 +304,28 @@ def _transcription_smoke_test() -> int:
         return 3
 
 
+def _install_qt_log_handler() -> None:
+    """Forward Qt warnings/errors into the rotating file logger safely."""
+    try:
+        from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+        from voicetyper.logging_setup import get_logger
+
+        qt_logger = get_logger("voicetyper.qt")
+
+        def _handler(msg_type, _context, message):
+            text = str(message or "").strip()
+            if not text:
+                return
+            if msg_type in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+                qt_logger.error("Qt: %s", text)
+            elif msg_type == QtMsgType.QtWarningMsg:
+                qt_logger.warning("Qt: %s", text)
+
+        qInstallMessageHandler(_handler)
+    except Exception:
+        pass
+
+
 def _boot_runtime(app, smoke_test: bool, updates_dir: Path | None = None):
     """Instantiate VoiceTyperApp, rolling back to previous/built-in code if an overlay fails."""
     finder: _OverlayFinder | None = None
@@ -318,9 +340,9 @@ def _boot_runtime(app, smoke_test: bool, updates_dir: Path | None = None):
 
     try:
         from voicetyper.app import VoiceTyperApp
-        from voicetyper.ui import tray_icon
+        from voicetyper.icons import app_icon
 
-        app.setWindowIcon(tray_icon())
+        app.setWindowIcon(app_icon())
         return VoiceTyperApp(app, smoke_test=smoke_test)
     except Exception:
         if finder is None or active_sha is None or target_dir is None:
@@ -331,18 +353,18 @@ def _boot_runtime(app, smoke_test: bool, updates_dir: Path | None = None):
             fallback_finder = _install_overlay_finder(fallback_dir)
             try:
                 from voicetyper.app import VoiceTyperApp
-                from voicetyper.ui import tray_icon
+                from voicetyper.icons import app_icon
 
-                app.setWindowIcon(tray_icon())
+                app.setWindowIcon(app_icon())
                 return VoiceTyperApp(app, smoke_test=smoke_test)
             except Exception:
                 _remove_overlay_finder(fallback_finder)
                 _rollback_code_overlay(target_dir, fallback_sha)
         # Final fallback: built-in code bundled inside VoiceTyper.exe.
         from voicetyper.app import VoiceTyperApp
-        from voicetyper.ui import tray_icon
+        from voicetyper.icons import app_icon
 
-        app.setWindowIcon(tray_icon())
+        app.setWindowIcon(app_icon())
         return VoiceTyperApp(app, smoke_test=smoke_test)
 
 
@@ -368,6 +390,20 @@ def main() -> int:
         return 0
     stop_listener = None
     try:
+        try:
+            from voicetyper import __version__
+            from voicetyper.logging_setup import get_logger, setup_logging
+
+            setup_logging()
+            get_logger("main").info(
+                "VoiceTyper starting (version=%s, frozen=%s, smoke_test=%s)",
+                __version__,
+                bool(getattr(sys, "frozen", False)),
+                "--smoke-test" in sys.argv,
+            )
+        except Exception:
+            pass
+
         # Pre-import onnxruntime before PySide6 so Windows resolves the bundled
         # Microsoft C++ runtime for ONNX before Qt loads any DLLs.
         try:
@@ -382,24 +418,42 @@ def main() -> int:
         app.setApplicationName("VoiceTyper")
         app.setOrganizationName("VoiceTyper")
         app.setQuitOnLastWindowClosed(False)
+        _install_qt_log_handler()
         runtime = _boot_runtime(app, smoke_test=smoke_test)
         # Keep runtime alive for the lifetime of QApplication.
         app._voicetyper_runtime = runtime
         if not smoke_test:
             stop_listener = _start_activation_listener(runtime.signals.show_settings.emit)
         if smoke_test:
-            # Exercise the real tray/settings UI and preferred pill placement while
-            # avoiding global input and physical audio/model access on the CI runner.
+            # Exercise the real tray/settings UI, icon resources, theme switching,
+            # custom chrome, and preferred pill placement while avoiding global
+            # input and physical audio/model access on the CI runner.
+            from voicetyper.icons import app_icon, resolve_resource_path
+            from voicetyper.ui import ModelBenchmarkDialog
+
+            if app_icon().isNull():
+                return 7
+            ico_path = resolve_resource_path("assets", "voicetyper.ico")
+            if getattr(sys, "frozen", False) and not ico_path.is_file():
+                return 8
+
+            runtime.open_settings()
+            for tab_idx in range(5):
+                runtime.settings.select_tab(tab_idx)
+            runtime._apply_theme("dark")
+            runtime._apply_theme("light")
+            runtime._apply_theme("system")
+
             # Exercise lazy UI Automation initialization too; this is used to
             # anchor the pill to browser text inputs lacking a Win32 caret.
             runtime._uia_text_bounds(int(runtime.settings.winId()))
-            from voicetyper.ui import ModelBenchmarkDialog
-            benchmark_dialog = ModelBenchmarkDialog(runtime.settings)
+
+            benchmark_dialog = ModelBenchmarkDialog(runtime.settings, palette=runtime._palette)
             if set(benchmark_dialog.selected_models()) != {"parakeet-v3", "tiny", "small"}:
                 return 6
             benchmark_dialog.close()
             runtime.pill.reveal((0, 0))
-            QTimer.singleShot(2500, app.quit)
+            QTimer.singleShot(2500, runtime.quit)
         return app.exec()
     finally:
         if stop_listener is not None:

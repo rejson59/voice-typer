@@ -58,19 +58,25 @@ def main(root: Path = ROOT) -> Path:
     def px(value: int | float) -> int:
         return int(value * scale)
 
-    # Muted charcoal app tile with a clean microphone glyph matching the tray icon.
+    # Minimalist matte charcoal app emblem with geometric microphone glyph and muted cobalt indicator,
+    # matching the in-app title bar and system tray icon across every resolution.
     draw.rounded_rectangle(
         (px(12), px(12), px(244), px(244)),
-        radius=px(66),
-        fill=(34, 38, 43, 255),
-        outline=(79, 87, 96, 255),
-        width=px(5),
+        radius=px(64),
+        fill=(24, 28, 34, 255),
+        outline=(52, 60, 72, 255),
+        width=px(8),
     )
-    line = (204, 217, 207, 255)
-    draw.rounded_rectangle((px(106), px(57), px(150), px(143)), radius=px(22), outline=line, width=px(9))
-    draw.arc((px(80), px(91), px(176), px(184)), start=0, end=180, fill=line, width=px(9))
-    draw.line((px(128), px(178), px(128), px(205)), fill=line, width=px(9))
-    draw.line((px(102), px(207), px(154), px(207)), fill=line, width=px(9))
+    line = (241, 243, 246, 255)
+    draw.rounded_rectangle((px(100), px(56), px(156), px(148)), radius=px(28), outline=line, width=px(14))
+    draw.arc((px(72), px(80), px(184), px(180)), start=0, end=180, fill=line, width=px(14))
+    # Round caps for the cradle arc so edges stay crisp at every size
+    draw.ellipse((px(72), px(123), px(86), px(137)), fill=line)
+    draw.ellipse((px(170), px(123), px(184), px(137)), fill=line)
+    draw.line((px(128), px(176), px(128), px(204)), fill=line, width=px(14))
+    draw.rounded_rectangle((px(92), px(197), px(164), px(211)), radius=px(7), fill=line)
+    # Subtle muted cobalt indicator dot inside microphone capsule
+    draw.ellipse((px(118), px(78), px(138), px(98)), fill=(79, 134, 232, 255))
     icon = canvas.resize((size, size), Image.Resampling.LANCZOS)
     icon.save(output, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     py_files, native_hashes = compute_build_manifest(root)
