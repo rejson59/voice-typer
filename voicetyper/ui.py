@@ -1789,7 +1789,8 @@ class SettingsWindow(QDialog):
         self._emit_geometry()
 
     def closeEvent(self, event) -> None:
-        if self._quitting:
+        if self._quitting or not event.spontaneous():
+            self._emit_geometry()
             event.accept()
             return
         event.ignore()

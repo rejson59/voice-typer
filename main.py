@@ -453,7 +453,7 @@ def main() -> int:
                 return 6
             benchmark_dialog.close()
             runtime.pill.reveal((0, 0))
-            QTimer.singleShot(2500, app.quit)
+            QTimer.singleShot(2500, runtime.quit)
         return app.exec()
     finally:
         if stop_listener is not None:
