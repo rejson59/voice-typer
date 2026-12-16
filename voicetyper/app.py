@@ -59,7 +59,13 @@ from .live_typing import (
     compute_live_diff,
     format_live_segment,
 )
-from .logging_setup import get_log_file_path, get_logger, open_log_file, open_log_folder
+from .logging_setup import (
+    ensure_stdio_streams,
+    get_log_file_path,
+    get_logger,
+    open_log_file,
+    open_log_folder,
+)
 from .postprocess import apply_customizations, apply_format, clean_transcript
 from .streaming import (
     SpeechChunker,
@@ -146,6 +152,7 @@ class _NoopHotkeys:
 
 class VoiceTyperApp:
     def __init__(self, app: QApplication, smoke_test: bool = False):
+        ensure_stdio_streams()
         self.app = app
         self.smoke_test = smoke_test
         self.store = SettingsStore()
