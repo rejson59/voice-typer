@@ -133,6 +133,43 @@ class SpeechEngineTests(unittest.TestCase):
         self.assertTrue(dg_ready.ready)
         self.assertIn("Deepgram", dg_ready.backend_label)
 
+    def test_parakeet_load_succeeds_when_stdout_and_stderr_are_none(self):
+        import os
+        import sys
+        import types
+        from unittest.mock import patch
+
+        fake_model = FakeParakeetModel()
+
+        def fake_load_model(*_args, **_kwargs):
+            # Simulate huggingface_hub/tqdm writing download progress to stderr/stdout
+            # under PyInstaller console=False builds where standard streams start as None.
+            sys.stderr.write("Downloading model.onnx 100%\n")
+            sys.stderr.flush()
+            sys.stdout.write("Ready\n")
+            return fake_model
+
+        class FakeSessionOptions:
+            def add_session_config_entry(self, *_args):
+                pass
+
+        fake_ort = types.SimpleNamespace(
+            SessionOptions=FakeSessionOptions,
+            ExecutionMode=types.SimpleNamespace(ORT_SEQUENTIAL=0),
+            GraphOptimizationLevel=types.SimpleNamespace(ORT_ENABLE_ALL=99),
+            get_available_providers=lambda: ["CPUExecutionProvider"],
+        )
+        fake_onnx_asr = types.SimpleNamespace(load_model=fake_load_model)
+
+        with patch.object(sys, "stdout", None), \
+             patch.object(sys, "stderr", None), \
+             patch.dict(sys.modules, {"onnxruntime": fake_ort, "onnx_asr": fake_onnx_asr}):
+            engine = SpeechEngine(PARAKEET_MODEL_ID)
+            engine.load()
+            self.assertTrue(engine.ready)
+            self.assertEqual(os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS"), "1")
+            self.assertEqual(os.environ.get("TQDM_DISABLE"), "1")
+
 
 if __name__ == "__main__":
     unittest.main()

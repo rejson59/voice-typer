@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .logging_setup import ensure_stdio_streams
+
 PARAKEET_MODEL_ID = "parakeet-v3"
 PARAKEET_ONNX_NAME = "nemo-parakeet-tdt-0.6b-v3"
 GROQ_MODEL_ID = "groq-turbo"
@@ -17,6 +19,19 @@ SAMPLE_RATE = 16000
 _PARAKEET_MAX_WINDOW_SAMPLES = SAMPLE_RATE * 20
 _PARAKEET_SPLIT_THRESHOLD_SAMPLES = SAMPLE_RATE * 22
 _SILENCE_PEAK_THRESHOLD = 1e-4
+
+
+def _prepare_model_download_env() -> None:
+    """Ensure model downloaders (huggingface_hub/tqdm) work when console=False sets stdout/stderr to None."""
+    ensure_stdio_streams()
+    os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+    os.environ.setdefault("TQDM_DISABLE", "1")
+    try:
+        from huggingface_hub.utils import disable_progress_bars
+
+        disable_progress_bars()
+    except Exception:
+        pass
 
 
 def optimal_cpu_threads(logical_cpus: int | None = None) -> int:
@@ -178,6 +193,7 @@ class SpeechEngine:
         self._engine_kind = "deepgram_ws"
 
     def _load_parakeet(self) -> None:
+        _prepare_model_download_env()
         import onnx_asr
         import onnxruntime as ort
 
@@ -225,6 +241,7 @@ class SpeechEngine:
         self._engine_kind = "onnx_asr"
 
     def _load_whisper(self, force_cpu: bool = False) -> None:
+        _prepare_model_download_env()
         from faster_whisper import WhisperModel
 
         model_source = self.model_name
@@ -262,6 +279,7 @@ class SpeechEngine:
         with self._lock:
             if self._model is not None:
                 return
+            _prepare_model_download_env()
             try:
                 if self.model_name == PARAKEET_MODEL_ID:
                     self._load_parakeet()

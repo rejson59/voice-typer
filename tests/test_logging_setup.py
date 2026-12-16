@@ -90,6 +90,19 @@ class LoggingSetupTests(unittest.TestCase):
                 self.assertFalse(logging_setup.open_log_file(target))
                 self.assertFalse(logging_setup.open_log_folder(target))
 
+    def test_ensure_stdio_streams_replaces_none_streams_for_windowed_exe(self):
+        with patch.object(logging_setup.sys, "stdout", None), \
+             patch.object(logging_setup.sys, "stderr", None), \
+             patch.object(logging_setup.sys, "__stdout__", None), \
+             patch.object(logging_setup.sys, "__stderr__", None):
+            logging_setup.ensure_stdio_streams()
+            self.assertIsNotNone(logging_setup.sys.stdout)
+            self.assertIsNotNone(logging_setup.sys.stderr)
+            self.assertEqual(logging_setup.sys.stdout.write("hello"), 5)
+            self.assertEqual(logging_setup.sys.stderr.write("progress"), 8)
+            logging_setup.sys.stderr.flush()
+            self.assertFalse(logging_setup.sys.stderr.isatty())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 """Safe rotating error/event logger with automatic secret redaction for VoiceTyper."""
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
@@ -13,6 +14,39 @@ from pathlib import Path
 LOG_FILE_NAME = "voicetyper.log"
 MAX_LOG_BYTES = 1_048_576  # 1 MiB per file
 BACKUP_COUNT = 3
+
+
+class _NullTextStream(io.TextIOBase):
+    """Safe no-op text stream replacing None stdout/stderr in console=False Windows builds."""
+
+    encoding = "utf-8"
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s: str) -> int:
+        return len(s) if isinstance(s, str) else 0
+
+    def writelines(self, lines) -> None:
+        return None
+
+    def flush(self) -> None:
+        return None
+
+    def isatty(self) -> bool:
+        return False
+
+
+def ensure_stdio_streams() -> None:
+    """Guarantee writable sys.stdout and sys.stderr even under PyInstaller console=False."""
+    if sys.stdout is None:
+        sys.stdout = _NullTextStream()
+    if sys.stderr is None:
+        sys.stderr = _NullTextStream()
+    if getattr(sys, "__stdout__", None) is None:
+        sys.__stdout__ = sys.stdout
+    if getattr(sys, "__stderr__", None) is None:
+        sys.__stderr__ = sys.stderr
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bgsk_[A-Za-z0-9_-]{12,}\b"), "gsk_[REDACTED]"),
@@ -88,6 +122,7 @@ def setup_logging(
     Returns the log file path on success, or ``None`` if the directory is unwritable.
     """
     global _ACTIVE_LOG_PATH, _ACTIVE_HANDLER
+    ensure_stdio_streams()
     target_dir = Path(log_dir) if log_dir is not None else default_log_dir()
     target_file = target_dir / LOG_FILE_NAME
 
