@@ -94,6 +94,41 @@ class AiPolishTests(unittest.TestCase):
                 rewrite_selection_groq("hej", "popraw", "gsk_bad")
         self.assertIn("401", str(ctx.exception))
 
+    def test_detect_app_category_inspects_browser_tab_titles(self):
+        self.assertEqual(detect_app_category("chrome.exe", "Skrzynka odbiorcza - Gmail - Google Chrome"), "email")
+        self.assertEqual(detect_app_category("msedge.exe", "#general | Slack - Microsoft Edge"), "chat")
+        self.assertEqual(detect_app_category("firefox.exe", "Pull requests · rejson59/voice-typer · GitHub"), "code")
+        self.assertEqual(detect_app_category("brave.exe", "Plan sprintu - Dokumenty Google"), "document")
+        self.assertEqual(detect_app_category("chrome.exe", "Wikipedia, wolna encyklopedia"), "default")
+        self.assertEqual(detect_app_category("chrome.exe", ""), "default")
+
+    def test_polish_and_rewrite_pass_selected_model_and_dictionary_terms(self):
+        captured = []
+
+        def fake_urlopen(req, timeout=None):
+            captured.append(json.loads(req.data.decode("utf-8")))
+            return _FakeResponse({"choices": [{"message": {"content": "VoiceTyper działa na PySide6."}}]})
+
+        with patch("voicetyper.ai_polish.ai_urlopen", side_effect=fake_urlopen):
+            polish_transcript_groq(
+                "voicetyper działa na pyside",
+                "gsk_key",
+                model="llama-3.3-70b-versatile",
+                context_terms=["VoiceTyper", "PySide6", "VoiceTyper"],
+            )
+            rewrite_selection_groq(
+                "tekst",
+                "popraw",
+                "gsk_key",
+                model="unknown-model-name",
+                context_terms=["Supabase"],
+            )
+
+        self.assertEqual(captured[0]["model"], "llama-3.3-70b-versatile")
+        self.assertIn("VoiceTyper, PySide6", captured[0]["messages"][0]["content"])
+        self.assertEqual(captured[1]["model"], "llama-3.1-8b-instant")
+        self.assertIn("Supabase", captured[1]["messages"][0]["content"])
+
 
 if __name__ == "__main__":
     unittest.main()

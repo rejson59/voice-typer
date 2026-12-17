@@ -244,6 +244,30 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(sanitized.get("update_source_url"), "")
             self.assertIsNone(sanitized.get("window_geometry"))
 
+    def test_package_2b_and_3_settings_defaults_roundtrip_and_sanitization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            store = SettingsStore(path)
+            self.assertEqual(store.get("ai_polish_model"), "llama-3.1-8b-instant")
+            self.assertTrue(store.get("remove_fillers"))
+            self.assertTrue(store.get("smart_chat_punctuation"))
+            self.assertTrue(store.get("smart_spacing"))
+
+            store.set("ai_polish_model", "llama-3.3-70b-versatile")
+            store.set("remove_fillers", False)
+            store.set("smart_chat_punctuation", False)
+            store.set("smart_spacing", False)
+
+            reopened = SettingsStore(path)
+            self.assertEqual(reopened.get("ai_polish_model"), "llama-3.3-70b-versatile")
+            self.assertFalse(reopened.get("remove_fillers"))
+            self.assertFalse(reopened.get("smart_chat_punctuation"))
+            self.assertFalse(reopened.get("smart_spacing"))
+
+            path.write_text(json.dumps({"ai_polish_model": "invalid-model"}), encoding="utf-8")
+            sanitized = SettingsStore(path)
+            self.assertEqual(sanitized.get("ai_polish_model"), "llama-3.1-8b-instant")
+
 
 if __name__ == "__main__":
     unittest.main()

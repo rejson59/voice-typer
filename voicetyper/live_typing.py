@@ -176,11 +176,20 @@ def format_live_segment(
     is_final: bool = False,
     code_mode: bool = False,
     customizer=None,
+    remove_fillers: bool = False,
+    chat_style: bool = False,
+    auto_question_mark: bool = True,
 ) -> str:
     """Format a live partial or committed segment smoothly without flickering punctuation."""
     if not raw or not raw.strip():
         return ""
-    cleaned = clean_transcript(raw, code_mode=code_mode)
+    cleaned = clean_transcript(
+        raw,
+        code_mode=code_mode,
+        remove_fillers=remove_fillers,
+        auto_question_mark=auto_question_mark,
+        chat_style=(chat_style and is_final and not previous_committed.strip()),
+    )
     if customizer is not None:
         cleaned = customizer(cleaned)
     cleaned = deduplicate_boundary_overlap(previous_committed, cleaned)
@@ -473,6 +482,9 @@ class RealtimeLiveSession:
         self._session_frames: list[np.ndarray] = []
         self._session_samples = 0
         self._session_overflowed = False
+        self._archive_frames: deque[np.ndarray] = deque()
+        self._archive_samples = 0
+        self._max_archive_samples = self.sample_rate * 60
 
         self.on_partial = on_partial
         self.on_commit = on_commit
@@ -524,7 +536,7 @@ class RealtimeLiveSession:
         return str(getattr(self._vad, "backend_name", "custom"))
 
     def _engine_is_whisper(self) -> bool:
-        return getattr(self.engine, "_engine_kind", "") == "faster_whisper"
+        return getattr(self.engine, "_engine_kind", "") in ("whisper", "faster_whisper")
 
     def _transcribe_audio(
         self,
@@ -576,6 +588,15 @@ class RealtimeLiveSession:
             self._fallback_count -= len(self._fallback_frames.pop(0))
 
     def _record_session_audio(self, samples: np.ndarray, initial_pre_roll: list[np.ndarray] | None = None) -> None:
+        if initial_pre_roll:
+            for chunk in initial_pre_roll:
+                self._archive_frames.append(chunk)
+                self._archive_samples += chunk.size
+        self._archive_frames.append(samples)
+        self._archive_samples += samples.size
+        while self._archive_frames and self._archive_samples > self._max_archive_samples:
+            self._archive_samples -= self._archive_frames.popleft().size
+
         if not self.two_pass_finalize or self._session_overflowed:
             return
         if initial_pre_roll:
@@ -588,6 +609,16 @@ class RealtimeLiveSession:
             self._session_overflowed = True
             self._session_frames.clear()
             self._session_samples = 0
+
+    def export_session_audio(self) -> np.ndarray | None:
+        """Return a trimmed copy of the last utterance captured by this session (up to 60 s)."""
+        with self._lock:
+            if self._archive_frames:
+                combined = np.concatenate(list(self._archive_frames))
+                return self._trim_silence(combined, self._silence_count)
+            if self._fallback_has_signal and self._fallback_frames:
+                return np.concatenate(self._fallback_frames)
+            return None
 
     def _trim_silence(self, audio: np.ndarray, silence_samples: int) -> np.ndarray:
         if silence_samples <= self.post_roll_samples or audio.size == 0:
@@ -741,6 +772,8 @@ class RealtimeLiveSession:
             self._cancelled = True
             self._finishing = True
             self._pending_frames.clear()
+            self._archive_frames.clear()
+            self._archive_samples = 0
         self._wakeup.set()
 
     def _take_two_pass_audio(self) -> tuple[np.ndarray | None, int | None]:

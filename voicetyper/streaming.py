@@ -73,6 +73,10 @@ class SpeechChunker:
         self._fallback_has_signal = False
         self._fallback_limit = self.sample_rate * 45
 
+        self._archive_frames: deque[np.ndarray] = deque()
+        self._archive_count = 0
+        self._archive_limit = self.sample_rate * 60
+
     @property
     def emitted_chunks(self) -> int:
         with self._lock:
@@ -146,6 +150,10 @@ class SpeechChunker:
 
         with self._lock:
             self._record_fallback(samples, rms)
+            self._archive_frames.append(samples)
+            self._archive_count += samples.size
+            while self._archive_frames and self._archive_count > self._archive_limit:
+                self._archive_count -= self._archive_frames.popleft().size
             if not self._in_speech:
                 if is_speech_start:
                     self._in_speech = True
@@ -253,6 +261,13 @@ class SpeechChunker:
             self._fallback_has_signal = False
             self._in_speech = False
             return result
+
+    def export_session_audio(self) -> np.ndarray | None:
+        """Return up to the last 60 seconds of recorded audio for re-transcription."""
+        with self._lock:
+            if not self._archive_frames:
+                return None
+            return np.concatenate(list(self._archive_frames))
 
 
 class StreamingTranscriber:
