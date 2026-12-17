@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -115,6 +115,7 @@ class Pill(QWidget):
         self.setFixedSize(236, 48)
         self._palette = palette
         self.state, self.level, self.phase = "idle", 0.0, 0.0
+        self.silence_progress = 0.0
         self.preview_text = ""
         self._drag = self._anim = self._fade = self._rest_position = None
         self._dismissing = False
@@ -136,11 +137,19 @@ class Pill(QWidget):
 
     def set_state(self, state: str, level: float = 0.0):
         self.state, self.level = state, max(0.0, min(1.0, level))
+        if state != "listening":
+            self.silence_progress = 0.0
         self.update()
 
     def set_level(self, level: float):
         self.level = max(0.0, min(1.0, level))
         self.update()
+
+    def set_silence_progress(self, ratio: float):
+        clamped = max(0.0, min(1.0, float(ratio)))
+        if abs(clamped - self.silence_progress) >= 0.01 or clamped in (0.0, 1.0):
+            self.silence_progress = clamped
+            self.update()
 
     def set_preview_text(self, text: str):
         self.preview_text = text.strip()
@@ -287,6 +296,22 @@ class Pill(QWidget):
                     p.setPen(QPen(bar_col, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                     bx = 62 + i * 8
                     p.drawLine(bx, int(cy - bar_h), bx, int(cy + bar_h))
+
+                if self.silence_progress > 0.02:
+                    track_x = 24.0
+                    track_w = float(self.width()) - 48.0
+                    track_y = float(self.height()) - 4.5
+                    track_bg = QColor(pal.pill_border)
+                    track_bg.setAlpha(120)
+                    p.setPen(QPen(track_bg, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                    p.drawLine(QPointF(track_x, track_y), QPointF(track_x + track_w, track_y))
+                    prog_col = QColor(accent)
+                    prog_col.setAlpha(185)
+                    p.setPen(QPen(prog_col, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                    p.drawLine(
+                        QPointF(track_x, track_y),
+                        QPointF(track_x + track_w * self.silence_progress, track_y),
+                    )
 
             if self.preview_text:
                 p.setPen(QColor(pal.pill_text))
@@ -659,6 +684,7 @@ class SettingsWindow(QDialog):
     hotkey_requested = Signal()
     setting_changed = Signal(str, object)
     microphone_test_requested = Signal(bool)
+    calibrate_mic_requested = Signal()
     refresh_devices_requested = Signal()
     copy_requested = Signal(str)
     delete_history_requested = Signal(int)
@@ -1050,9 +1076,17 @@ class SettingsWindow(QDialog):
         self.test_mic_button.setIconSize(QSize(13, 13))
         self.test_mic_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.test_mic_button.clicked.connect(lambda _checked=False: self._toggle_mic_test())
+        self.calibrate_mic_button = QPushButton("Kalibruj (3 s)")
+        self.calibrate_mic_button.setFixedHeight(32)
+        self.calibrate_mic_button.setToolTip(
+            "Mierzy poziom szumu pokoju przez 3 sekundy ciszy i dobiera bezpieczną bramkę szumów."
+        )
+        self.calibrate_mic_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.calibrate_mic_button.clicked.connect(lambda _checked=False: self.calibrate_mic_requested.emit())
         mc_layout.addWidget(self.mic_combo)
         mc_layout.addWidget(self.refresh_mic_button)
         mc_layout.addWidget(self.test_mic_button)
+        mc_layout.addWidget(self.calibrate_mic_button)
         box2.addLayout(_setting_row("Urządzenie wejściowe", mic_controls))
 
         self.mic_meter = QProgressBar()
@@ -1060,6 +1094,15 @@ class SettingsWindow(QDialog):
         self.mic_meter.setTextVisible(False)
         self.mic_meter.setFixedHeight(5)
         box2.addWidget(self.mic_meter)
+        box2.addWidget(_divider())
+
+        self.auto_gain_check = self._make_toggle()
+        self.auto_gain_check.toggled.connect(lambda v: self.setting_changed.emit("auto_gain", v))
+        box2.addLayout(_setting_row(
+            "Automatyczny poziom głosu (AGC)",
+            self.auto_gain_check,
+            "Delikatnie wyrównuje cichszą mowę i chroni przed przesterowaniem bez podbijania szumu w ciszy.",
+        ))
         box2.addWidget(_divider())
 
         gain_wrap = QWidget()
@@ -1093,7 +1136,11 @@ class SettingsWindow(QDialog):
         self.gate_slider.valueChanged.connect(self._on_gate_changed)
         gtw.addWidget(self.gate_slider)
         gtw.addWidget(self.gate_value_label)
-        box2.addLayout(_setting_row("Bramka szumów", gate_wrap, "Tłumi cichy szum tła poniżej ustalonego progu."))
+        box2.addLayout(_setting_row(
+            "Bramka szumów",
+            gate_wrap,
+            "Miękki ekspander tłumi szum tła w ciszy bez ucinania cichych sylab i końcówek słów.",
+        ))
         layout.addLayout(g2)
 
         layout.addStretch(1)
@@ -1185,6 +1232,40 @@ class SettingsWindow(QDialog):
         ))
         box2.addWidget(_divider())
 
+        self.two_pass_check = self._make_toggle()
+        self.two_pass_check.toggled.connect(lambda v: self.setting_changed.emit("two_pass_finalize", v))
+        box2.addLayout(_setting_row(
+            "Korekta całego zdania po zatrzymaniu (Two-Pass)",
+            self.two_pass_check,
+            "Po zakończeniu wypowiedzi analizuje całe zdanie jednym ciągiem dla lepszej polskiej odmiany i interpunkcji.",
+        ))
+        box2.addWidget(_divider())
+
+        pause_widget = QWidget()
+        pl = QHBoxLayout(pause_widget)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(6)
+        self.pause_tolerance_buttons: dict[str, QPushButton] = {}
+        for key, title, tip in (
+            ("short", "Krótka", "Szybsze zatwierdzanie krótkich fraz (ok. 0,65 s pauzy)"),
+            ("natural", "Naturalna", "Zalecana do swobodnej mowy po polsku (ok. 1,05 s pauzy)"),
+            ("long", "Długa", "Pozwala dłużej się zastanowić w środku zdania (ok. 1,55 s pauzy)"),
+        ):
+            btn = QPushButton(title)
+            btn.setCheckable(True)
+            btn.setToolTip(tip)
+            btn.setFixedHeight(30)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _checked=False, value=key: self._set_pause_tolerance(value))
+            self.pause_tolerance_buttons[key] = btn
+            pl.addWidget(btn)
+        box2.addLayout(_setting_row(
+            "Tolerancja pauz w mowie",
+            pause_widget,
+            "Określa, jak długą przerwę na oddech lub namysł aplikacja traktuje jako część tego samego zdania.",
+        ))
+        box2.addWidget(_divider())
+
         self.ai_polish_check = self._make_toggle()
         self.ai_polish_check.toggled.connect(self._on_ai_polish_toggled)
         box2.addLayout(_setting_row(
@@ -1250,7 +1331,7 @@ class SettingsWindow(QDialog):
         asw.setContentsMargins(0, 0, 0, 0)
         asw.setSpacing(10)
         self.auto_stop_slider = QSlider(Qt.Orientation.Horizontal)
-        self.auto_stop_slider.setRange(8, 40)
+        self.auto_stop_slider.setRange(8, 60)
         self.auto_stop_slider.setFixedWidth(160)
         self.auto_stop_slider.valueChanged.connect(self._on_auto_stop_slider_changed)
         self.auto_stop_value_label = QLabel("1.6 s")
@@ -1896,6 +1977,7 @@ class SettingsWindow(QDialog):
         no_confirm = not self.preview_check.isChecked()
         self.gboard_live_typing_check.setEnabled(no_confirm)
         gboard_active = self.gboard_live_typing_check.isChecked() and no_confirm
+        self.two_pass_check.setEnabled(gboard_active)
         self.streaming_chunks_check.setEnabled(not gboard_active)
         can_live_insert = (not gboard_active) and self.streaming_chunks_check.isChecked() and no_confirm
         self.live_insert_check.setEnabled(can_live_insert)
@@ -1911,7 +1993,8 @@ class SettingsWindow(QDialog):
         self._pending_slider_settings.clear()
         controls = (
             self.mic_combo, self.model_combo, self.groq_key_edit, self.deepgram_key_edit,
-            self.gain_slider, self.gate_slider, self.gboard_live_typing_check,
+            self.auto_gain_check, self.gain_slider, self.gate_slider,
+            self.gboard_live_typing_check, self.two_pass_check,
             self.ai_polish_check, self.voice_commands_check, self.voice_send_check,
             self.sound_cues_check, self.duck_audio_check,
             self.streaming_chunks_check, self.live_insert_check,
@@ -1927,6 +2010,7 @@ class SettingsWindow(QDialog):
             self._set_mode_buttons(settings.get("mode", "push_to_talk"))
             self._set_language_buttons(settings.get("language", "pl"))
             self._set_format_buttons(settings.get("format_mode", "plain"))
+            self._set_pause_tolerance_buttons(settings.get("pause_tolerance", "natural"))
             self._set_theme_buttons(settings.get("theme", "system"))
             self._fill_devices(settings.get("microphone"))
             selected_model = settings.get("model", "tiny")
@@ -1934,6 +2018,7 @@ class SettingsWindow(QDialog):
             self.groq_key_edit.setText(str(settings.get("groq_api_key", "")))
             self.deepgram_key_edit.setText(str(settings.get("deepgram_api_key", "")))
 
+            self.auto_gain_check.setChecked(settings.get("auto_gain", True))
             gain_pct = int(round(float(settings.get("mic_gain", 1.0)) * 100))
             self.gain_slider.setValue(gain_pct)
             self.gain_value_label.setText(f"{gain_pct}%")
@@ -1943,6 +2028,7 @@ class SettingsWindow(QDialog):
             self.gate_value_label.setText(f"{gate_val:.3f}")
 
             self.gboard_live_typing_check.setChecked(settings.get("gboard_live_typing", True))
+            self.two_pass_check.setChecked(settings.get("two_pass_finalize", True))
             self.ai_polish_check.setChecked(settings.get("ai_polish", False))
             self.voice_commands_check.setChecked(settings.get("voice_commands", True))
             self.voice_send_check.setChecked(settings.get("voice_send_command", False))
@@ -1951,7 +2037,7 @@ class SettingsWindow(QDialog):
             self.streaming_chunks_check.setChecked(settings.get("streaming_chunks", True))
             self.live_insert_check.setChecked(settings.get("live_insert", False))
             self.auto_stop_check.setChecked(settings.get("auto_stop_silence", False))
-            auto_stop_seconds = float(settings.get("auto_stop_seconds", 1.6))
+            auto_stop_seconds = float(settings.get("auto_stop_seconds", 2.2))
             self.auto_stop_slider.setValue(int(round(auto_stop_seconds * 10)))
             self.auto_stop_value_label.setText(f"{auto_stop_seconds:.1f} s")
 
@@ -2022,6 +2108,19 @@ class SettingsWindow(QDialog):
     def _set_format_buttons(self, mode: str) -> None:
         for key, button in self.format_buttons.items():
             button.setChecked(key == mode)
+
+    def _set_pause_tolerance(self, level: str) -> None:
+        self._set_pause_tolerance_buttons(level)
+        self.setting_changed.emit("pause_tolerance", level)
+
+    def _set_pause_tolerance_buttons(self, level: str) -> None:
+        for key, button in self.pause_tolerance_buttons.items():
+            button.setChecked(key == level)
+
+    def set_mic_calibration_state(self, running: bool) -> None:
+        self.calibrate_mic_button.setEnabled(not running)
+        self.test_mic_button.setEnabled(not running)
+        self.calibrate_mic_button.setText("Mierzę ciszę…" if running else "Kalibruj (3 s)")
 
     def _toggle_mic_test(self) -> None:
         self._test_on = not self._test_on

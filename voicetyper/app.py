@@ -83,6 +83,7 @@ from .targeting import (
     physical_rect_to_logical,
 )
 from .ui import ModelBenchmarkDialog, Pill, PreviewDialog, SettingsWindow
+from .vad import SpeechActivityDetector, calibrate_noise_floor
 from .updater import (
     DEFAULT_UPDATE_SOURCE_URL,
     download_installer,
@@ -119,8 +120,11 @@ class Signals(QObject):
     stream_finished = Signal(int, str)
     live_partial = Signal(int, int, str)
     live_commit = Signal(int, int, str)
+    live_reconcile = Signal(int, str)
     live_finished = Signal(int, str)
+    silence_progress = Signal(int, float)
     auto_stop = Signal(int)
+    mic_calibrated = Signal(bool, float, float, str)
     pill_reposition = Signal(int, int, int)
     paste_complete = Signal(str, str)
     update_check = Signal(str, str, str)
@@ -195,6 +199,8 @@ class VoiceTyperApp:
         self._live_inserted_text = ""
         self._live_committed_text = ""
         self._live_last_partial_text = ""
+        self._live_reconciled_text = ""
+        self._calibrating_mic = False
         # Physical on-screen state owned exclusively by _paste_executor (FIFO single thread).
         self._typed_generation = 0
         self._typed_committed = ""
@@ -288,6 +294,7 @@ class VoiceTyperApp:
         self.settings.edit_hotkey_clear_requested.connect(self._clear_edit_hotkey)
         self.settings.setting_changed.connect(self._set_setting)
         self.settings.microphone_test_requested.connect(self._toggle_microphone_test)
+        self.settings.calibrate_mic_requested.connect(self._calibrate_microphone)
         self.settings.refresh_devices_requested.connect(self._refresh_devices)
         self.settings.copy_requested.connect(self._copy_history)
         self.settings.delete_history_requested.connect(self._delete_history)
@@ -331,8 +338,11 @@ class VoiceTyperApp:
         self.signals.stream_finished.connect(self._on_stream_finished, Qt.ConnectionType.QueuedConnection)
         self.signals.live_partial.connect(self._on_live_partial, Qt.ConnectionType.QueuedConnection)
         self.signals.live_commit.connect(self._on_live_commit, Qt.ConnectionType.QueuedConnection)
+        self.signals.live_reconcile.connect(self._on_live_reconcile, Qt.ConnectionType.QueuedConnection)
         self.signals.live_finished.connect(self._on_live_finished, Qt.ConnectionType.QueuedConnection)
+        self.signals.silence_progress.connect(self._on_silence_progress, Qt.ConnectionType.QueuedConnection)
         self.signals.auto_stop.connect(self._on_auto_stop, Qt.ConnectionType.QueuedConnection)
+        self.signals.mic_calibrated.connect(self._on_mic_calibrated, Qt.ConnectionType.QueuedConnection)
         self.signals.pill_reposition.connect(self._on_pill_reposition, Qt.ConnectionType.QueuedConnection)
         self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
         self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
@@ -916,16 +926,26 @@ class VoiceTyperApp:
     def _profile_for(self, app_key: str):
         return self.store.get("profiles", {}).get(app_key, {}) if app_key else {}
 
+    def _pause_tolerance_seconds(self) -> tuple[float, float]:
+        """Return ``(pause_commit_seconds, max_window_seconds)`` for the user's pause tolerance."""
+        mode = str(self.store.get("pause_tolerance", "natural"))
+        if mode == "short":
+            return 0.65, 8.0
+        if mode == "long":
+            return 1.55, 16.0
+        return 1.05, 12.0
+
     def _gboard_tuning(self) -> tuple[float, float, float, float]:
         """Return ``(step_interval, min_speech, pause_commit, max_window)`` tuned for the active engine."""
         model = self.engine.model_name
+        pause_sec, max_win_sec = self._pause_tolerance_seconds()
         if model == PARAKEET_MODEL_ID:
-            return 0.22, 0.38, 0.42, 4.2
+            return 0.24, 0.36, pause_sec, max_win_sec
         if model == GROQ_MODEL_ID:
-            return 0.55, 0.55, 0.45, 8.0
+            return 0.55, 0.50, max(0.70, pause_sec), max(10.0, max_win_sec)
         if model in ("tiny", "base"):
-            return 0.32, 0.45, 0.50, 5.5
-        return 0.45, 0.60, 0.55, 6.5
+            return 0.32, 0.42, pause_sec, min(14.0, max_win_sec)
+        return 0.45, 0.55, max(0.85, pause_sec), min(14.0, max_win_sec)
 
     def _begin_ai_edit(self):
         if self.state != "idle":
@@ -956,6 +976,9 @@ class VoiceTyperApp:
                 settings.get("mic_gain", 1.0),
                 settings.get("noise_gate", 0.002),
                 store_chunks=True,
+                auto_gain=bool(settings.get("auto_gain", True)),
+                soft_gate=True,
+                highpass=True,
             )
             self.audio.start()
             self._transcript_handled = False
@@ -993,7 +1016,7 @@ class VoiceTyperApp:
             bool(settings.get("auto_stop_silence", False))
             and settings.get("mode", "push_to_talk") == "toggle"
         )
-        auto_stop_sec = float(settings.get("auto_stop_seconds", 1.6)) if use_auto_stop else None
+        auto_stop_sec = float(settings.get("auto_stop_seconds", 2.2)) if use_auto_stop else None
         use_gboard_live = (
             bool(settings.get("gboard_live_typing", True))
             and not bool(settings.get("preview_before_paste", False))
@@ -1010,6 +1033,7 @@ class VoiceTyperApp:
         self._live_inserted_text = ""
         self._live_committed_text = ""
         self._live_last_partial_text = ""
+        self._live_reconciled_text = ""
         self._live_stabilizer.reset()
         self._recording_generation += 1
         generation = self._recording_generation
@@ -1047,29 +1071,44 @@ class VoiceTyperApp:
                         min_new_seconds=min(0.24, step_sec),
                         pause_commit_seconds=pause_sec,
                         max_window_seconds=max_win_sec,
+                        pre_roll_seconds=0.30,
+                        post_roll_seconds=0.26,
                         auto_stop_silence_seconds=auto_stop_sec,
+                        use_neural_vad=True,
+                        two_pass_finalize=bool(settings.get("two_pass_finalize", True)),
                         on_partial=lambda seg_id, text, gen=generation: self.signals.live_partial.emit(gen, seg_id, text),
                         on_commit=lambda seg_id, text, gen=generation: self.signals.live_commit.emit(gen, seg_id, text),
+                        on_reconcile=lambda text, gen=generation: self.signals.live_reconcile.emit(gen, text),
                         on_finished=lambda error, gen=generation: self.signals.live_finished.emit(gen, error),
                         on_auto_stop=lambda gen=generation: self.signals.auto_stop.emit(gen),
+                        on_silence_progress=lambda ratio, gen=generation: self.signals.silence_progress.emit(gen, ratio),
                     )
                 frame_callback = live_session.feed
             elif use_streaming or use_auto_stop:
                 # Linear-time encoders (Parakeet TDT / Groq / Deepgram) thrive on short chunks, whereas
                 # Whisper always pads every pass to 30 s so slightly longer phrase chunks
                 # avoid multiplying total CPU work on short sentences.
+                tol_pause, tol_max = self._pause_tolerance_seconds()
                 if self.engine.is_fast_linear_encoder:
-                    pause_sec, min_chunk_sec, max_chunk_sec = 0.45, 0.9, 12.0
+                    pause_sec, min_chunk_sec, max_chunk_sec = tol_pause, 1.0, max(12.0, tol_max)
                 else:
-                    pause_sec, min_chunk_sec, max_chunk_sec = 0.65, 2.5, 16.0
+                    pause_sec, min_chunk_sec, max_chunk_sec = max(0.85, tol_pause), 2.5, max(16.0, tol_max)
+                chunker_vad = SpeechActivityDetector(
+                    sample_rate=AudioCapture.sample_rate,
+                    noise_gate=settings.get("noise_gate", 0.002),
+                    prefer_neural=False,
+                )
                 chunker = SpeechChunker(
                     sample_rate=AudioCapture.sample_rate,
                     noise_gate=settings.get("noise_gate", 0.002),
                     pause_seconds=pause_sec,
                     min_chunk_seconds=min_chunk_sec,
                     max_chunk_seconds=max_chunk_sec,
+                    pre_roll_seconds=0.30,
+                    post_roll_seconds=0.26,
                     auto_stop_silence_seconds=auto_stop_sec,
                     enable_chunking=use_streaming,
+                    vad=chunker_vad,
                 )
             if use_streaming:
                 transcriber = StreamingTranscriber(
@@ -1080,8 +1119,14 @@ class VoiceTyperApp:
                     on_finished=lambda error, gen=generation: self.signals.stream_finished.emit(gen, error),
                 )
             if chunker is not None:
+                last_progress = [0.0]
+
                 def _on_audio_frame(mono, active_chunker=chunker, active_transcriber=transcriber, gen=generation):
                     decision = active_chunker.feed(mono)
+                    prog = decision.silence_progress
+                    if abs(prog - last_progress[0]) >= 0.03 or (prog in (0.0, 1.0) and prog != last_progress[0]):
+                        last_progress[0] = prog
+                        self.signals.silence_progress.emit(gen, prog)
                     if decision.ready_chunk is not None and active_transcriber is not None:
                         active_transcriber.submit(decision.ready_chunk)
                     if decision.should_auto_stop:
@@ -1090,6 +1135,7 @@ class VoiceTyperApp:
                 frame_callback = _on_audio_frame
 
             store_chunks = not (use_streaming or use_gboard_live)
+            use_auto_gain = bool(settings.get("auto_gain", True))
             self.audio = AudioCapture(
                 settings.get("microphone"),
                 self.signals.level.emit,
@@ -1097,6 +1143,9 @@ class VoiceTyperApp:
                 settings.get("noise_gate", 0.002),
                 frame_callback=frame_callback,
                 store_chunks=store_chunks,
+                auto_gain=use_auto_gain,
+                soft_gate=True,
+                highpass=True,
             )
             try:
                 self.audio.start()
@@ -1112,6 +1161,9 @@ class VoiceTyperApp:
                     settings.get("noise_gate", 0.002),
                     frame_callback=frame_callback,
                     store_chunks=store_chunks,
+                    auto_gain=use_auto_gain,
+                    soft_gate=True,
+                    highpass=True,
                 )
                 self.audio.start()
             self._chunker = chunker
@@ -1122,6 +1174,7 @@ class VoiceTyperApp:
             self._play_cue("start")
             self._duck_audio_async()
             self.pill.set_preview_text("")
+            self.pill.set_silence_progress(0.0)
             self.pill.set_state("listening")
             fast_pos, wants_uia = self._pill_position_fast(self._target_hwnd)
             self.pill.reveal(fast_pos)
@@ -1441,6 +1494,31 @@ class VoiceTyperApp:
         hwnd = self._target_hwnd
         self._paste_executor.submit(self._live_type_commit_worker, generation, seg_id, final_seg, hwnd)
 
+    def _on_silence_progress(self, generation: int, ratio: float):
+        if generation != self._recording_generation or self.state != "recording":
+            return
+        self.pill.set_silence_progress(ratio)
+
+    def _on_live_reconcile(self, generation: int, raw: str):
+        if generation != self._recording_generation or self.state not in ("recording", "processing"):
+            return
+        if not raw.strip():
+            return
+        fmt = getattr(self, "_capture_format", "plain")
+        formatted = format_live_segment(
+            raw,
+            "",
+            is_final=True,
+            code_mode=fmt == "code",
+            customizer=self._apply_user_customizations,
+        )
+        if not formatted:
+            return
+        self._live_reconciled_text = formatted
+        preview = formatted.strip()
+        if preview:
+            self.pill.set_preview_text(preview[-120:])
+
     def _maybe_polish_text(self, text: str) -> str:
         if not text or not self.store.get("ai_polish", False):
             return text
@@ -1463,7 +1541,8 @@ class VoiceTyperApp:
         if self.state != "processing" or self._transcript_handled:
             return
         self._transcript_handled = True
-        raw_full = self._live_committed_text.strip()
+        reconciled = self._live_reconciled_text.strip()
+        raw_full = reconciled or self._live_committed_text.strip()
         if error and not raw_full:
             self._processing_started_at = None
             self.state = "idle"
@@ -1473,6 +1552,8 @@ class VoiceTyperApp:
             return
         self._live_committed_text = ""
         self._live_last_partial_text = ""
+        self._live_reconciled_text = ""
+        self.pill.set_silence_progress(0.0)
         if not raw_full:
             self._record_processing_latency()
             self.state = "idle"
@@ -1523,7 +1604,7 @@ class VoiceTyperApp:
             self._record_completed_dictation(final_text)
         else:
             self.pill.set_preview_text("")
-        changed_by_command = (final_text != raw_full) or cmd.delete_words > 0 or cmd.delete_sentence
+        changed_by_command = bool(reconciled) or (final_text != raw_full) or cmd.delete_words > 0 or cmd.delete_sentence
         self._paste_executor.submit(
             self._live_type_finish_worker,
             generation,
@@ -1786,6 +1867,7 @@ class VoiceTyperApp:
             self._live_inserted_text = ""
             self._live_committed_text = ""
             self._live_last_partial_text = ""
+            self._live_reconciled_text = ""
             try:
                 if self.audio:
                     self.audio.discard()
@@ -1794,6 +1876,7 @@ class VoiceTyperApp:
                 self.state = "idle"
                 self._target_hwnd = None
                 self.pill.set_preview_text("")
+                self.pill.set_silence_progress(0.0)
                 self.pill.dismiss()
                 self._hide_timer.stop()
         elif self._pending_dialog:
@@ -1801,10 +1884,20 @@ class VoiceTyperApp:
 
     def _toggle_microphone_test(self, enabled: bool):
         if enabled:
+            if self._calibrating_mic:
+                self.settings.set_mic_test_active(False)
+                return
             try:
                 config = self.store.data
-                self.test_audio = AudioCapture(config.get("microphone"), self.signals.level.emit,
-                                               config.get("mic_gain", 1.0), config.get("noise_gate", 0.002))
+                self.test_audio = AudioCapture(
+                    config.get("microphone"),
+                    self.signals.level.emit,
+                    config.get("mic_gain", 1.0),
+                    config.get("noise_gate", 0.002),
+                    auto_gain=bool(config.get("auto_gain", True)),
+                    soft_gate=True,
+                    highpass=True,
+                )
                 self.test_audio.start()
             except Exception as exc:
                 self.test_audio = None
@@ -1821,6 +1914,69 @@ class VoiceTyperApp:
                 pass
             self.test_audio = None
             self.settings.set_mic_test_active(False)
+
+    def _calibrate_microphone(self):
+        if self._calibrating_mic:
+            return
+        if self.state != "idle":
+            self.settings.set_banner("Zakończ bieżące dyktowanie przed kalibracją mikrofonu.", "info")
+            return
+        self._stop_microphone_test()
+        self._calibrating_mic = True
+        self.settings.set_mic_calibration_state(True)
+        self.settings.set_banner(
+            "Zachowaj ciszę przez 3 sekundy — mierzę poziom szumu tła pokoju…",
+            "info",
+        )
+        device_name = self.store.get("microphone")
+
+        def worker():
+            capture = AudioCapture(
+                device_name,
+                level_callback=self.signals.level.emit,
+                gain=1.0,
+                noise_gate=0.0,
+                store_chunks=True,
+                auto_gain=False,
+                soft_gate=False,
+                highpass=True,
+            )
+            try:
+                capture.start()
+                time.sleep(3.0)
+                samples = capture.stop()
+                result = calibrate_noise_floor(samples, sample_rate=AudioCapture.sample_rate)
+                note = ""
+                if result.peak_rms > 0.20:
+                    note = " (wykryto głośny dźwięk w trakcie — w razie potrzeby powtórz w ciszy)"
+                self.signals.mic_calibrated.emit(
+                    True,
+                    float(result.noise_floor_rms),
+                    float(result.recommended_gate),
+                    note,
+                )
+            except Exception as exc:
+                try:
+                    capture.discard()
+                except Exception:
+                    pass
+                self.signals.mic_calibrated.emit(False, 0.0, 0.0, str(exc))
+
+        threading.Thread(target=worker, name="VoiceTyper-mic-calibrate", daemon=True).start()
+
+    def _on_mic_calibrated(self, ok: bool, floor_rms: float, recommended_gate: float, detail: str):
+        self._calibrating_mic = False
+        self.settings.set_mic_calibration_state(False)
+        self.settings.set_mic_level(0.0)
+        if not ok:
+            self.settings.set_banner(f"Kalibracja mikrofonu nie powiodła się: {detail}", "error")
+            return
+        self.store.set("noise_gate", recommended_gate)
+        self.settings.load_settings(self.store.data)
+        self.settings.set_banner(
+            f"Skalibrowano mikrofon — szum tła: {floor_rms:.4f}, bramka szumów: {recommended_gate:.3f}{detail}.",
+            "success",
+        )
 
     def _set_live_level(self, value: float):
         self.pill.set_level(value)
@@ -1878,8 +2034,14 @@ class VoiceTyperApp:
         self._benchmark_elapsed = 0
         try:
             config = self.store.data
-            capture = AudioCapture(config.get("microphone"), gain=config.get("mic_gain", 1.0),
-                                   noise_gate=config.get("noise_gate", 0.002))
+            capture = AudioCapture(
+                config.get("microphone"),
+                gain=config.get("mic_gain", 1.0),
+                noise_gate=config.get("noise_gate", 0.002),
+                auto_gain=bool(config.get("auto_gain", True)),
+                soft_gate=True,
+                highpass=True,
+            )
             capture.start()
             self._benchmark_capture = capture
             self.state = "benchmark_recording"

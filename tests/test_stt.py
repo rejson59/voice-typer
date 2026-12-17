@@ -170,6 +170,27 @@ class SpeechEngineTests(unittest.TestCase):
             self.assertEqual(os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS"), "1")
             self.assertEqual(os.environ.get("TQDM_DISABLE"), "1")
 
+    def test_whisper_transcribe_supports_beam_override_and_gentle_vad_params(self):
+        import types
+
+        captured = {}
+
+        class FakeWhisperModel:
+            def transcribe(self, audio, **options):
+                captured.update(options)
+                return [types.SimpleNamespace(text="Cześć świat")], None
+
+        engine = SpeechEngine("small")
+        engine._model = FakeWhisperModel()
+        engine._engine_kind = "faster_whisper"
+        samples = np.full(8000, 0.05, dtype=np.float32)
+
+        text = engine.transcribe(samples, language="pl", vad_filter=True, beam_size=2)
+        self.assertEqual(text, "Cześć świat")
+        self.assertEqual(captured["beam_size"], 2)
+        self.assertEqual(captured["best_of"], 2)
+        self.assertEqual(captured["vad_parameters"], {"min_silence_duration_ms": 600, "speech_pad_ms": 300})
+
 
 if __name__ == "__main__":
     unittest.main()

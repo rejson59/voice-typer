@@ -13,6 +13,7 @@ import numpy as np
 class ChunkDecision:
     ready_chunk: np.ndarray | None = None
     should_auto_stop: bool = False
+    silence_progress: float = 0.0
 
 
 class SpeechChunker:
@@ -33,6 +34,7 @@ class SpeechChunker:
         post_roll_seconds: float = 0.20,
         auto_stop_silence_seconds: float | None = None,
         enable_chunking: bool = True,
+        vad=None,
     ):
         self.sample_rate = int(sample_rate)
         self.noise_gate = max(0.0, float(noise_gate))
@@ -50,6 +52,7 @@ class SpeechChunker:
             else None
         )
         self.enable_chunking = bool(enable_chunking)
+        self._vad = vad
 
         self._lock = threading.Lock()
         self._pre_roll: deque[np.ndarray] = deque()
@@ -120,18 +123,31 @@ class SpeechChunker:
                 best_cut = pos + window // 2
         return audio[:best_cut].copy(), audio[best_cut:].copy()
 
+    def _silence_progress(self) -> float:
+        if self.auto_stop_samples is None or not self._had_any_speech or self._silence_count <= 0:
+            return 0.0
+        return min(1.0, float(self._silence_count) / float(self.auto_stop_samples))
+
     def feed(self, frame: np.ndarray) -> ChunkDecision:
         samples = np.asarray(frame, dtype=np.float32).reshape(-1)
         if samples.size == 0:
             return ChunkDecision()
-        rms = float(np.sqrt(np.mean(samples * samples)))
+        if self._vad is not None:
+            decision = self._vad.process(samples)
+            rms = float(decision.rms)
+            is_speech_start = bool(decision.is_speech)
+            is_speech_continue = bool(decision.is_speech)
+        else:
+            rms = float(np.sqrt(np.mean(samples * samples)))
+            is_speech_start = rms >= self.speech_start_rms
+            is_speech_continue = rms >= self.speech_continue_rms
         ready_chunk: np.ndarray | None = None
         should_auto_stop = False
 
         with self._lock:
             self._record_fallback(samples, rms)
             if not self._in_speech:
-                if rms >= self.speech_start_rms:
+                if is_speech_start:
                     self._in_speech = True
                     self._had_any_speech = True
                     self._active_frames = list(self._pre_roll)
@@ -153,12 +169,16 @@ class SpeechChunker:
                         ):
                             self._auto_stop_triggered = True
                             should_auto_stop = True
-                return ChunkDecision(ready_chunk=ready_chunk, should_auto_stop=should_auto_stop)
+                return ChunkDecision(
+                    ready_chunk=ready_chunk,
+                    should_auto_stop=should_auto_stop,
+                    silence_progress=self._silence_progress(),
+                )
 
             # Currently inside an active speech segment.
             self._active_frames.append(samples)
             self._active_count += samples.size
-            if rms >= self.speech_continue_rms:
+            if is_speech_continue:
                 self._speech_count += samples.size
                 self._silence_count = 0
             else:
@@ -205,7 +225,13 @@ class SpeechChunker:
                 self._auto_stop_triggered = True
                 should_auto_stop = True
 
-        return ChunkDecision(ready_chunk=ready_chunk, should_auto_stop=should_auto_stop)
+            progress = self._silence_progress()
+
+        return ChunkDecision(
+            ready_chunk=ready_chunk,
+            should_auto_stop=should_auto_stop,
+            silence_progress=progress,
+        )
 
     def flush(self) -> np.ndarray | None:
         """Return any remaining unemitted speech when recording stops."""

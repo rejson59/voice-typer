@@ -23,10 +23,12 @@ DEFAULTS: dict[str, Any] = {
     "groq_api_key": "", "deepgram_api_key": "",
     "ai_polish": False, "sound_cues": True, "duck_audio": False,
     "voice_commands": True, "voice_send_command": False,
-    "auto_stop_silence": False, "auto_stop_seconds": 1.6,
+    "auto_stop_silence": False, "auto_stop_seconds": 2.2,
     "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
     "stats": empty_stats(),
-    "mic_gain": 1.0, "noise_gate": 0.002, "pill_preview": False, "pill_duration": 1.1,
+    "mic_gain": 1.0, "auto_gain": True, "noise_gate": 0.002,
+    "pause_tolerance": "natural", "two_pass_finalize": True,
+    "pill_preview": False, "pill_duration": 1.1,
     "onboarded": False, "release_channel": "preview", "fast_code_updates": True,
     "theme": "system",
     "close_to_tray": True,
@@ -126,6 +128,7 @@ class SettingsStore:
             ),
             "release_channel": ("stable", "preview"),
             "theme": ("system", "dark", "light"),
+            "pause_tolerance": ("short", "natural", "long"),
         }
         for key, choices in valid.items():
             if self.data.get(key) not in choices:
@@ -152,6 +155,7 @@ class SettingsStore:
             "ai_polish", "sound_cues", "duck_audio", "voice_commands", "voice_send_command",
             "auto_stop_silence", "pill_preview", "onboarded", "fast_code_updates",
             "close_to_tray", "minimize_to_tray", "start_minimized", "auto_check_updates",
+            "auto_gain", "two_pass_finalize",
         ):
             if not isinstance(self.data.get(key), bool):
                 self.data[key] = DEFAULTS[key]
@@ -169,7 +173,7 @@ class SettingsStore:
             gate = 0.002  # Replace the older aggressive default that clipped quiet syllables.
         self.data["noise_gate"] = gate
         self.data["pill_duration"] = self._clamp_float(self.data.get("pill_duration"), 1.1, 0.3, 5.0)
-        self.data["auto_stop_seconds"] = self._clamp_float(self.data.get("auto_stop_seconds"), 1.6, 0.8, 4.0)
+        self.data["auto_stop_seconds"] = self._clamp_float(self.data.get("auto_stop_seconds"), 2.2, 0.8, 6.0)
         self._prune_history()
 
     @staticmethod

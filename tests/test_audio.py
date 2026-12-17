@@ -117,6 +117,26 @@ class AudioCaptureTests(unittest.TestCase):
         self.assertTrue(np.allclose(seen[0], 0.3))
         self.assertEqual(len(remaining), 0)
 
+    def test_conditioned_capture_preserves_quiet_tail_without_hard_zeroing(self):
+        module, streams = self._load_audio_module([{"name": "USB Mic", "max_input_channels": 1}])
+        capture = module.AudioCapture(
+            device_name="USB Mic",
+            gain=1.0,
+            noise_gate=0.015,
+            auto_gain=True,
+            soft_gate=True,
+            highpass=True,
+        )
+        capture.start()
+        t = np.arange(800, dtype=np.float32) / 16000.0
+        loud = (0.15 * np.sin(2.0 * np.pi * 350.0 * t)).reshape(-1, 1).astype(np.float32)
+        quiet_tail = (0.010 * np.sin(2.0 * np.pi * 350.0 * t)).reshape(-1, 1).astype(np.float32)
+        streams[0].callback(loud, 800, None, None)
+        streams[0].callback(quiet_tail, 800, None, None)
+        full = capture.stop()
+        tail_rms = float(np.sqrt(np.mean(full[800:] * full[800:])))
+        self.assertGreater(tail_rms, 0.005)
+
 
 if __name__ == "__main__":
     unittest.main()

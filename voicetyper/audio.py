@@ -6,6 +6,8 @@ import threading
 import numpy as np
 import sounddevice as sd
 
+from .vad import AudioConditioner
+
 
 class AudioCapture:
     sample_rate = 16000
@@ -26,6 +28,10 @@ class AudioCapture:
         noise_gate: float = 0.006,
         frame_callback=None,
         store_chunks: bool = True,
+        *,
+        auto_gain: bool = False,
+        soft_gate: bool = False,
+        highpass: bool = False,
     ):
         self.device_name = device_name
         self.level_callback = level_callback
@@ -33,6 +39,21 @@ class AudioCapture:
         self.store_chunks = bool(store_chunks)
         self.gain = max(0.5, min(3.0, float(gain)))
         self.noise_gate = max(0.0, min(0.08, float(noise_gate)))
+        self.auto_gain = bool(auto_gain)
+        self.soft_gate = bool(soft_gate)
+        self.highpass = bool(highpass)
+        self._conditioner = (
+            AudioConditioner(
+                sample_rate=self.sample_rate,
+                gain=self.gain,
+                noise_gate=self.noise_gate,
+                auto_gain=self.auto_gain,
+                highpass_hz=80.0 if self.highpass else 0.0,
+                soft_gate=self.soft_gate,
+            )
+            if (self.auto_gain or self.soft_gate or self.highpass)
+            else None
+        )
         self._chunks: list[np.ndarray] = []
         self._lock = threading.Lock()
         self._stream = None
@@ -43,6 +64,8 @@ class AudioCapture:
             if self._active:
                 return
             self._chunks = []
+            if self._conditioner is not None:
+                self._conditioner.reset()
         device_id = None
         if self.device_name:
             device_id = next((idx for name, idx in self.input_devices() if name == self.device_name), None)
@@ -51,11 +74,14 @@ class AudioCapture:
 
         def callback(indata, frames, time_info, status):
             mono = np.asarray(indata[:, 0], dtype=np.float32).copy()
-            rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
-            if rms < self.noise_gate:
-                mono.fill(0.0)
+            if self._conditioner is not None:
+                mono, rms = self._conditioner.process(mono)
             else:
-                np.clip(mono * self.gain, -1.0, 1.0, out=mono)
+                rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
+                if rms < self.noise_gate:
+                    mono.fill(0.0)
+                else:
+                    np.clip(mono * self.gain, -1.0, 1.0, out=mono)
             with self._lock:
                 active = self._active
                 if active and self.store_chunks:

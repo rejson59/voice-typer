@@ -145,15 +145,26 @@ class SettingsStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
             path.write_text(
-                '{"streaming_chunks": "bad", "live_insert": true, "auto_stop_silence": true, "auto_stop_seconds": 99}',
+                '{"streaming_chunks": "bad", "live_insert": true, "auto_stop_silence": true,'
+                ' "auto_stop_seconds": 99, "pause_tolerance": "invalid", "auto_gain": "yes", "two_pass_finalize": 123}',
                 encoding="utf-8",
             )
             store = SettingsStore(path)
             self.assertIs(store.get("streaming_chunks"), True)
             self.assertIs(store.get("live_insert"), True)
             self.assertIs(store.get("auto_stop_silence"), True)
-            self.assertEqual(store.get("auto_stop_seconds"), 4.0)
+            self.assertEqual(store.get("auto_stop_seconds"), 6.0)
+            self.assertEqual(store.get("pause_tolerance"), "natural")
+            self.assertIs(store.get("auto_gain"), True)
+            self.assertIs(store.get("two_pass_finalize"), True)
             self.assertIs(store.get("fast_code_updates"), True)
+            store.set("pause_tolerance", "long")
+            store.set("auto_gain", False)
+            store.set("two_pass_finalize", False)
+            reloaded = SettingsStore(path)
+            self.assertEqual(reloaded.get("pause_tolerance"), "long")
+            self.assertIs(reloaded.get("auto_gain"), False)
+            self.assertIs(reloaded.get("two_pass_finalize"), False)
 
     def test_roadmap_settings_deepgram_key_dpapi_and_stats_roundtrip(self):
         def protect(raw, *_args):
