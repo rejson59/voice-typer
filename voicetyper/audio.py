@@ -141,5 +141,11 @@ class AudioCapture:
                 break
         return np.concatenate(pieces[::-1]) if pieces else np.empty(0, dtype=np.float32)
 
+    def health_snapshot(self):
+        """Return audio conditioning health metrics (clipping / quiet signal) when enabled."""
+        if self._conditioner is None:
+            return None
+        return self._conditioner.health_snapshot()
+
     def discard(self) -> None:
         self.stop()

@@ -208,6 +208,42 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(result.noise_floor_rms, 0.0)
         self.assertEqual(result.recommended_gate, 0.002)
 
+    def test_audio_health_diagnostics_detects_clipping_and_quiet_mic(self):
+        from unittest.mock import patch
+        from voicetyper.vad import vad_status_summary
+
+        cond = AudioConditioner(sample_rate=16000, noise_gate=0.001, auto_gain=False)
+        # Healthy speech produces no warning.
+        for _ in range(10):
+            cond.process(_sine(350.0, 0.12, 0.05))
+        healthy = cond.health_snapshot()
+        self.assertEqual(healthy.clipped_frames, 0)
+        self.assertEqual(healthy.warning_message(), "")
+
+        # Clipped microphone frames trigger a clipping warning.
+        cond.reset()
+        for _ in range(4):
+            cond.process(_sine(350.0, 0.99, 0.05))
+        clipped = cond.health_snapshot()
+        self.assertGreaterEqual(clipped.clipped_frames, 3)
+        self.assertIn("przesterowanie", clipped.warning_message().lower())
+
+        # Very quiet speech produces a quiet-signal warning.
+        cond.reset()
+        for _ in range(10):
+            cond.process(_sine(350.0, 0.011, 0.05))
+        quiet = cond.health_snapshot()
+        self.assertIn("cichy", quiet.warning_message().lower())
+
+        with patch("voicetyper.vad._get_silero_session", return_value=object()):
+            is_neural, label = vad_status_summary()
+            self.assertTrue(is_neural)
+            self.assertIn("Silero", label)
+        with patch("voicetyper.vad._get_silero_session", return_value=None):
+            is_neural, label = vad_status_summary()
+            self.assertFalse(is_neural)
+            self.assertIn("Adaptacyjny", label)
+
 
 if __name__ == "__main__":
     unittest.main()

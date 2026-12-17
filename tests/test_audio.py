@@ -136,6 +136,10 @@ class AudioCaptureTests(unittest.TestCase):
         full = capture.stop()
         tail_rms = float(np.sqrt(np.mean(full[800:] * full[800:])))
         self.assertGreater(tail_rms, 0.005)
+        snapshot = capture.health_snapshot()
+        self.assertIsNotNone(snapshot)
+        self.assertEqual(snapshot.clipped_frames, 0)
+        self.assertEqual(snapshot.warning_message(), "")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,11 @@
 import unittest
 
-from voicetyper.postprocess import apply_customizations, apply_format, clean_transcript
+from voicetyper.postprocess import (
+    apply_customizations,
+    apply_format,
+    clean_transcript,
+    strip_spoken_fillers,
+)
 
 
 class TranscriptCleanupTests(unittest.TestCase):
@@ -74,6 +79,66 @@ class TranscriptCleanupTests(unittest.TestCase):
 
     def test_empty_input(self):
         self.assertEqual(clean_transcript(" \n "), "")
+
+    def test_strip_spoken_fillers_removes_hesitations_and_stutters_safely(self):
+        self.assertEqual(
+            clean_transcript("yyy, to to jest eee dobry plan hmm", remove_fillers=True),
+            "To jest dobry plan.",
+        )
+        # Never removes single-letter Polish prepositions/conjunctions or intentional reduplications.
+        self.assertEqual(
+            clean_transcript("w domu i w ogrodzie bardzo bardzo dobrze", remove_fillers=True),
+            "W domu i w ogrodzie bardzo bardzo dobrze.",
+        )
+        self.assertEqual(strip_spoken_fillers("uhm spotkanie w Krakowie"), "spotkanie w Krakowie")
+        # Code mode does not alter technical tokens.
+        self.assertEqual(clean_transcript("eee_var hmm", code_mode=True, remove_fillers=True), "eee_var hmm")
+
+    def test_auto_question_mark_for_polish_and_english_questions(self):
+        self.assertEqual(clean_transcript("czy masz jutro czas"), "Czy masz jutro czas?")
+        self.assertEqual(clean_transcript("Czy masz jutro czas."), "Czy masz jutro czas?")
+        self.assertEqual(clean_transcript("jak to działa"), "Jak to działa?")
+        self.assertEqual(clean_transcript("co robisz dzisiaj wieczorem"), "Co robisz dzisiaj wieczorem?")
+        self.assertEqual(clean_transcript("can you send the report"), "Can you send the report?")
+        # Declarative subordinate clauses stay statements.
+        self.assertEqual(clean_transcript("kiedy wrócę, zadzwonię do ciebie"), "Kiedy wrócę, zadzwonię do ciebie.")
+        self.assertEqual(clean_transcript("jak wiadomo dzisiaj pada"), "Jak wiadomo dzisiaj pada.")
+        self.assertEqual(clean_transcript("co więcej mamy gotowy plan"), "Co więcej mamy gotowy plan.")
+        # Can be disabled explicitly.
+        self.assertEqual(clean_transcript("czy masz czas", auto_question_mark=False), "Czy masz czas.")
+
+    def test_chat_style_omits_period_for_short_single_sentence_only(self):
+        self.assertEqual(clean_transcript("jasne, zaraz zerknę", chat_style=True), "Jasne, zaraz zerknę")
+        self.assertEqual(clean_transcript("Jasne, zaraz zerknę.", chat_style=True), "Jasne, zaraz zerknę")
+        # Questions, ellipses, abbreviations, explicit "kropka", multi-sentence, and long messages keep punctuation.
+        self.assertEqual(clean_transcript("czy już gotowe.", chat_style=True), "Czy już gotowe?")
+        self.assertEqual(clean_transcript("czekam...", chat_style=True), "Czekam...")
+        self.assertEqual(clean_transcript("ok kropka", chat_style=True), "Ok.")
+        self.assertEqual(clean_transcript("Ok. Zaraz będę.", chat_style=True), "Ok. Zaraz będę.")
+        self.assertEqual(
+            clean_transcript("To jest zdecydowanie dłuższa wiadomość niż osiem słów na czacie", chat_style=True),
+            "To jest zdecydowanie dłuższa wiadomość niż osiem słów na czacie.",
+        )
+
+    def test_fuzzy_dictionary_repairs_phonetic_near_misses_without_false_positives(self):
+        dictionary = {
+            "doker": "Docker",
+            "kuber": "Kubernetes",
+            "voicetyper": "VoiceTyper",
+            "pyside": "PySide6",
+            "parakeet": "Parakeet",
+            "darmowy": "darmowy",
+            "komputer": "komputer",
+        }
+        self.assertEqual(
+            apply_customizations("Uruchamiam Dokker i Kubernetis w Voicetiper oraz Pyside z Parakiet.", dictionary, fuzzy=True),
+            "Uruchamiam Docker i Kubernetes w VoiceTyper oraz PySide6 z Parakeet.",
+        )
+        # Does not corrupt unrelated Polish words or truncate inflected forms.
+        self.assertEqual(
+            apply_customizations("Ten domowy sklep sprzedaje komputery.", dictionary, fuzzy=True),
+            "Ten domowy sklep sprzedaje komputery.",
+        )
 
 
 if __name__ == "__main__":

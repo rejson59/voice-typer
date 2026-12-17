@@ -356,6 +356,61 @@ class RealtimeLiveSessionTests(unittest.TestCase):
         self.assertTrue(any(val > 0.2 for val in progress_values))
         self.assertEqual(progress_values[-1], 0.0)
 
+    def test_two_pass_detects_local_whisper_engine_kind_and_exports_session_audio(self):
+        beam_sizes = []
+
+        class RealKindWhisperEngine:
+            _engine_kind = "whisper"
+
+            def transcribe(self, audio, language=None, vad_filter=True, context_terms=None, beam_size=None):
+                beam_sizes.append(beam_size)
+                return "Krótki test."
+
+        session = RealtimeLiveSession(
+            RealKindWhisperEngine(),
+            step_interval=2.0,
+            min_speech_seconds=0.3,
+            pause_commit_seconds=1.0,
+            two_pass_finalize=True,
+        )
+        for _ in range(10):
+            session.feed(_speech(0.05))
+        exported = session.export_session_audio()
+        self.assertEqual(len(exported), 10 * 800)
+        session.finish(timeout=3.0)
+        self.assertIn(2, beam_sizes)
+
+        # Cancel wipes the RAM-only audio archive immediately.
+        cancelled = RealtimeLiveSession(RealKindWhisperEngine(), step_interval=2.0)
+        cancelled.feed(_speech(0.1))
+        self.assertGreater(len(cancelled.export_session_audio()), 0)
+        cancelled.cancel()
+        self.assertIsNone(cancelled.export_session_audio())
+
+    def test_format_live_segment_supports_fillers_questions_and_chat_style(self):
+        self.assertEqual(
+            format_live_segment(
+                "yyy czy to to działa",
+                "",
+                is_final=True,
+                remove_fillers=True,
+                chat_style=True,
+                auto_question_mark=True,
+            ),
+            "Czy to działa?",
+        )
+        self.assertEqual(
+            format_live_segment(
+                "jasne zaraz zerknę.",
+                "",
+                is_final=True,
+                remove_fillers=True,
+                chat_style=True,
+                auto_question_mark=True,
+            ),
+            "Jasne zaraz zerknę",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

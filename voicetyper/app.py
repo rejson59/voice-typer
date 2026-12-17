@@ -83,7 +83,7 @@ from .targeting import (
     physical_rect_to_logical,
 )
 from .ui import ModelBenchmarkDialog, Pill, PreviewDialog, SettingsWindow
-from .vad import SpeechActivityDetector, calibrate_noise_floor
+from .vad import SpeechActivityDetector, calibrate_noise_floor, vad_status_summary
 from .updater import (
     DEFAULT_UPDATE_SOURCE_URL,
     download_installer,
@@ -125,6 +125,8 @@ class Signals(QObject):
     silence_progress = Signal(int, float)
     auto_stop = Signal(int)
     mic_calibrated = Signal(bool, float, float, str)
+    retranscribe_ready = Signal(str, str)
+    vad_status_ready = Signal(bool, str)
     pill_reposition = Signal(int, int, int)
     paste_complete = Signal(str, str)
     update_check = Signal(str, str, str)
@@ -181,7 +183,17 @@ class VoiceTyperApp:
         self._ai_edit_selection = ""
         self._last_paste_hwnd: int | None = None
         self._last_paste_at = 0.0
+        self._last_spacing_hwnd: int | None = None
+        self._last_spacing_at = 0.0
         self._last_dictated_text = ""
+        self._last_audio_samples = None
+        self._last_audio_language = "pl"
+        self._last_audio_format = "plain"
+        self._last_audio_category = "default"
+        self._retranscribing = False
+        self._live_prefix_space = ""
+        self._vad_status_label = "Detektor mowy: gotowy"
+        self._diag_frame_counter = 0
         self._pending_press_enter = False
         self._pending_dialog: PreviewDialog | None = None
         self._transcript_handled = False
@@ -238,6 +250,11 @@ class VoiceTyperApp:
         self._menu.addAction(self._dictate_action)
 
         self._recent_menu = self._menu.addMenu("Ostatnie dyktowania")
+        self._retranscribe_action = QAction("Przelicz ostatnie nagranie", self._menu)
+        self._retranscribe_action.setEnabled(False)
+        self._retranscribe_action.triggered.connect(self._retranscribe_last_audio)
+        self._menu.addAction(self._retranscribe_action)
+
         self._undo_action = QAction("Cofnij ostatnie wklejenie", self._menu)
         self._undo_action.triggered.connect(self._undo_last_paste)
         self._menu.addAction(self._undo_action)
@@ -295,6 +312,7 @@ class VoiceTyperApp:
         self.settings.setting_changed.connect(self._set_setting)
         self.settings.microphone_test_requested.connect(self._toggle_microphone_test)
         self.settings.calibrate_mic_requested.connect(self._calibrate_microphone)
+        self.settings.retranscribe_last_requested.connect(self._retranscribe_last_audio)
         self.settings.refresh_devices_requested.connect(self._refresh_devices)
         self.settings.copy_requested.connect(self._copy_history)
         self.settings.delete_history_requested.connect(self._delete_history)
@@ -343,6 +361,8 @@ class VoiceTyperApp:
         self.signals.silence_progress.connect(self._on_silence_progress, Qt.ConnectionType.QueuedConnection)
         self.signals.auto_stop.connect(self._on_auto_stop, Qt.ConnectionType.QueuedConnection)
         self.signals.mic_calibrated.connect(self._on_mic_calibrated, Qt.ConnectionType.QueuedConnection)
+        self.signals.retranscribe_ready.connect(self._on_retranscribe_ready, Qt.ConnectionType.QueuedConnection)
+        self.signals.vad_status_ready.connect(self._on_vad_status_ready, Qt.ConnectionType.QueuedConnection)
         self.signals.pill_reposition.connect(self._on_pill_reposition, Qt.ConnectionType.QueuedConnection)
         self.signals.paste_complete.connect(self._paste_complete, Qt.ConnectionType.QueuedConnection)
         self.signals.update_check.connect(self._update_result, Qt.ConnectionType.QueuedConnection)
@@ -516,6 +536,11 @@ class VoiceTyperApp:
 
         def worker():
             try:
+                is_neural, label = vad_status_summary()
+                self.signals.vad_status_ready.emit(is_neural, label)
+            except Exception:
+                pass
+            try:
                 engine.load()
                 engine.warmup()
                 self.signals.model_ready.emit(generation, True, "")
@@ -523,6 +548,22 @@ class VoiceTyperApp:
                 self.signals.model_ready.emit(generation, False, str(exc))
 
         threading.Thread(target=worker, name="VoiceTyper-model-warmup", daemon=True).start()
+
+    def _on_vad_status_ready(self, _is_neural: bool, label: str):
+        self._vad_status_label = f"Detektor mowy: {label}"
+        self.settings.set_audio_diagnostic(self._vad_status_label, is_warning=False)
+
+    def _update_audio_health_diagnostic(self, capture: AudioCapture | None) -> None:
+        if capture is None:
+            return
+        snapshot = capture.health_snapshot()
+        if snapshot is None:
+            return
+        warning = snapshot.warning_message()
+        if warning:
+            self.settings.set_audio_diagnostic(f"{self._vad_status_label} · {warning}", is_warning=True)
+        else:
+            self.settings.set_audio_diagnostic(self._vad_status_label, is_warning=False)
 
     def _model_status_detail(self) -> str:
         parts = [self.engine.backend_label]
@@ -730,6 +771,8 @@ class VoiceTyperApp:
             elif key == "history_enabled" and not value:
                 self.store.clear_history()
                 self.settings.set_history([])
+                self._clear_last_audio()
+                self._refresh_recent_tray_menu()
             elif key == "history_retention_days":
                 self.settings.set_history(self.store.get("history", []))
         except Exception as exc:
@@ -791,6 +834,35 @@ class VoiceTyperApp:
             return hwnd, Path(path).name.casefold(), Path(path).stem
         except Exception:
             return hwnd, "", ""
+
+    @staticmethod
+    def _foreground_window_title(hwnd: int | None) -> str:
+        """Read foreground window title in memory solely for browser tab style classification."""
+        if not hwnd or win32gui is None:
+            return ""
+        try:
+            return str(win32gui.GetWindowText(int(hwnd)) or "")
+        except Exception:
+            return ""
+
+    def _should_prepend_smart_space(self, hwnd: int | None) -> bool:
+        if not bool(self.store.get("smart_spacing", True)):
+            return False
+        if not hwnd or hwnd != self._last_spacing_hwnd:
+            return False
+        if (time.monotonic() - self._last_spacing_at) > 90.0:
+            return False
+        last = self._last_dictated_text
+        if not last or last[-1].isspace():
+            return False
+        return True
+
+    def _apply_smart_spacing(self, text: str, hwnd: int | None) -> str:
+        if not text or not self._should_prepend_smart_space(hwnd):
+            return text
+        if text[0].isspace() or text[0] in ".,!?;:)]}":
+            return text
+        return " " + text
 
     def _uia_text_bounds(self, hwnd):
         """Ask Windows UI Automation for the focused editor bounds (useful in browsers)."""
@@ -956,7 +1028,10 @@ class VoiceTyperApp:
             return
         self._stop_microphone_test()
         self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
-        self._capture_app_category = detect_app_category(self._last_app_key)
+        self._capture_app_category = detect_app_category(
+            self._last_app_key,
+            self._foreground_window_title(self._target_hwnd),
+        )
         selected = self.paster.read_selection(self._target_hwnd)
         if not selected:
             self._show_error("Zaznacz najpierw tekst, który chcesz przeredagować głosem.")
@@ -1004,7 +1079,10 @@ class VoiceTyperApp:
             return
         self._stop_microphone_test()
         self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
-        self._capture_app_category = detect_app_category(self._last_app_key)
+        self._capture_app_category = detect_app_category(
+            self._last_app_key,
+            self._foreground_window_title(self._target_hwnd),
+        )
         profile = self._profile_for(self._last_app_key)
         self._capture_language, self._capture_format = resolve_capture_options(self.store.data, profile)
         if not profile and self._capture_app_category == "code" and self.store.get("format_mode") == "plain":
@@ -1034,6 +1112,7 @@ class VoiceTyperApp:
         self._live_committed_text = ""
         self._live_last_partial_text = ""
         self._live_reconciled_text = ""
+        self._live_prefix_space = " " if self._should_prepend_smart_space(self._target_hwnd) else ""
         self._live_stabilizer.reset()
         self._recording_generation += 1
         generation = self._recording_generation
@@ -1205,8 +1284,9 @@ class VoiceTyperApp:
         if self.state != "recording" or self.audio is None:
             return
         self._restore_audio_async()
+        capture = self.audio
         try:
-            samples = self.audio.stop()
+            samples = capture.stop()
         except Exception as exc:
             if self._live_session is not None:
                 self._live_session.cancel()
@@ -1221,6 +1301,7 @@ class VoiceTyperApp:
             self.state = "idle"
             self._show_error(f"Mikrofon: {exc}")
             return
+        self._update_audio_health_diagnostic(capture)
         self.audio = None
         self._partial_timer.stop()
         self._play_cue("stop")
@@ -1242,6 +1323,8 @@ class VoiceTyperApp:
         if self._live_session is not None:
             session = self._live_session
             self._live_session = None
+            if hasattr(session, "export_session_audio"):
+                self._store_last_audio(session.export_session_audio())
             session.finish_async()
             return
         if self._stream_transcriber is not None:
@@ -1249,10 +1332,13 @@ class VoiceTyperApp:
             transcriber = self._stream_transcriber
             self._chunker = None
             self._stream_transcriber = None
+            if chunker is not None and hasattr(chunker, "export_session_audio"):
+                self._store_last_audio(chunker.export_session_audio())
             tail = chunker.flush() if chunker is not None else None
             transcriber.finish_async(tail)
             return
         self._chunker = None
+        self._store_last_audio(samples)
         language = self._capture_language
         engine = self.engine
         context_terms = self._speech_context_terms()
@@ -1277,6 +1363,8 @@ class VoiceTyperApp:
                 instruction,
                 groq_key,
                 app_category=app_category,
+                model=str(self.store.get("ai_polish_model", "llama-3.1-8b-instant")),
+                context_terms=self._speech_context_terms(),
             )
             self.signals.ai_edit_ready.emit(generation, rewritten, "")
         except Exception as exc:
@@ -1356,14 +1444,40 @@ class VoiceTyperApp:
         except Exception as exc:
             self.signals.transcript.emit("", str(exc))
 
-    def _format_transcript(self, raw: str) -> str:
-        fmt = getattr(self, "_capture_format", "plain")
-        text = clean_transcript(raw, code_mode=fmt == "code")
-        text = apply_customizations(text, self.store.get("dictionary", {}), self.store.get("replacements", {}))
-        return apply_format(text, fmt)
+    def _use_chat_style(self, app_category: str | None = None) -> bool:
+        category = self._capture_app_category if app_category is None else app_category
+        return bool(self.store.get("smart_chat_punctuation", True)) and category == "chat"
+
+    def _use_remove_fillers(self) -> bool:
+        return bool(self.store.get("remove_fillers", True))
+
+    def _use_auto_question(self) -> bool:
+        return bool(self.store.get("smart_chat_punctuation", True))
+
+    def _format_transcript(self, raw: str, *, fmt: str | None = None, app_category: str | None = None) -> str:
+        active_fmt = getattr(self, "_capture_format", "plain") if fmt is None else fmt
+        text = clean_transcript(
+            raw,
+            code_mode=active_fmt == "code",
+            remove_fillers=self._use_remove_fillers(),
+            auto_question_mark=self._use_auto_question(),
+            chat_style=self._use_chat_style(app_category),
+        )
+        text = apply_customizations(
+            text,
+            self.store.get("dictionary", {}),
+            self.store.get("replacements", {}),
+            fuzzy=True,
+        )
+        return apply_format(text, active_fmt)
 
     def _apply_user_customizations(self, text: str) -> str:
-        return apply_customizations(text, self.store.get("dictionary", {}), self.store.get("replacements", {}))
+        return apply_customizations(
+            text,
+            self.store.get("dictionary", {}),
+            self.store.get("replacements", {}),
+            fuzzy=True,
+        )
 
     def _reset_typed_state(self, generation: int):
         self._typed_generation = generation
@@ -1448,6 +1562,13 @@ class VoiceTyperApp:
         self._typed_seg_id = -1
         self.signals.paste_complete.emit(full_text, "")
 
+    def _prefix_live_first(self, text: str) -> str:
+        if not text or self._live_committed_text or not self._live_prefix_space:
+            return text
+        if text[0].isspace() or text[0] in ".,!?;:)]}":
+            return text
+        return self._live_prefix_space + text
+
     def _on_live_partial(self, generation: int, seg_id: int, raw: str):
         if generation != self._recording_generation or self.state not in ("recording", "processing"):
             return
@@ -1461,9 +1582,13 @@ class VoiceTyperApp:
             is_final=False,
             code_mode=fmt == "code",
             customizer=self._apply_user_customizations,
+            remove_fillers=self._use_remove_fillers(),
+            chat_style=self._use_chat_style(),
+            auto_question_mark=self._use_auto_question(),
         )
         if not formatted:
             return
+        formatted = self._prefix_live_first(formatted)
         self._live_last_partial_text = formatted
         preview = (self._live_committed_text + formatted).strip()
         if preview:
@@ -1483,9 +1608,13 @@ class VoiceTyperApp:
             is_final=True,
             code_mode=fmt == "code",
             customizer=self._apply_user_customizations,
+            remove_fillers=self._use_remove_fillers(),
+            chat_style=self._use_chat_style(),
+            auto_question_mark=self._use_auto_question(),
         )
         if not final_seg:
             return
+        final_seg = self._prefix_live_first(final_seg)
         self._live_committed_text += final_seg
         self._live_last_partial_text = ""
         preview = self._live_committed_text.strip()
@@ -1511,6 +1640,9 @@ class VoiceTyperApp:
             is_final=True,
             code_mode=fmt == "code",
             customizer=self._apply_user_customizations,
+            remove_fillers=self._use_remove_fillers(),
+            chat_style=self._use_chat_style(),
+            auto_question_mark=self._use_auto_question(),
         )
         if not formatted:
             return
@@ -1519,7 +1651,13 @@ class VoiceTyperApp:
         if preview:
             self.pill.set_preview_text(preview[-120:])
 
-    def _maybe_polish_text(self, text: str) -> str:
+    def _maybe_polish_text(
+        self,
+        text: str,
+        *,
+        language: str | None = None,
+        app_category: str | None = None,
+    ) -> str:
         if not text or not self.store.get("ai_polish", False):
             return text
         groq_key = str(self.store.get("groq_api_key", "")).strip()
@@ -1529,8 +1667,10 @@ class VoiceTyperApp:
             return polish_transcript_groq(
                 text,
                 groq_key,
-                language=self._capture_language,
-                app_category=self._capture_app_category,
+                language=self._capture_language if language is None else language,
+                app_category=self._capture_app_category if app_category is None else app_category,
+                model=str(self.store.get("ai_polish_model", "llama-3.1-8b-instant")),
+                context_terms=self._speech_context_terms(),
             )
         except Exception:
             return text
@@ -1543,8 +1683,10 @@ class VoiceTyperApp:
         self._transcript_handled = True
         reconciled = self._live_reconciled_text.strip()
         raw_full = reconciled or self._live_committed_text.strip()
+        prefix_space = self._live_prefix_space
         if error and not raw_full:
             self._processing_started_at = None
+            self._live_prefix_space = ""
             self.state = "idle"
             self._show_error(
                 error if ("Groq" in error or "Deepgram" in error) else "Rozpoznawanie nie powiodło się. Sprawdź model."
@@ -1555,6 +1697,7 @@ class VoiceTyperApp:
         self._live_reconciled_text = ""
         self.pill.set_silence_progress(0.0)
         if not raw_full:
+            self._live_prefix_space = ""
             self._record_processing_latency()
             self.state = "idle"
             self.pill.set_state("done")
@@ -1595,6 +1738,7 @@ class VoiceTyperApp:
             return
 
         self._record_processing_latency()
+        self._live_prefix_space = ""
         final_text = cmd.text
         if final_text:
             if self.store.get("pill_preview", False):
@@ -1604,11 +1748,16 @@ class VoiceTyperApp:
             self._record_completed_dictation(final_text)
         else:
             self.pill.set_preview_text("")
+        typed_text = (
+            prefix_space + final_text
+            if (final_text and prefix_space and not final_text[0].isspace() and final_text[0] not in ".,!?;:)]}")
+            else final_text
+        )
         changed_by_command = bool(reconciled) or (final_text != raw_full) or cmd.delete_words > 0 or cmd.delete_sentence
         self._paste_executor.submit(
             self._live_type_finish_worker,
             generation,
-            final_text,
+            typed_text,
             hwnd,
             delete_words=cmd.delete_words,
             delete_sentence=cmd.delete_sentence,
@@ -1629,6 +1778,8 @@ class VoiceTyperApp:
         if generation != self._recording_generation or self.state != "processing":
             return
         self._record_processing_latency()
+        prefix_space = self._live_prefix_space
+        self._live_prefix_space = ""
         if polished:
             if self.store.get("pill_preview", False):
                 self.pill.set_preview_text(polished[-120:])
@@ -1637,11 +1788,16 @@ class VoiceTyperApp:
             self._record_completed_dictation(polished)
         else:
             self.pill.set_preview_text("")
+        typed_text = (
+            prefix_space + polished
+            if (polished and prefix_space and not polished[0].isspace() and polished[0] not in ".,!?;:)]}")
+            else polished
+        )
         hwnd = self._target_hwnd
         self._paste_executor.submit(
             self._live_type_finish_worker,
             generation,
-            polished,
+            typed_text,
             hwnd,
             delete_words=delete_words,
             delete_sentence=delete_sentence,
@@ -1802,9 +1958,10 @@ class VoiceTyperApp:
         self._hide_timer.start(450)
 
     def _commit_text(self, text: str, press_enter: bool = False):
+        payload = self._apply_smart_spacing(text, self._target_hwnd)
         self._record_completed_dictation(text)
         self.pill.set_state("processing")
-        self._paste_executor.submit(self._paste_worker, text, self._target_hwnd, press_enter)
+        self._paste_executor.submit(self._paste_worker, payload, self._target_hwnd, press_enter)
 
     def _live_paste_worker(self, text, hwnd):
         try:
@@ -1829,6 +1986,9 @@ class VoiceTyperApp:
             return
         self._last_paste_hwnd = self._target_hwnd
         self._last_paste_at = time.monotonic()
+        if text and self._target_hwnd:
+            self._last_spacing_hwnd = self._target_hwnd
+            self._last_spacing_at = self._last_paste_at
         self.settings.set_undo_available(True)
         self._undo_timer.start(7000)
         self._play_cue("done")
@@ -1908,12 +2068,106 @@ class VoiceTyperApp:
 
     def _stop_microphone_test(self):
         if self.test_audio:
+            capture = self.test_audio
             try:
-                self.test_audio.stop()
+                capture.stop()
             except Exception:
                 pass
+            self._update_audio_health_diagnostic(capture)
             self.test_audio = None
             self.settings.set_mic_test_active(False)
+
+    def _store_last_audio(self, samples) -> None:
+        if samples is None or len(samples) < int(AudioCapture.sample_rate * 0.2):
+            return
+        max_samples = AudioCapture.sample_rate * 60
+        trimmed = samples[-max_samples:].copy() if len(samples) > max_samples else samples.copy()
+        self._last_audio_samples = trimmed
+        self._last_audio_language = self._capture_language
+        self._last_audio_format = getattr(self, "_capture_format", "plain")
+        self._last_audio_category = self._capture_app_category
+        self._retranscribe_action.setEnabled(True)
+        self.settings.set_retranscribe_available(True, busy=self._retranscribing)
+
+    def _clear_last_audio(self) -> None:
+        self._last_audio_samples = None
+        self._retranscribe_action.setEnabled(False)
+        self.settings.set_retranscribe_available(False, busy=False)
+
+    def _retranscribe_last_audio(self):
+        if self._retranscribing:
+            return
+        if self.state != "idle":
+            self.settings.set_banner("Zakończ bieżące dyktowanie przed ponownym przeliczeniem.", "info")
+            return
+        if self._last_audio_samples is None or len(self._last_audio_samples) == 0:
+            self.settings.set_banner("Brak ostatniego nagrania w pamięci RAM.", "info")
+            return
+        if not self.engine.ready:
+            self.settings.set_banner("Poczekaj, aż aktywny model zakończy ładowanie.", "info")
+            return
+        self._retranscribing = True
+        self._retranscribe_action.setEnabled(False)
+        self.settings.set_retranscribe_available(True, busy=True)
+        self.settings.set_banner(
+            f"Przeliczam ostatnie nagranie modelem {self.engine.model_name}…",
+            "info",
+        )
+        samples = self._last_audio_samples.copy()
+        language = self._last_audio_language
+        fmt = self._last_audio_format
+        category = self._last_audio_category
+        engine = self.engine
+        context_terms = self._speech_context_terms()
+
+        def worker():
+            try:
+                is_whisper = getattr(engine, "_engine_kind", "") in ("whisper", "faster_whisper")
+                beam = 3 if is_whisper else None
+                try:
+                    raw = engine.transcribe(
+                        samples,
+                        None if language == "auto" else language,
+                        vad_filter=True,
+                        context_terms=context_terms,
+                        beam_size=beam,
+                    )
+                except TypeError:
+                    raw = engine.transcribe(
+                        samples,
+                        None if language == "auto" else language,
+                        vad_filter=True,
+                        context_terms=context_terms,
+                    )
+                formatted = self._format_transcript(raw, fmt=fmt, app_category=category)
+                if formatted:
+                    formatted = self._maybe_polish_text(formatted, language=language, app_category=category)
+                self.signals.retranscribe_ready.emit(formatted, "")
+            except Exception as exc:
+                self.signals.retranscribe_ready.emit("", str(exc))
+
+        threading.Thread(target=worker, name="VoiceTyper-retranscribe", daemon=True).start()
+
+    def _on_retranscribe_ready(self, text: str, error: str):
+        self._retranscribing = False
+        has_audio = self._last_audio_samples is not None
+        self._retranscribe_action.setEnabled(has_audio)
+        self.settings.set_retranscribe_available(has_audio, busy=False)
+        if error:
+            self.settings.set_banner(f"Ponowne przeliczenie nie powiodło się: {error}", "error")
+            return
+        cleaned = (text or "").strip()
+        if not cleaned:
+            self.settings.set_banner("W ostatnim nagraniu nie rozpoznano mowy.", "info")
+            return
+        self._record_completed_dictation(cleaned)
+        try:
+            self.paster.copy_text(cleaned)
+        except Exception:
+            pass
+        snippet = (cleaned[:110] + "…") if len(cleaned) > 110 else cleaned
+        self.settings.set_banner(f"Przeliczono i skopiowano do schowka: {snippet}", "success")
+        self._play_cue("done")
 
     def _calibrate_microphone(self):
         if self._calibrating_mic:
@@ -1981,6 +2235,11 @@ class VoiceTyperApp:
     def _set_live_level(self, value: float):
         self.pill.set_level(value)
         self.settings.set_mic_level(value)
+        if self.test_audio is not None:
+            self._diag_frame_counter += 1
+            if self._diag_frame_counter >= 16:
+                self._diag_frame_counter = 0
+                self._update_audio_health_diagnostic(self.test_audio)
 
     def _refresh_devices(self):
         devices = self._devices()
@@ -2345,6 +2604,7 @@ class VoiceTyperApp:
         if answer == QMessageBox.StandardButton.Yes:
             self.store.clear_history()
             self.settings.set_history([])
+            self._clear_last_audio()
             self._refresh_recent_tray_menu()
 
     def _reset_stats(self):
@@ -2848,6 +3108,7 @@ class VoiceTyperApp:
                 pass
             self._benchmark_capture = None
         self._stop_microphone_test()
+        self._clear_last_audio()
         self._unload_preview_engine()
         self._paste_executor.shutdown(wait=False, cancel_futures=True)
         if self._pending_dialog:

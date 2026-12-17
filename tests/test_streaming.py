@@ -296,6 +296,14 @@ class TranscriptJoiningTests(unittest.TestCase):
         # Resuming speech resets silence countdown immediately.
         self.assertEqual(chunker.feed(speech).silence_progress, 0.0)
 
+    def test_speech_chunker_exports_ram_archive_capped_to_60s(self):
+        chunker = SpeechChunker(sample_rate=16000, pause_seconds=0.3, min_chunk_seconds=0.5)
+        one_sec = np.full(16000, 0.08, dtype=np.float32)
+        for _ in range(65):
+            chunker.feed(one_sec)
+        archived = chunker.export_session_audio()
+        self.assertEqual(len(archived), 16000 * 60)
+
 
 if __name__ == "__main__":
     unittest.main()

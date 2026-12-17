@@ -88,6 +88,22 @@ class AppSignalWiringTests(unittest.TestCase):
         self.assertIn("def _on_pill_reposition(", source)
         self.assertIn("live_partial = Signal(int, int, str)", source)
         self.assertIn("live_commit = Signal(int, int, str)", source)
+        self.assertIn("retranscribe_ready = Signal(str, str)", source)
+        self.assertIn("vad_status_ready = Signal(bool, str)", source)
+        self.assertIn("def _retranscribe_last_audio(", source)
+        self.assertIn("def _on_retranscribe_ready(", source)
+        self.assertIn("def _on_vad_status_ready(", source)
+        self.assertIn("def _apply_smart_spacing(", source)
+        self.assertIn("def _foreground_window_title(", source)
+
+    def test_smart_spacing_and_ram_audio_privacy_guards_are_present(self):
+        source = APP_PATH.read_text(encoding="utf-8")
+        # Smart spacing tracks target window independently of 7s undo timer.
+        self.assertIn("self._last_spacing_hwnd", source)
+        self.assertIn("self._last_spacing_at", source)
+        # Window title is never logged; last audio is cleared on history clear and app exit.
+        self.assertNotIn("LOGGER.info(\"%s\", self._foreground_window_title", source)
+        self.assertGreaterEqual(source.count("self._clear_last_audio()"), 3)
         self.assertIn("live_finished = Signal(int, str)", source)
         self.assertIn("def _on_live_partial(", source)
         self.assertIn("def _on_live_commit(", source)

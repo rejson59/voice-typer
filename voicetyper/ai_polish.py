@@ -8,7 +8,32 @@ import urllib.request
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_POLISH_MODEL = "llama-3.1-8b-instant"
+GROQ_POLISH_MODELS = ("llama-3.1-8b-instant", "llama-3.3-70b-versatile")
 USER_AGENT = "VoiceTyper"
+
+_BROWSER_PROCESSES = frozenset({
+    "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "waterfox",
+})
+
+_BROWSER_TITLE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("email", (
+        "gmail", "outlook", "proton mail", "protonmail", "fastmail",
+        "roundcube", "poczta", "mail.google", "webmail",
+    )),
+    ("chat", (
+        "slack", "discord", "microsoft teams", "messenger", "whatsapp",
+        "telegram", "google chat", "signal", "element", "mattermost",
+    )),
+    ("code", (
+        "github", "gitlab", "bitbucket", "stack overflow", "stackoverflow",
+        "codesandbox", "replit", "vscode", "visual studio", "supabase",
+        "vercel", "jira", "linear", "terminal",
+    )),
+    ("document", (
+        "google docs", "dokumenty google", "notion", "confluence",
+        "coda", "overleaf", "dropbox paper", "word online", "onenote",
+    )),
+)
 
 _APP_CATEGORIES: dict[str, tuple[str, ...]] = {
     "chat": (
@@ -25,12 +50,19 @@ _APP_CATEGORIES: dict[str, tuple[str, ...]] = {
 }
 
 
-def detect_app_category(process_name: str) -> str:
-    """Classify the active executable name into ``chat``, ``email``, ``code``, ``document``, or ``default``."""
+def detect_app_category(process_name: str, window_title: str = "") -> str:
+    """Classify the active executable (and browser tab title) into chat/email/code/document/default."""
     stem = (process_name or "").strip().casefold()
     if stem.endswith(".exe"):
         stem = stem[:-4]
     if not stem:
+        return "default"
+    if stem in _BROWSER_PROCESSES:
+        title = (window_title or "").strip().casefold()
+        if title:
+            for category, cues in _BROWSER_TITLE_RULES:
+                if any(cue in title for cue in cues):
+                    return category
         return "default"
     for category, names in _APP_CATEGORIES.items():
         if stem in names or any(stem.startswith(prefix) for prefix in names if len(prefix) >= 4):
@@ -42,7 +74,34 @@ def ai_urlopen(request, timeout: float = 5.0):
     return urllib.request.urlopen(request, timeout=timeout)
 
 
-def _groq_chat(api_key: str, system_prompt: str, user_prompt: str, timeout: float = 5.0) -> str:
+def _resolve_polish_model(model: str | None) -> str:
+    candidate = (model or "").strip()
+    return candidate if candidate in GROQ_POLISH_MODELS else GROQ_POLISH_MODEL
+
+
+def _terms_guidance(context_terms: list[str] | None) -> str:
+    terms: list[str] = []
+    seen: set[str] = set()
+    for item in context_terms or []:
+        cleaned = " ".join(str(item).split())
+        folded = cleaned.casefold()
+        if cleaned and folded not in seen:
+            terms.append(cleaned)
+            seen.add(folded)
+        if len(terms) >= 16:
+            break
+    if not terms:
+        return ""
+    return f" Preserve exact spelling of these user terms when they appear: {', '.join(terms)}."
+
+
+def _groq_chat(
+    api_key: str,
+    system_prompt: str,
+    user_prompt: str,
+    timeout: float = 5.0,
+    model: str | None = None,
+) -> str:
     key = (api_key or "").strip()
     if not key:
         raise ValueError("Brak klucza Groq API. Wklej bezpłatny klucz w Ustawieniach → Model mowy.")
@@ -52,7 +111,7 @@ def _groq_chat(api_key: str, system_prompt: str, user_prompt: str, timeout: floa
 
     body = json.dumps(
         {
-            "model": GROQ_POLISH_MODEL,
+            "model": _resolve_polish_model(model),
             "temperature": 0.0,
             "max_tokens": 1024,
             "messages": [
@@ -110,6 +169,8 @@ def polish_transcript_groq(
     *,
     language: str | None = "pl",
     app_category: str = "default",
+    model: str | None = None,
+    context_terms: list[str] | None = None,
     timeout: float = 4.0,
 ) -> str:
     """Remove filler sounds, false starts, and self-corrections while preserving user intent.
@@ -130,10 +191,10 @@ def polish_transcript_groq(
         "2. Apply speaker self-corrections (e.g. 'we wtorek, nie czekaj, w środę' -> 'w środę').\n"
         "3. Fix punctuation, capitalization, and time/number formatting.\n"
         "4. Do NOT translate, summarize, add new facts, or wrap the answer in quotes/commentary.\n"
-        f"{lang_note} {_style_guidance(app_category)}\n"
+        f"{lang_note} {_style_guidance(app_category)}{_terms_guidance(context_terms)}\n"
         "Output ONLY the cleaned text."
     )
-    result = _groq_chat(api_key, system, cleaned, timeout=timeout)
+    result = _groq_chat(api_key, system, cleaned, timeout=timeout, model=model)
     return result or cleaned
 
 
@@ -143,6 +204,8 @@ def rewrite_selection_groq(
     api_key: str,
     *,
     app_category: str = "default",
+    model: str | None = None,
+    context_terms: list[str] | None = None,
     timeout: float = 8.0,
 ) -> str:
     """Transform ``selected_text`` according to a spoken ``instruction`` (translate, shorten, formalize, etc.)."""
@@ -153,9 +216,9 @@ def rewrite_selection_groq(
     system = (
         "You are a fast inline text editing assistant. "
         "Apply the user's spoken editing instruction to the provided selected text. "
-        f"{_style_guidance(app_category)} "
+        f"{_style_guidance(app_category)}{_terms_guidance(context_terms)} "
         "Return ONLY the transformed text with no explanations, prefixes, or markdown fences."
     )
     user = f"Instruction: {cmd}\n\nSelected text:\n{source}"
-    result = _groq_chat(api_key, system, user, timeout=timeout)
+    result = _groq_chat(api_key, system, user, timeout=timeout, model=model)
     return result or source

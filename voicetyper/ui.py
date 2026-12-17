@@ -685,6 +685,7 @@ class SettingsWindow(QDialog):
     setting_changed = Signal(str, object)
     microphone_test_requested = Signal(bool)
     calibrate_mic_requested = Signal()
+    retranscribe_last_requested = Signal()
     refresh_devices_requested = Signal()
     copy_requested = Signal(str)
     delete_history_requested = Signal(int)
@@ -1094,6 +1095,13 @@ class SettingsWindow(QDialog):
         self.mic_meter.setTextVisible(False)
         self.mic_meter.setFixedHeight(5)
         box2.addWidget(self.mic_meter)
+
+        self._audio_diag_warning = False
+        self.audio_diag_label = QLabel("Detektor mowy: gotowy")
+        self.audio_diag_label.setObjectName("hint")
+        self.audio_diag_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.audio_diag_label.setWordWrap(True)
+        box2.addWidget(self.audio_diag_label)
         box2.addWidget(_divider())
 
         self.auto_gain_check = self._make_toggle()
@@ -1272,6 +1280,46 @@ class SettingsWindow(QDialog):
             "Korekta AI (Groq Llama)",
             self.ai_polish_check,
             "Usuwa zająknięcia i autokorekty oraz dopasowuje styl do aktywnej aplikacji (czat, mail, kod).",
+        ))
+
+        self.ai_polish_model_combo = QComboBox()
+        self.ai_polish_model_combo.setMinimumWidth(265)
+        self.ai_polish_model_combo.addItem("Llama 3.1 8B — najszybsza (~0,2 s)", "llama-3.1-8b-instant")
+        self.ai_polish_model_combo.addItem("Llama 3.3 70B — najlepsza polszczyzna (~0,6 s)", "llama-3.3-70b-versatile")
+        self.ai_polish_model_combo.currentIndexChanged.connect(
+            lambda _i: self.setting_changed.emit("ai_polish_model", self.ai_polish_model_combo.currentData())
+        )
+        box2.addLayout(_setting_row(
+            "Model korekty AI",
+            self.ai_polish_model_combo,
+            "Używany dla Korekty AI i Edycji AI zaznaczenia (wymaga klucza Groq API).",
+        ))
+        box2.addWidget(_divider())
+
+        self.remove_fillers_check = self._make_toggle()
+        self.remove_fillers_check.toggled.connect(lambda v: self.setting_changed.emit("remove_fillers", v))
+        box2.addLayout(_setting_row(
+            "Usuwaj zawahania i powtórzenia (offline)",
+            self.remove_fillers_check,
+            "Czyści wtrącenia „yyy”, „eee”, „hmm” i przypadkowe powtórzenia słów lokalnie, bez chmury.",
+        ))
+        box2.addWidget(_divider())
+
+        self.smart_chat_punct_check = self._make_toggle()
+        self.smart_chat_punct_check.toggled.connect(lambda v: self.setting_changed.emit("smart_chat_punctuation", v))
+        box2.addLayout(_setting_row(
+            "Inteligentne pytania i styl czatu",
+            self.smart_chat_punct_check,
+            "Stawia znak zapytania przy pytaniach i pomija kropkę w krótkich wiadomościach na czacie (Slack, Teams, Messenger).",
+        ))
+        box2.addWidget(_divider())
+
+        self.smart_spacing_check = self._make_toggle()
+        self.smart_spacing_check.toggled.connect(lambda v: self.setting_changed.emit("smart_spacing", v))
+        box2.addLayout(_setting_row(
+            "Automatyczna spacja między dyktowaniami",
+            self.smart_spacing_check,
+            "Wstawia spację przed kolejnym zdaniem dyktowanym do tego samego pola tekstowego.",
         ))
         box2.addWidget(_divider())
 
@@ -1460,6 +1508,15 @@ class SettingsWindow(QDialog):
         self.history_search.setClearButtonEnabled(True)
         self.history_search.textChanged.connect(self._filter_history)
         tools.addWidget(self.history_search, 1)
+        self.retranscribe_button = QPushButton("Przelicz ostatnie nagranie")
+        self.retranscribe_button.setFixedHeight(34)
+        self.retranscribe_button.setEnabled(False)
+        self.retranscribe_button.setToolTip(
+            "Ponownie rozpoznaje ostatnią wypowiedź z pamięci RAM bieżącym modelem (np. po zmianie na dokładniejszy model)."
+        )
+        self.retranscribe_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.retranscribe_button.clicked.connect(lambda _checked=False: self.retranscribe_last_requested.emit())
+        tools.addWidget(self.retranscribe_button)
         self.clear_history_button = QPushButton("Wyczyść")
         self.clear_history_button.setObjectName("dangerButton")
         self.clear_history_button.setFixedHeight(34)
@@ -1753,6 +1810,7 @@ class SettingsWindow(QDialog):
         self._refresh_nav_icons()
         self._refresh_theme_quick_icon()
         self._refresh_mic_test_icon()
+        self._refresh_audio_diag_style()
         if self.isVisible():
             self._chrome.ensure_native_chrome(palette.is_dark)
 
@@ -1995,7 +2053,9 @@ class SettingsWindow(QDialog):
             self.mic_combo, self.model_combo, self.groq_key_edit, self.deepgram_key_edit,
             self.auto_gain_check, self.gain_slider, self.gate_slider,
             self.gboard_live_typing_check, self.two_pass_check,
-            self.ai_polish_check, self.voice_commands_check, self.voice_send_check,
+            self.ai_polish_check, self.ai_polish_model_combo,
+            self.remove_fillers_check, self.smart_chat_punct_check, self.smart_spacing_check,
+            self.voice_commands_check, self.voice_send_check,
             self.sound_cues_check, self.duck_audio_check,
             self.streaming_chunks_check, self.live_insert_check,
             self.auto_stop_check, self.auto_stop_slider, self.preview_check, self.live_preview_check,
@@ -2030,6 +2090,11 @@ class SettingsWindow(QDialog):
             self.gboard_live_typing_check.setChecked(settings.get("gboard_live_typing", True))
             self.two_pass_check.setChecked(settings.get("two_pass_finalize", True))
             self.ai_polish_check.setChecked(settings.get("ai_polish", False))
+            polish_model = str(settings.get("ai_polish_model", "llama-3.1-8b-instant"))
+            self.ai_polish_model_combo.setCurrentIndex(max(0, self.ai_polish_model_combo.findData(polish_model)))
+            self.remove_fillers_check.setChecked(settings.get("remove_fillers", True))
+            self.smart_chat_punct_check.setChecked(settings.get("smart_chat_punctuation", True))
+            self.smart_spacing_check.setChecked(settings.get("smart_spacing", True))
             self.voice_commands_check.setChecked(settings.get("voice_commands", True))
             self.voice_send_check.setChecked(settings.get("voice_send_command", False))
             self.sound_cues_check.setChecked(settings.get("sound_cues", True))
@@ -2121,6 +2186,21 @@ class SettingsWindow(QDialog):
         self.calibrate_mic_button.setEnabled(not running)
         self.test_mic_button.setEnabled(not running)
         self.calibrate_mic_button.setText("Mierzę ciszę…" if running else "Kalibruj (3 s)")
+
+    def _refresh_audio_diag_style(self) -> None:
+        if getattr(self, "_audio_diag_warning", False):
+            self.audio_diag_label.setStyleSheet(f"color: {self._palette.warning};")
+        else:
+            self.audio_diag_label.setStyleSheet("")
+
+    def set_audio_diagnostic(self, text: str, is_warning: bool = False) -> None:
+        self._audio_diag_warning = bool(is_warning)
+        self.audio_diag_label.setText(text)
+        self._refresh_audio_diag_style()
+
+    def set_retranscribe_available(self, available: bool, busy: bool = False) -> None:
+        self.retranscribe_button.setEnabled(bool(available) and not busy)
+        self.retranscribe_button.setText("Przeliczam…" if busy else "Przelicz ostatnie nagranie")
 
     def _toggle_mic_test(self) -> None:
         self._test_on = not self._test_on

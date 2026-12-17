@@ -47,6 +47,30 @@ def _soft_limit(samples: np.ndarray, knee: float = 0.85, ceiling: float = 0.98) 
     return np.where(abs_x > knee, np.sign(samples) * shaped, samples).astype(np.float32, copy=False)
 
 
+@dataclass(frozen=True)
+class AudioHealthSnapshot:
+    peak: float
+    clipped_frames: int
+    total_frames: int
+    speech_frames: int
+    avg_speech_rms: float
+    agc_gain: float
+
+    def warning_message(self) -> str:
+        if self.clipped_frames >= 3:
+            return "Wykryto przesterowanie mikrofonu — zmniejsz wzmocnienie lub odsuń mikrofon."
+        if self.speech_frames >= 8 and self.avg_speech_rms < 0.012:
+            return "Bardzo cichy sygnał mikrofonu — zwiększ wzmocnienie, włącz AGC lub mów bliżej."
+        return ""
+
+
+def vad_status_summary() -> tuple[bool, str]:
+    """Report whether the bundled neural Silero VAD ONNX session is active."""
+    if _get_silero_session() is not None:
+        return True, "Silero VAD (ONNX)"
+    return False, "Adaptacyjny VAD (NumPy)"
+
+
 class AudioConditioner:
     """Real-time speech signal conditioner: 80 Hz high-pass, soft hang-time expander, and gentle AGC.
 
@@ -88,6 +112,11 @@ class AudioConditioner:
         self._gate_gain = 1.0
         self._speech_rms_ema = self.target_rms
         self._agc_gain = 1.0
+        self._peak_input = 0.0
+        self._clipped_frames = 0
+        self._total_frames = 0
+        self._speech_frames = 0
+        self._speech_rms_sum = 0.0
 
     def reset(self) -> None:
         if self._hp_window > 1:
@@ -96,6 +125,22 @@ class AudioConditioner:
         self._gate_gain = 1.0
         self._speech_rms_ema = self.target_rms
         self._agc_gain = 1.0
+        self._peak_input = 0.0
+        self._clipped_frames = 0
+        self._total_frames = 0
+        self._speech_frames = 0
+        self._speech_rms_sum = 0.0
+
+    def health_snapshot(self) -> AudioHealthSnapshot:
+        avg_speech = (self._speech_rms_sum / self._speech_frames) if self._speech_frames > 0 else 0.0
+        return AudioHealthSnapshot(
+            peak=self._peak_input,
+            clipped_frames=self._clipped_frames,
+            total_frames=self._total_frames,
+            speech_frames=self._speech_frames,
+            avg_speech_rms=avg_speech,
+            agc_gain=self._agc_gain,
+        )
 
     def _apply_highpass(self, mono: np.ndarray) -> np.ndarray:
         win = self._hp_window
@@ -117,10 +162,20 @@ class AudioConditioner:
         if mono.size == 0:
             return mono, 0.0
 
+        pre_peak = float(np.max(np.abs(mono)))
         if self._hp_window > 1:
             mono = self._apply_highpass(mono)
 
         rms = float(np.sqrt(np.mean(mono * mono)))
+        raw_peak = max(pre_peak, float(np.max(np.abs(mono))))
+        self._total_frames += 1
+        if raw_peak > self._peak_input:
+            self._peak_input = raw_peak
+        if raw_peak >= 0.96:
+            self._clipped_frames += 1
+        if rms >= max(self.noise_gate * 2.0, 0.005):
+            self._speech_frames += 1
+            self._speech_rms_sum += rms
 
         # Soft hang-time expander vs legacy hard gate.
         if self.noise_gate > 0.0:

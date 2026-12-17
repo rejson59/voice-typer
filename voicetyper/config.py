@@ -21,7 +21,9 @@ DEFAULTS: dict[str, Any] = {
     "preview_before_paste": False, "live_preview": False, "streaming_chunks": True,
     "live_insert": False, "gboard_live_typing": True,
     "groq_api_key": "", "deepgram_api_key": "",
-    "ai_polish": False, "sound_cues": True, "duck_audio": False,
+    "ai_polish": False, "ai_polish_model": "llama-3.1-8b-instant",
+    "remove_fillers": True, "smart_chat_punctuation": True, "smart_spacing": True,
+    "sound_cues": True, "duck_audio": False,
     "voice_commands": True, "voice_send_command": False,
     "auto_stop_silence": False, "auto_stop_seconds": 2.2,
     "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
@@ -129,6 +131,7 @@ class SettingsStore:
             "release_channel": ("stable", "preview"),
             "theme": ("system", "dark", "light"),
             "pause_tolerance": ("short", "natural", "long"),
+            "ai_polish_model": ("llama-3.1-8b-instant", "llama-3.3-70b-versatile"),
         }
         for key, choices in valid.items():
             if self.data.get(key) not in choices:
@@ -156,6 +159,7 @@ class SettingsStore:
             "auto_stop_silence", "pill_preview", "onboarded", "fast_code_updates",
             "close_to_tray", "minimize_to_tray", "start_minimized", "auto_check_updates",
             "auto_gain", "two_pass_finalize",
+            "remove_fillers", "smart_chat_punctuation", "smart_spacing",
         ):
             if not isinstance(self.data.get(key), bool):
                 self.data[key] = DEFAULTS[key]
