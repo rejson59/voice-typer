@@ -272,6 +272,30 @@ class TranscriptJoiningTests(unittest.TestCase):
             "\n- Drugi punkt",
         )
 
+    def test_speech_chunker_reports_silence_progress_with_custom_vad(self):
+        from voicetyper.vad import SpeechActivityDetector
+
+        vad = SpeechActivityDetector(sample_rate=16000, noise_gate=0.002, prefer_neural=False, hangover_seconds=0.05)
+        chunker = SpeechChunker(
+            sample_rate=16000,
+            pause_seconds=0.8,
+            min_chunk_seconds=1.2,
+            auto_stop_silence_seconds=0.4,
+            vad=vad,
+        )
+        t = np.arange(800, dtype=np.float32) / 16000.0
+        speech = (0.10 * np.sin(2.0 * np.pi * 360.0 * t)).astype(np.float32)
+        silence = np.zeros(800, dtype=np.float32)
+
+        self.assertEqual(chunker.feed(silence).silence_progress, 0.0)
+        for _ in range(4):
+            self.assertEqual(chunker.feed(speech).silence_progress, 0.0)
+
+        progresses = [chunker.feed(silence).silence_progress for _ in range(10)]
+        self.assertGreater(max(progresses), 0.9)
+        # Resuming speech resets silence countdown immediately.
+        self.assertEqual(chunker.feed(speech).silence_progress, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

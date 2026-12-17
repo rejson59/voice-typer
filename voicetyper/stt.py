@@ -367,17 +367,19 @@ class SpeechEngine:
         language: str | None,
         vad_filter: bool,
         context_terms: list[str] | None,
+        beam_size: int | None = None,
     ) -> str:
         prompt = _format_context_prompt(language, context_terms)
+        effective_beam = max(1, int(beam_size)) if beam_size is not None else self.beam_size
         options = {
             "language": language,
-            "beam_size": self.beam_size,
-            "best_of": self.beam_size,
+            "beam_size": effective_beam,
+            "best_of": effective_beam,
             "temperature": 0.0,
             "without_timestamps": True,
             "initial_prompt": prompt,
             "vad_filter": vad_filter,
-            "vad_parameters": {"min_silence_duration_ms": 350, "speech_pad_ms": 180},
+            "vad_parameters": {"min_silence_duration_ms": 600, "speech_pad_ms": 300},
             "condition_on_previous_text": False,
             "no_speech_threshold": 0.6,
             "log_prob_threshold": -1.0,
@@ -400,6 +402,7 @@ class SpeechEngine:
         language: str | None = "pl",
         vad_filter: bool = True,
         context_terms: list[str] | None = None,
+        beam_size: int | None = None,
     ) -> str:
         if audio is None or len(audio) == 0:
             return ""
@@ -415,4 +418,10 @@ class SpeechEngine:
                 return self._transcribe_groq(samples, language, context_terms)
             if self._engine_kind == "deepgram_ws":
                 return self._transcribe_deepgram(samples, language)
-            return self._transcribe_whisper(audio, language, vad_filter, context_terms)
+            return self._transcribe_whisper(
+                audio,
+                language,
+                vad_filter,
+                context_terms,
+                beam_size=beam_size,
+            )

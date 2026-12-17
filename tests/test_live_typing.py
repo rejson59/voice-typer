@@ -236,6 +236,126 @@ class RealtimeLiveSessionTests(unittest.TestCase):
             "Nowy początek",
         )
 
+    def test_two_pass_finalize_reconciles_multi_segment_utterance_with_full_audio(self):
+        calls = []
+
+        class RecordingEngine:
+            _engine_kind = "onnx_asr"
+
+            def transcribe(self, audio, language=None, vad_filter=True, context_terms=None, beam_size=None):
+                calls.append((len(audio), beam_size))
+                if len(audio) >= 16000 * 1.4:
+                    return "Pierwsze zdanie i drugie zdanie w pełnym kontekście."
+                return "Fragment"
+
+        commits = []
+        reconciled = []
+        finished = threading.Event()
+        session = RealtimeLiveSession(
+            RecordingEngine(),
+            step_interval=0.5,
+            min_speech_seconds=0.3,
+            pause_commit_seconds=0.3,
+            two_pass_finalize=True,
+            on_commit=lambda seg_id, text: commits.append((seg_id, text)),
+            on_reconcile=lambda text: reconciled.append(text),
+            on_finished=lambda _err: finished.set(),
+        )
+        # Segment 0: 0.6 s speech + 0.4 s pause
+        for _ in range(12):
+            session.feed(_speech(0.05))
+        for _ in range(8):
+            session.feed(_silence(0.05))
+        # Wait for segment 0 commit
+        deadline = time.monotonic() + 2.0
+        while not commits and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertGreaterEqual(len(commits), 1)
+        # Segment 1: 0.6 s more speech then finish()
+        for _ in range(12):
+            session.feed(_speech(0.05))
+        session.finish(timeout=3.0)
+        self.assertTrue(finished.wait(timeout=1.5))
+        self.assertEqual(reconciled, ["Pierwsze zdanie i drugie zdanie w pełnym kontekście."])
+        # Final pass decoded the uninterrupted multi-segment session buffer (> 1.4 s).
+        self.assertGreaterEqual(calls[-1][0], int(16000 * 1.4))
+
+    def test_two_pass_whisper_single_segment_upgrades_final_beam_once(self):
+        beam_sizes = []
+
+        class FakeWhisperEngine:
+            _engine_kind = "faster_whisper"
+
+            def transcribe(self, audio, language=None, vad_filter=True, context_terms=None, beam_size=None):
+                beam_sizes.append(beam_size)
+                return "Dokładne polskie zdanie."
+
+        commits = []
+        reconciled = []
+        session = RealtimeLiveSession(
+            FakeWhisperEngine(),
+            step_interval=2.0,
+            min_speech_seconds=0.3,
+            pause_commit_seconds=1.0,
+            two_pass_finalize=True,
+            on_commit=lambda seg_id, text: commits.append(text),
+            on_reconcile=lambda text: reconciled.append(text),
+        )
+        for _ in range(10):
+            session.feed(_speech(0.05))
+        session.finish(timeout=3.0)
+        self.assertEqual(commits, ["Dokładne polskie zdanie."])
+        self.assertEqual(reconciled, [])
+        self.assertEqual(beam_sizes[-1], 2)
+        self.assertEqual(beam_sizes.count(2), 1)
+
+    def test_neural_vad_runs_off_callback_thread_and_reports_silence_progress(self):
+        from voicetyper.vad import SpeechFrame
+
+        vad_threads = set()
+        caller_thread = threading.get_ident()
+
+        class FakeNeuralVad:
+            using_neural_vad = True
+            backend_name = "silero-onnx"
+
+            def process(self, samples):
+                vad_threads.add(threading.get_ident())
+                rms = float(np.sqrt(np.mean(samples * samples)))
+                return SpeechFrame(
+                    is_speech=rms >= 0.02,
+                    probability=0.9 if rms >= 0.02 else 0.05,
+                    rms=rms,
+                    using_neural_vad=True,
+                )
+
+        class StubEngine:
+            def transcribe(self, audio, **_kwargs):
+                return "Halo"
+
+        progress_values = []
+        commits = []
+        session = RealtimeLiveSession(
+            StubEngine(),
+            step_interval=0.4,
+            min_speech_seconds=0.2,
+            pause_commit_seconds=0.5,
+            auto_stop_silence_seconds=0.4,
+            vad=FakeNeuralVad(),
+            on_commit=lambda _seg, text: commits.append(text),
+            on_silence_progress=lambda ratio: progress_values.append(ratio),
+        )
+        for _ in range(6):
+            session.feed(_speech(0.05))
+        for _ in range(6):
+            session.feed(_silence(0.05))
+        session.finish(timeout=3.0)
+        self.assertTrue(vad_threads)
+        self.assertNotIn(caller_thread, vad_threads)
+        self.assertEqual(commits, ["Halo"])
+        self.assertTrue(any(val > 0.2 for val in progress_values))
+        self.assertEqual(progress_values[-1], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

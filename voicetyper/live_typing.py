@@ -10,6 +10,7 @@ from collections import deque
 import numpy as np
 
 from .postprocess import clean_transcript
+from .vad import SpeechActivityDetector
 
 _INPUT_KEYBOARD = 1
 _KEYEVENTF_KEYUP = 0x0002
@@ -414,13 +415,19 @@ class RealtimeLiveSession:
         min_new_seconds: float = 0.22,
         pause_commit_seconds: float = 0.45,
         max_window_seconds: float = 4.2,
-        pre_roll_seconds: float = 0.20,
-        post_roll_seconds: float = 0.16,
+        pre_roll_seconds: float = 0.28,
+        post_roll_seconds: float = 0.24,
         auto_stop_silence_seconds: float | None = None,
+        vad=None,
+        use_neural_vad: bool = False,
+        two_pass_finalize: bool = False,
+        max_two_pass_seconds: float = 45.0,
         on_partial=None,
         on_commit=None,
+        on_reconcile=None,
         on_finished=None,
         on_auto_stop=None,
+        on_silence_progress=None,
     ):
         self.engine = engine
         self.language = language
@@ -442,11 +449,37 @@ class RealtimeLiveSession:
             if auto_stop_silence_seconds is not None and auto_stop_silence_seconds > 0
             else None
         )
+        if vad is not None:
+            self._vad = vad
+        elif use_neural_vad:
+            self._vad = SpeechActivityDetector(
+                sample_rate=self.sample_rate,
+                noise_gate=self.noise_gate,
+                prefer_neural=True,
+            )
+        else:
+            self._vad = None
+        # Neural ONNX inference must never run inside the real-time PortAudio callback.
+        self._defer_vad_to_worker = bool(
+            self._vad is not None and getattr(self._vad, "using_neural_vad", False)
+        )
+        self._pending_frames: deque[np.ndarray] = deque()
+
+        self.two_pass_finalize = bool(two_pass_finalize)
+        self._max_two_pass_samples = max(
+            self.sample_rate * 5,
+            int(self.sample_rate * float(max_two_pass_seconds)),
+        )
+        self._session_frames: list[np.ndarray] = []
+        self._session_samples = 0
+        self._session_overflowed = False
 
         self.on_partial = on_partial
         self.on_commit = on_commit
+        self.on_reconcile = on_reconcile
         self.on_finished = on_finished
         self.on_auto_stop = on_auto_stop
+        self.on_silence_progress = on_silence_progress
 
         self._lock = threading.Lock()
         self._wakeup = threading.Event()
@@ -459,6 +492,7 @@ class RealtimeLiveSession:
         self._in_speech = False
         self._had_any_speech = False
         self._auto_stop_triggered = False
+        self._last_silence_progress = 0.0
 
         # Fallback captures very quiet microphones below speech_start_rms.
         self._fallback_frames: list[np.ndarray] = []
@@ -471,6 +505,7 @@ class RealtimeLiveSession:
         self._last_decoded_samples = 0
         self._last_decoded_text = ""
         self._committed_count = 0
+        self._partial_count = 0
         self._finishing = False
         self._cancelled = False
         self._error = ""
@@ -481,6 +516,46 @@ class RealtimeLiveSession:
             daemon=True,
         )
         self._worker.start()
+
+    @property
+    def vad_backend(self) -> str:
+        if self._vad is None:
+            return "rms"
+        return str(getattr(self._vad, "backend_name", "custom"))
+
+    def _engine_is_whisper(self) -> bool:
+        return getattr(self.engine, "_engine_kind", "") == "faster_whisper"
+
+    def _transcribe_audio(
+        self,
+        audio: np.ndarray,
+        *,
+        vad_filter: bool,
+        beam_size: int | None = None,
+    ) -> str:
+        if beam_size is not None:
+            try:
+                return str(
+                    self.engine.transcribe(
+                        audio,
+                        language=self.language,
+                        vad_filter=vad_filter,
+                        context_terms=self.context_terms,
+                        beam_size=beam_size,
+                    )
+                    or ""
+                ).strip()
+            except TypeError:
+                pass
+        return str(
+            self.engine.transcribe(
+                audio,
+                language=self.language,
+                vad_filter=vad_filter,
+                context_terms=self.context_terms,
+            )
+            or ""
+        ).strip()
 
     def _append_pre_roll(self, samples: np.ndarray) -> None:
         if self.pre_roll_samples <= 0:
@@ -500,6 +575,20 @@ class RealtimeLiveSession:
         while self._fallback_frames and self._fallback_count > self._fallback_limit:
             self._fallback_count -= len(self._fallback_frames.pop(0))
 
+    def _record_session_audio(self, samples: np.ndarray, initial_pre_roll: list[np.ndarray] | None = None) -> None:
+        if not self.two_pass_finalize or self._session_overflowed:
+            return
+        if initial_pre_roll:
+            for chunk in initial_pre_roll:
+                self._session_frames.append(chunk)
+                self._session_samples += chunk.size
+        self._session_frames.append(samples)
+        self._session_samples += samples.size
+        if self._session_samples > self._max_two_pass_samples:
+            self._session_overflowed = True
+            self._session_frames.clear()
+            self._session_samples = 0
+
     def _trim_silence(self, audio: np.ndarray, silence_samples: int) -> np.ndarray:
         if silence_samples <= self.post_roll_samples or audio.size == 0:
             return audio
@@ -508,24 +597,47 @@ class RealtimeLiveSession:
             return audio[: max(1, self.post_roll_samples)]
         return audio[: audio.size - trim]
 
-    def feed(self, frame: np.ndarray) -> None:
-        """Accept one mono float32 audio frame from the microphone callback."""
-        samples = np.asarray(frame, dtype=np.float32).reshape(-1)
-        if samples.size == 0:
+    def _emit_silence_progress(self, ratio: float) -> None:
+        if self.on_silence_progress is None:
             return
-        rms = float(np.sqrt(np.mean(samples * samples)))
+        clamped = max(0.0, min(1.0, float(ratio)))
+        if (
+            abs(clamped - self._last_silence_progress) >= 0.03
+            or (clamped == 0.0 and self._last_silence_progress != 0.0)
+            or (clamped >= 1.0 and self._last_silence_progress < 1.0)
+        ):
+            self._last_silence_progress = clamped
+            try:
+                self.on_silence_progress(clamped)
+            except Exception:
+                pass
+
+    def _ingest_samples(self, samples: np.ndarray, *, allow_while_finishing: bool = False) -> None:
+        if self._vad is not None:
+            frame_info = self._vad.process(samples)
+            rms = float(frame_info.rms)
+            is_speech_start = bool(frame_info.is_speech)
+            is_speech_continue = bool(frame_info.is_speech)
+        else:
+            rms = float(np.sqrt(np.mean(samples * samples)))
+            is_speech_start = rms >= self.speech_start_rms
+            is_speech_continue = rms >= self.speech_continue_rms
+
         trigger_auto_stop = False
         wake = False
+        silence_ratio: float | None = None
 
         with self._lock:
-            if self._finishing or self._cancelled:
+            if self._cancelled or (self._finishing and not allow_while_finishing):
                 return
             self._record_fallback(samples, rms)
             if not self._in_speech:
-                if rms >= self.speech_start_rms:
+                if is_speech_start:
+                    first_speech = not self._had_any_speech
+                    pre_roll_snapshot = list(self._pre_roll)
                     self._in_speech = True
                     self._had_any_speech = True
-                    self._active_frames = list(self._pre_roll)
+                    self._active_frames = list(pre_roll_snapshot)
                     self._active_count = self._pre_roll_count
                     self._pre_roll.clear()
                     self._pre_roll_count = 0
@@ -535,26 +647,37 @@ class RealtimeLiveSession:
                     self._silence_count = 0
                     self._fallback_frames.clear()
                     self._fallback_count = 0
+                    self._record_session_audio(
+                        samples,
+                        initial_pre_roll=pre_roll_snapshot if first_speech else None,
+                    )
+                    silence_ratio = 0.0
                     wake = True
                 else:
                     self._append_pre_roll(samples)
                     if self._had_any_speech:
+                        self._record_session_audio(samples)
                         self._silence_count += samples.size
-                        if (
-                            self.auto_stop_samples is not None
-                            and not self._auto_stop_triggered
-                            and self._silence_count >= self.auto_stop_samples
-                        ):
-                            self._auto_stop_triggered = True
-                            trigger_auto_stop = True
+                        if self.auto_stop_samples is not None:
+                            silence_ratio = min(1.0, self._silence_count / float(self.auto_stop_samples))
+                            if (
+                                not self._auto_stop_triggered
+                                and self._silence_count >= self.auto_stop_samples
+                            ):
+                                self._auto_stop_triggered = True
+                                trigger_auto_stop = True
             else:
                 self._active_frames.append(samples)
                 self._active_count += samples.size
-                if rms >= self.speech_continue_rms:
+                self._record_session_audio(samples)
+                if is_speech_continue:
                     self._speech_count += samples.size
                     self._silence_count = 0
+                    silence_ratio = 0.0
                 else:
                     self._silence_count += samples.size
+                    if self.auto_stop_samples is not None and self._had_any_speech:
+                        silence_ratio = min(1.0, self._silence_count / float(self.auto_stop_samples))
                 if (
                     self._silence_count >= self.pause_commit_samples
                     or self._active_count >= self.max_window_samples
@@ -570,10 +693,36 @@ class RealtimeLiveSession:
                     self._auto_stop_triggered = True
                     trigger_auto_stop = True
 
+        if silence_ratio is not None:
+            self._emit_silence_progress(silence_ratio)
         if wake:
             self._wakeup.set()
         if trigger_auto_stop and self.on_auto_stop is not None:
             self.on_auto_stop()
+
+    def _drain_pending_frames(self, *, allow_while_finishing: bool = False) -> None:
+        if not self._defer_vad_to_worker:
+            return
+        while True:
+            with self._lock:
+                if not self._pending_frames or self._cancelled:
+                    return
+                samples = self._pending_frames.popleft()
+            self._ingest_samples(samples, allow_while_finishing=allow_while_finishing)
+
+    def feed(self, frame: np.ndarray) -> None:
+        """Accept one mono float32 audio frame from the microphone callback."""
+        samples = np.asarray(frame, dtype=np.float32).reshape(-1)
+        if samples.size == 0:
+            return
+        if self._defer_vad_to_worker:
+            with self._lock:
+                if self._finishing or self._cancelled:
+                    return
+                self._pending_frames.append(samples.copy())
+            self._wakeup.set()
+            return
+        self._ingest_samples(samples)
 
     def finish_async(self) -> None:
         """Signal recording completion; worker finalizes any trailing speech and exits."""
@@ -591,7 +740,41 @@ class RealtimeLiveSession:
         with self._lock:
             self._cancelled = True
             self._finishing = True
+            self._pending_frames.clear()
         self._wakeup.set()
+
+    def _take_two_pass_audio(self) -> tuple[np.ndarray | None, int | None]:
+        """Return ``(full_audio, beam_override)`` if a final full-utterance pass is worthwhile."""
+        with self._lock:
+            if (
+                self._cancelled
+                or not self.two_pass_finalize
+                or self.on_reconcile is None
+                or self._session_overflowed
+                or not self._session_frames
+            ):
+                return None, None
+            min_samples = int(self.sample_rate * 0.45)
+            is_whisper = self._engine_is_whisper()
+            has_pending_tail = bool(
+                self._active_frames and self._speech_count >= self.min_final_speech_samples
+            )
+            total_segments = self._committed_count + (1 if has_pending_tail else 0)
+            worthwhile = (
+                total_segments >= 2
+                or (is_whisper and total_segments >= 1)
+                or (self._partial_count >= 2 and self._session_samples >= int(self.sample_rate * 1.8))
+            )
+            if not worthwhile:
+                return None, None
+            combined = np.concatenate(self._session_frames)
+            trimmed = self._trim_silence(combined, self._silence_count)
+            self._session_frames.clear()
+            self._session_samples = 0
+            if trimmed.size < min_samples:
+                return None, None
+            beam_override = 2 if is_whisper else None
+            return trimmed, beam_override
 
     def _take_work(self, allow_partial: bool = True) -> tuple[str, int, np.ndarray | None, str]:
         """Inspect active audio under lock and return ``(kind, seg_id, samples, cached_text)``."""
@@ -643,15 +826,30 @@ class RealtimeLiveSession:
                         self._in_speech = False
                     return "commit", seg_id, head, ""
 
-            # 3. Recording finished -> commit any remaining speech (or quiet-mic fallback).
+            # 3. Recording finished -> finalize remaining speech (or quiet-mic fallback).
             if self._finishing:
+                # Fast-path Two-Pass: if we already have >=1 committed segment AND a pending tail,
+                # skip redundant tail-only decode when full-utterance Pass 2 is going to run anyway.
+                if (
+                    self.two_pass_finalize
+                    and self.on_reconcile is not None
+                    and not self._session_overflowed
+                    and self._session_frames
+                    and self._committed_count >= 1
+                    and self._active_frames
+                    and self._speech_count >= self.min_final_speech_samples
+                ):
+                    return "reconcile_with_tail", self._segment_id, None, ""
+
                 if self._active_frames and self._speech_count >= self.min_final_speech_samples:
                     seg_id = self._segment_id
                     combined = np.concatenate(self._active_frames)
                     audio = self._trim_silence(combined, self._silence_count)
+                    is_single_whisper = self._committed_count == 0 and self._engine_is_whisper() and self.two_pass_finalize
                     cached = (
                         self._last_decoded_text
-                        if self._last_decoded_seg_id == seg_id
+                        if not is_single_whisper
+                        and self._last_decoded_seg_id == seg_id
                         and audio.size <= self._last_decoded_samples + int(self.sample_rate * 0.12)
                         else ""
                     )
@@ -661,6 +859,11 @@ class RealtimeLiveSession:
                     self._in_speech = False
                     self._segment_id += 1
                     self._committed_count += 1
+                    if is_single_whisper:
+                        # Single-segment Whisper utterance: decode once with beam_size=2 and skip redundant Pass 2.
+                        self._session_frames.clear()
+                        self._session_samples = 0
+                        return "commit_hq", seg_id, audio, ""
                     return "commit", seg_id, audio, cached
                 if (
                     self._committed_count == 0
@@ -672,6 +875,8 @@ class RealtimeLiveSession:
                     self._fallback_frames = []
                     self._fallback_count = 0
                     self._fallback_has_signal = False
+                    self._session_frames.clear()
+                    self._session_samples = 0
                     self._segment_id += 1
                     self._committed_count += 1
                     return "commit_fallback", seg_id, audio, ""
@@ -694,17 +899,50 @@ class RealtimeLiveSession:
 
             return "wait", self._segment_id, None, ""
 
+    def _run_two_pass_reconcile(self) -> bool:
+        full_audio, beam_override = self._take_two_pass_audio()
+        if full_audio is None:
+            return False
+        try:
+            use_vad = len(full_audio) > self.sample_rate * 12
+            full_text = self._transcribe_audio(
+                full_audio,
+                vad_filter=use_vad,
+                beam_size=beam_override,
+            )
+        except Exception:
+            return False
+        with self._lock:
+            if self._cancelled:
+                return True
+        if full_text and self.on_reconcile is not None:
+            self.on_reconcile(full_text)
+            return True
+        return False
+
     def _run(self) -> None:
         last_partial_time = 0.0
         try:
             while True:
                 self._wakeup.clear()
+                self._drain_pending_frames(allow_while_finishing=True)
                 now = time.monotonic()
                 allow_partial = (now - last_partial_time) >= self.step_interval
                 kind, seg_id, audio, cached_text = self._take_work(allow_partial=allow_partial)
                 if kind == "stop":
                     return
+                if kind == "reconcile_with_tail":
+                    if self._run_two_pass_reconcile():
+                        with self._lock:
+                            self._active_frames = []
+                            self._active_count = 0
+                            self._speech_count = 0
+                            self._in_speech = False
+                        return
+                    # Fallback if Pass 2 produced no text: decode the trailing segment normally.
+                    continue
                 if kind == "done":
+                    self._run_two_pass_reconcile()
                     return
                 if kind == "wait":
                     remaining = self.step_interval - (now - last_partial_time)
@@ -719,12 +957,12 @@ class RealtimeLiveSession:
                         use_vad = kind == "commit_fallback" or (
                             audio is not None and len(audio) > self.sample_rate * 12
                         )
-                        text = self.engine.transcribe(
+                        beam = 2 if kind == "commit_hq" else None
+                        text = self._transcribe_audio(
                             audio,
-                            language=self.language,
                             vad_filter=use_vad,
-                            context_terms=self.context_terms,
-                        ).strip()
+                            beam_size=beam,
+                        )
                     except Exception as exc:
                         with self._lock:
                             if not self._error:
@@ -741,6 +979,7 @@ class RealtimeLiveSession:
                         self._last_decoded_seg_id = seg_id
                         self._last_decoded_samples = len(audio) if audio is not None else 0
                         self._last_decoded_text = text
+                        self._partial_count += 1
 
                 if kind == "partial":
                     last_partial_time = time.monotonic()
@@ -750,6 +989,7 @@ class RealtimeLiveSession:
                     if text and self.on_commit is not None:
                         self.on_commit(seg_id, text)
         finally:
+            self._emit_silence_progress(0.0)
             with self._lock:
                 cancelled = self._cancelled
                 error = self._error
