@@ -227,6 +227,23 @@ jobs:
           $smokeLog = Join-Path $env:RUNNER_TEMP "voicetyper-smoke.log"
           Remove-Item $smokeLog -Force -ErrorAction SilentlyContinue
           $env:VOICETYPER_SMOKE_LOG = $smokeLog
+          $depsTest = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-frozen-deps" -PassThru
+          if (-not $depsTest.WaitForExit(60000)) {
+            Stop-Process -Id $depsTest.Id -Force -ErrorAction SilentlyContinue
+            Write-Host "::error::Frozen dependencies smoke test timed out."
+            throw "Frozen dependencies smoke test timed out."
+          }
+          $depsTest.Refresh()
+          if ($depsTest.ExitCode -ne 0) {
+            $detail = ""
+            if (Test-Path $smokeLog) {
+              $detail = ((Get-Content $smokeLog -Raw) -replace "`r?`n", " | ").Trim()
+              Write-Host (Get-Content $smokeLog -Raw)
+            }
+            Write-Host "::error::Frozen dependencies smoke test failed (exit $($depsTest.ExitCode)): $detail"
+            throw "Frozen dependencies smoke test failed: $($depsTest.ExitCode)"
+          }
+          Remove-Item $smokeLog -Force -ErrorAction SilentlyContinue
           $inference = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-transcription" -PassThru
           if (-not $inference.WaitForExit(180000)) {
             Stop-Process -Id $inference.Id -Force -ErrorAction SilentlyContinue

@@ -1,6 +1,8 @@
 # PyInstaller onedir build. Runtime dependencies and the default tiny model
 # are installed together so the target Windows computer needs no Python installation.
 from pathlib import Path
+import importlib.metadata
+import importlib.util
 import os
 import sys
 from PyInstaller.utils.hooks import (
@@ -56,10 +58,63 @@ for package in (
 # and reads its own package metadata at import time; onnxruntime only needs its
 # runtime capi package + native DLLs (not quantization/training tools).
 datas += collect_data_files("onnx_asr")
-datas += copy_metadata("onnx-asr")
 hiddenimports += collect_submodules("onnx_asr")
 hiddenimports += collect_submodules("onnxruntime.capi")
 binaries += collect_dynamic_libs("onnxruntime")
+
+# Collect HTTP/Hub transport packages dynamically imported by huggingface_hub
+# or model downloaders whenever present in the build virtualenv.
+for optional_pkg in (
+    "httpx2",
+    "httpcore2",
+    "httpx",
+    "httpcore",
+    "hf_xet",
+    "truststore",
+    "certifi",
+    "anyio",
+    "tqdm",
+    "filelock",
+    "fsspec",
+):
+    if importlib.util.find_spec(optional_pkg) is not None:
+        pkg_datas, pkg_binaries, pkg_hidden = collect_all(optional_pkg)
+        datas += pkg_datas
+        binaries += pkg_binaries
+        hiddenimports += pkg_hidden
+
+# Bundle .dist-info metadata for EVERY runtime distribution in the build venv so
+# importlib.metadata.version(...) never crashes with PackageNotFoundError (e.g.
+# httpx2, httpcore2, huggingface-hub, onnx-asr, tqdm, or future PyPI upgrades).
+_BUILD_ONLY_DISTS = {
+    "pip",
+    "setuptools",
+    "wheel",
+    "pyinstaller",
+    "pyinstaller-hooks-contrib",
+    "altgraph",
+    "pefile",
+    "pywin32-ctypes",
+    "pillow",
+    "ruff",
+    "pytest",
+}
+bundled_metadata = []
+seen_dists = set()
+for dist in importlib.metadata.distributions():
+    raw_name = (dist.metadata.get("Name") or "").strip()
+    if not raw_name:
+        continue
+    norm_name = raw_name.lower().replace("_", "-")
+    if norm_name in _BUILD_ONLY_DISTS or norm_name in seen_dists:
+        continue
+    seen_dists.add(norm_name)
+    try:
+        datas += copy_metadata(raw_name)
+        bundled_metadata.append(raw_name)
+    except Exception as exc:
+        print(f"Skipping metadata for {raw_name}: {exc}")
+print("Bundled package metadata: " + ", ".join(sorted(bundled_metadata, key=str.lower)))
 
 # Bundle the Microsoft C/C++ runtime beside python311.dll. Windows machines
 # without the VC Redistributable otherwise fail very early with a misleading
@@ -100,7 +155,6 @@ print("Bundled Microsoft C/C++ runtime: " + ", ".join(sorted(bundled_crt)))
 
 # sounddevice's Windows wheel can ship PortAudio outside the module's import tree.
 # Include the actual DLL and preserve its relative location for sounddevice._libname.
-import importlib.util
 sounddevice_spec = importlib.util.find_spec("sounddevice")
 if sounddevice_spec and sounddevice_spec.origin:
     site_root = Path(sounddevice_spec.origin).parent
@@ -137,6 +191,7 @@ if app_ico.is_file():
     datas.append((str(app_ico), "assets"))
 
 # Remove duplicates while keeping order, which keeps the spec reproducible.
+datas = list(dict.fromkeys(datas))
 hiddenimports = list(dict.fromkeys(hiddenimports))
 
 a = Analysis(

@@ -591,6 +591,7 @@ class VoiceTyperApp:
                 self.app.exit(2)
             return
         if not ready:
+            LOGGER.warning("Initial model '%s' load failed: %s", self.engine.model_name, error[:400])
             self._show_error("Model niedostępny. Sprawdź połączenie.")
 
     def _tray_activated(self, reason):
@@ -2545,11 +2546,19 @@ class VoiceTyperApp:
                 self.signals.model_switched.emit(generation, candidate, name, "")
             except Exception as exc:
                 error = str(exc)
+                fallback_engine = None
                 try:
                     previous_engine.load()
                 except Exception as restore_exc:
                     error += f"; nie udało się przywrócić poprzedniego modelu: {restore_exc}"
-                self.signals.model_switched.emit(generation, candidate, name, error)
+                    if previous_engine.model_name != "tiny":
+                        try:
+                            tiny_fallback = SpeechEngine("tiny")
+                            tiny_fallback.load()
+                            fallback_engine = tiny_fallback
+                        except Exception:
+                            fallback_engine = None
+                self.signals.model_switched.emit(generation, fallback_engine or candidate, name, error)
 
         threading.Thread(target=worker, name="VoiceTyper-model-switch", daemon=True).start()
 
@@ -2560,17 +2569,30 @@ class VoiceTyperApp:
         self.state = "idle"
         if error:
             LOGGER.warning("Model switch to '%s' failed: %s", name, error[:400])
+            recovered_with_tiny = (
+                not self.engine.ready
+                and engine is not None
+                and getattr(engine, "ready", False)
+                and getattr(engine, "model_name", "") == "tiny"
+            )
+            if recovered_with_tiny:
+                self.engine = engine
+                self._last_latency_ms = None
+                self.store.set("model", "tiny")
             self.settings.load_settings(self.store.data)
             self.settings.set_model_status(
                 self.engine.ready, not self.engine.ready, self._model_status_detail() if self.engine.ready else ""
             )
-            message = (
-                f"Nie udało się uruchomić modelu {name}; pozostawiono poprzedni model.\n\n"
-                f"Szczegóły: {error[:1200]}"
-            )
+            if recovered_with_tiny:
+                summary = f"Nie udało się uruchomić modelu {name}; awaryjnie uruchomiono wbudowany model tiny."
+            elif self.engine.ready:
+                summary = f"Nie udało się uruchomić modelu {name}; pozostawiono poprzedni model."
+            else:
+                summary = f"Nie udało się uruchomić modelu {name}."
+            message = f"{summary}\n\nSzczegóły: {error[:1200]}"
             if self.settings.isVisible():
                 QMessageBox.warning(self.settings, "Nie udało się zmienić modelu", message)
-            self._show_error(f"Nie udało się załadować {name}; poprzedni model został przywrócony.")
+            self._show_error(summary)
             return
         self.engine = engine
         self._last_latency_ms = None
