@@ -304,6 +304,122 @@ def _transcription_smoke_test() -> int:
         return 3
 
 
+def _frozen_deps_smoke_test() -> int:
+    """Verify frozen package metadata, HuggingFace HTTP client, ONNX ASR, and Silero VAD without guards."""
+    try:
+        import importlib.metadata as ilm
+
+        # Exercise lazy HuggingFace Hub, Whisper, ONNX ASR, and audio/input imports.
+        import av  # noqa: F401
+        import ctranslate2  # noqa: F401
+        import faster_whisper  # noqa: F401
+        import faster_whisper.utils  # noqa: F401
+        import faster_whisper.vad as fw_vad
+        import huggingface_hub
+        from huggingface_hub import hf_hub_download, snapshot_download  # noqa: F401
+        import huggingface_hub.utils as hf_utils
+        import onnx_asr  # noqa: F401
+        import onnx_asr.resolver  # noqa: F401
+        import onnxruntime  # noqa: F401
+        import pynput  # noqa: F401
+        import sounddevice  # noqa: F401
+        import tokenizers  # noqa: F401
+        import tqdm  # noqa: F401
+
+        if not callable(snapshot_download) or not callable(hf_hub_download):
+            raise RuntimeError("huggingface_hub download entrypoints are unavailable.")
+
+        # Instantiate the real HTTP client used by huggingface_hub (no network call)
+        # so missing transport modules or metadata (e.g. httpx2 / httpcore2) fail CI immediately.
+        transport_checked = False
+        get_session = getattr(hf_utils, "get_session", None)
+        if callable(get_session):
+            session = get_session()
+            if session is None:
+                raise RuntimeError("huggingface_hub.utils.get_session() returned None.")
+            client_root = type(session).__module__.split(".")[0]
+            if client_root:
+                client_ver = ilm.version(client_root)
+                if not client_ver or client_ver == "0.0.0":
+                    raise RuntimeError(f"Missing real package metadata for HTTP client '{client_root}'")
+                transport_checked = True
+
+        # Verify bundled Silero VAD ONNX model loads cleanly.
+        vad_model = fw_vad.get_vad_model()
+        if getattr(vad_model, "session", None) is None:
+            raise RuntimeError("Bundled Silero VAD ONNX session failed to initialize.")
+
+        required_dists = (
+            "huggingface-hub",
+            "faster-whisper",
+            "onnx-asr",
+            "onnxruntime",
+            "ctranslate2",
+            "tokenizers",
+            "tqdm",
+            "numpy",
+            "sounddevice",
+            "pynput",
+        )
+        for dist_name in required_dists:
+            ver = ilm.version(dist_name)
+            if not ver or ver == "0.0.0":
+                raise RuntimeError(f"Missing real package metadata for required distribution: {dist_name}")
+
+        optional_pairs = (
+            ("httpx2", "httpx2"),
+            ("httpcore2", "httpcore2"),
+            ("httpx", "httpx"),
+            ("httpcore", "httpcore"),
+            ("hf_xet", "hf-xet"),
+            ("truststore", "truststore"),
+            ("certifi", "certifi"),
+            ("anyio", "anyio"),
+            ("filelock", "filelock"),
+            ("fsspec", "fsspec"),
+            ("packaging", "packaging"),
+            ("yaml", "PyYAML"),
+            ("click", "click"),
+        )
+        for mod_name, dist_name in optional_pairs:
+            if importlib.util.find_spec(mod_name) is None:
+                continue
+            importlib.import_module(mod_name)
+            ver = ilm.version(dist_name)
+            if not ver or ver == "0.0.0":
+                raise RuntimeError(f"Missing real package metadata for bundled module '{mod_name}' ({dist_name})")
+            if mod_name in ("httpx2", "httpx"):
+                transport_checked = True
+
+        if not transport_checked and hasattr(huggingface_hub, "snapshot_download"):
+            raise RuntimeError("No HTTP transport package was verified in the frozen bundle.")
+
+        if getattr(sys, "frozen", False):
+            tiny_found = any(
+                (root / "assets" / "models" / "tiny" / "model.bin").is_file()
+                for root in (
+                    Path(getattr(sys, "_MEIPASS", "")),
+                    Path(sys.executable).resolve().parent,
+                    Path(sys.executable).resolve().parent / "_internal",
+                )
+                if str(root)
+            )
+            if not tiny_found:
+                raise RuntimeError("Bundled offline tiny model (assets/models/tiny/model.bin) is missing.")
+
+        return 0
+    except Exception as exc:
+        log_path = os.environ.get("VOICETYPER_SMOKE_LOG")
+        if log_path:
+            try:
+                import traceback
+                Path(log_path).write_text(traceback.format_exc(), encoding="utf-8")
+            except OSError:
+                pass
+        print(f"VoiceTyper frozen-deps smoke test failed: {exc}", file=sys.stderr)
+        return 9
+
+
 def _install_qt_log_handler() -> None:
     """Forward Qt warnings/errors into the rotating file logger safely."""
     try:
@@ -371,6 +487,14 @@ def _boot_runtime(app, smoke_test: bool, updates_dir: Path | None = None):
 def main() -> int:
     if sys.platform != "win32":
         raise SystemExit("VoiceTyper działa na systemie Windows 10/11.")
+    if "--smoke-test-frozen-deps" in sys.argv:
+        return _frozen_deps_smoke_test()
+    try:
+        from voicetyper.runtime_guards import install_frozen_metadata_guard
+
+        install_frozen_metadata_guard()
+    except Exception:
+        pass
     if "--smoke-test-transcription" in sys.argv:
         return _transcription_smoke_test()
     if "--smoke-test-single-instance" in sys.argv:
