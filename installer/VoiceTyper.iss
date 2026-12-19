@@ -22,8 +22,12 @@ OutputDir=..\dist
 OutputBaseFilename=VoiceTyper-Setup
 SetupIconFile=..\assets\voicetyper.ico
 UninstallDisplayIcon={app}\VoiceTyper.exe
-Compression=lzma2/ultra64
-SolidCompression=yes
+#ifndef SetupCompression
+  #define SetupCompression "lzma2/fast"
+#endif
+Compression={#SetupCompression}
+LZMANumBlockThreads=4
+SolidCompression=no
 WizardStyle=modern
 Uninstallable=yes
 
