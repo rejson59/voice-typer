@@ -172,8 +172,10 @@ if sounddevice_spec and sounddevice_spec.origin:
                 seen_portaudio.add(entry)
 
 model_dir = project / "assets" / "models" / "tiny"
-required_model_files = ("config.json", "model.bin", "tokenizer.json", "vocabulary.json")
+required_model_files = ("config.json", "model.bin", "tokenizer.json")
 missing_model_files = [name for name in required_model_files if not (model_dir / name).is_file()]
+if not ((model_dir / "vocabulary.txt").is_file() or (model_dir / "vocabulary.json").is_file()):
+    missing_model_files.append("vocabulary.txt|vocabulary.json")
 if not missing_model_files:
     datas.append((str(model_dir), "assets/models/tiny"))
 else:

@@ -48,10 +48,14 @@ class RuntimeMetadataGuardTests(unittest.TestCase):
 class FrozenPackagingGuardsTests(unittest.TestCase):
     def test_pyinstaller_spec_bundles_all_runtime_metadata_and_http_transports(self):
         spec = (ROOT / "VoiceTyper.spec").read_text(encoding="utf-8")
+        build_ps1 = (ROOT / "build.ps1").read_text(encoding="utf-8")
         self.assertIn("importlib.metadata.distributions()", spec)
         self.assertIn("copy_metadata(raw_name)", spec)
         for pkg in ("httpx2", "httpcore2", "httpx", "httpcore", "hf_xet", "truststore"):
             self.assertIn(f'"{pkg}"', spec)
+        # Systran/faster-whisper-tiny ships vocabulary.txt (not vocabulary.json).
+        self.assertIn("vocabulary.txt", spec)
+        self.assertIn("vocabulary.txt", build_ps1)
 
     def test_ci_workflow_and_main_enforce_frozen_deps_smoke_test_before_guard(self):
         main_src = (ROOT / "main.py").read_text(encoding="utf-8")

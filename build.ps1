@@ -69,8 +69,10 @@ if ($Stage -in @("all", "prepare", "icon")) {
 
 if ($Stage -in @("all", "prepare", "model")) {
     # Wagi publiczne są dołączane do aplikacji, by instalacja działała offline.
-    $RequiredModelFiles = @("config.json", "model.bin", "tokenizer.json", "vocabulary.json")
-    $NeedsModel = $false
+    # Whisper tiny/base/small używają vocabulary.txt, a large-v3+ vocabulary.json.
+    $RequiredModelFiles = @("config.json", "model.bin", "tokenizer.json")
+    $HasVocab = (Test-Path (Join-Path $ModelDir "vocabulary.txt")) -or (Test-Path (Join-Path $ModelDir "vocabulary.json"))
+    $NeedsModel = -not $HasVocab
     foreach ($File in $RequiredModelFiles) {
         if (-not (Test-Path (Join-Path $ModelDir $File))) { $NeedsModel = $true }
     }
@@ -84,7 +86,8 @@ if ($Stage -in @("all", "prepare", "model")) {
         if ($DownloadExit -ne 0) { Write-Warning "Pobranie modelu na maszynie budującej nie powiodło się (kod $DownloadExit)." }
     }
 
-    $ModelComplete = $true
+    $HasVocab = (Test-Path (Join-Path $ModelDir "vocabulary.txt")) -or (Test-Path (Join-Path $ModelDir "vocabulary.json"))
+    $ModelComplete = $HasVocab
     foreach ($File in $RequiredModelFiles) {
         if (-not (Test-Path (Join-Path $ModelDir $File))) { $ModelComplete = $false }
     }
