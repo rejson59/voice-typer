@@ -4,11 +4,17 @@ on:
   push:
     branches:
       - main
-      - "arena/**"
+    paths-ignore:
+      - "docs/**"
+      - ".github/workflows/deploy-pages.yml"
   pull_request:
     branches:
       - main
   workflow_dispatch:
+
+concurrency:
+  group: build-windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: write
@@ -17,9 +23,51 @@ jobs:
   lint-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      needs_windows_build: ${{ steps.changes.outputs.needs_windows_build }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect whether Windows build is needed
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "needs_windows_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            BASE="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            BASE="$PUSH_BEFORE_SHA"
+          fi
+
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "needs_windows_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "$BASE...HEAD" || true)
+          if [ -z "$CHANGED" ]; then
+            echo "needs_windows_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if echo "$CHANGED" | grep -Evq '^(docs/|README\.md$|LICENSE$|\.github/workflows/deploy-pages\.yml$|tests/test_pages\.py$)'; then
+            echo "needs_windows_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only docs/website files changed — skipping Windows installer build."
+            echo "needs_windows_build=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -37,13 +85,24 @@ jobs:
 
   build:
     needs: lint-and-test
+    if: ${{ needs.lint-and-test.outputs.needs_windows_build == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Exclude build workspace from Windows Defender realtime scanning
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $PWD.Path, $env:LOCALAPPDATA, $env:RUNNER_TEMP -ErrorAction SilentlyContinue
+          } catch {
+            Write-Host "Defender exclusion skipped: $_"
+          }
+
       - name: Set up Python 3.11 x64
+        id: setup-python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -53,9 +112,28 @@ jobs:
             requirements.txt
             build-requirements.txt
 
-      - name: Install Inno Setup 6
+      - name: Restore build virtualenv cache
+        uses: actions/cache@v4
+        with:
+          path: .build-venv
+          key: win-build-venv-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'build-requirements.txt') }}
+
+      - name: Restore bundled tiny model cache
+        uses: actions/cache@v4
+        with:
+          path: assets/models/tiny
+          key: win-tiny-model-v1
+
+      - name: Ensure Inno Setup 6 is installed
         shell: pwsh
-        run: choco install innosetup --yes --no-progress
+        run: |
+          $iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+          $defaultIscc = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Inno Setup 6\ISCC.exe"
+          if (-not $iscc -and -not (Test-Path $defaultIscc)) {
+            choco install innosetup --yes --no-progress
+          } else {
+            Write-Host "Inno Setup 6 is already available."
+          }
 
       - name: Install build dependencies
         shell: pwsh
@@ -107,6 +185,8 @@ jobs:
 
       - name: Build Start menu installer
         shell: pwsh
+        env:
+          VOICETYPER_SETUP_COMPRESSION: ${{ github.ref == 'refs/heads/main' && 'lzma2/normal' || 'lzma2/fast' }}
         run: .\build.ps1 -Stage installer
 
       - name: Sign installer when a certificate is configured

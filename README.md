@@ -1,5 +1,7 @@
 # VoiceTyper
 
+**Strona projektu i pobieranie najnowszej wersji:** [rejson59.github.io/voice-typer](https://rejson59.github.io/voice-typer/)
+
 Lekka, działająca w zasobniku Windows aplikacja do dyktowania po polsku lub angielsku. Rozpoznawanie odbywa się lokalnie przez Faster-Whisper na CPU (`tiny`, `int8`); dźwięk nie jest wysyłany do usługi sieciowej ani zapisywany na dysku. Po pierwszym pobraniu wag nie ma limitu czasu ani liczby dyktowań. Projekt nie identyfikuje ani nie blokuje się na konkretnym sprzęcie.
 
 ## Uruchomienie (Windows 10/11)

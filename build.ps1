@@ -35,24 +35,34 @@ if ($Stage -in @("all", "installer")) {
 }
 
 if ($Stage -in @("all", "prepare", "dependencies")) {
-    if (-not (Test-Path $Python)) {
-        Write-Host "Tworzenie środowiska kompilacyjnego Python..." -ForegroundColor Cyan
-        $PythonLauncher = Get-Command "py.exe" -ErrorAction SilentlyContinue
-        if ($PythonLauncher) {
-            & $PythonLauncher.Source -3.11 -m venv $Venv
-        } else {
-            $BasePython = Get-Command "python.exe" -ErrorAction SilentlyContinue
-            if (-not $BasePython) { throw "Nie znaleziono Python 3.11. Zainstaluj go lub dodaj do PATH." }
-            & $BasePython.Source -m venv $Venv
-        }
-        if ($LASTEXITCODE -ne 0) { throw "Nie udało się utworzyć środowiska Python 3.11." }
-    }
+    $DepsHashFile = Join-Path $Venv ".deps-hash"
+    $ReqHash = (Get-FileHash -Algorithm SHA256 (Join-Path $Project "requirements.txt")).Hash
+    $BuildReqHash = (Get-FileHash -Algorithm SHA256 (Join-Path $Project "build-requirements.txt")).Hash
+    $ExpectedDepsHash = "$ReqHash-$BuildReqHash"
 
-    Write-Host "Instalowanie zależności i PyInstallera..." -ForegroundColor Cyan
-    & $Python -m pip install --upgrade pip
-    if ($LASTEXITCODE -ne 0) { throw "Aktualizacja pip nie powiodła się." }
-    & $Python -m pip install -r (Join-Path $Project "build-requirements.txt")
-    if ($LASTEXITCODE -ne 0) { throw "Instalacja zależności kompilacyjnych nie powiodła się." }
+    if ((Test-Path $Python) -and (Test-Path $DepsHashFile) -and ((Get-Content $DepsHashFile -Raw).Trim() -eq $ExpectedDepsHash)) {
+        Write-Host "Środowisko kompilacyjne jest aktualne (cache trafiony) — pomijam pip install." -ForegroundColor Green
+    } else {
+        if (-not (Test-Path $Python)) {
+            Write-Host "Tworzenie środowiska kompilacyjnego Python..." -ForegroundColor Cyan
+            $PythonLauncher = Get-Command "py.exe" -ErrorAction SilentlyContinue
+            if ($PythonLauncher) {
+                & $PythonLauncher.Source -3.11 -m venv $Venv
+            } else {
+                $BasePython = Get-Command "python.exe" -ErrorAction SilentlyContinue
+                if (-not $BasePython) { throw "Nie znaleziono Python 3.11. Zainstaluj go lub dodaj do PATH." }
+                & $BasePython.Source -m venv $Venv
+            }
+            if ($LASTEXITCODE -ne 0) { throw "Nie udało się utworzyć środowiska Python 3.11." }
+        }
+
+        Write-Host "Instalowanie zależności i PyInstallera..." -ForegroundColor Cyan
+        & $Python -m pip install --upgrade pip
+        if ($LASTEXITCODE -ne 0) { throw "Aktualizacja pip nie powiodła się." }
+        & $Python -m pip install -r (Join-Path $Project "build-requirements.txt")
+        if ($LASTEXITCODE -ne 0) { throw "Instalacja zależności kompilacyjnych nie powiodła się." }
+        Set-Content -Path $DepsHashFile -Value $ExpectedDepsHash -Encoding ascii
+    }
 }
 
 if ($Stage -in @("all", "prepare", "icon", "model")) {
@@ -132,8 +142,13 @@ if ($Stage -in @("all", "installer")) {
         $Parts = $Version.Split('.')
         if ($Parts.Length -ge 2) { $Version = "$($Parts[0]).$($Parts[1]).$($env:GITHUB_RUN_NUMBER)" }
     }
-    Write-Host "Budowanie instalatora z menu Start (wersja $Version)..." -ForegroundColor Cyan
-    & $IsccPath "/DAppVersion=$Version" (Join-Path $Project "installer\VoiceTyper.iss")
+    $SetupCompression = if (-not [string]::IsNullOrWhiteSpace($env:VOICETYPER_SETUP_COMPRESSION)) {
+        $env:VOICETYPER_SETUP_COMPRESSION.Trim()
+    } else {
+        "lzma2/fast"
+    }
+    Write-Host "Budowanie instalatora z menu Start (wersja $Version, kompresja $SetupCompression)..." -ForegroundColor Cyan
+    & $IsccPath "/DAppVersion=$Version" "/DSetupCompression=$SetupCompression" (Join-Path $Project "installer\VoiceTyper.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup nie zbudował instalatora." }
 
     $Installer = Join-Path $Project "dist\VoiceTyper-Setup.exe"

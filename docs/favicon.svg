@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" role="img" aria-label="VoiceTyper">
+  <rect x="12" y="12" width="232" height="232" rx="64" fill="#181C22" stroke="#343C48" stroke-width="8"/>
+  <rect x="100" y="56" width="56" height="92" rx="28" stroke="#F1F3F6" stroke-width="14"/>
+  <path d="M79 130a49 49 0 0 0 98 0" stroke="#F1F3F6" stroke-width="14" stroke-linecap="round"/>
+  <line x1="128" y1="179" x2="128" y2="204" stroke="#F1F3F6" stroke-width="14" stroke-linecap="round"/>
+  <line x1="99" y1="204" x2="157" y2="204" stroke="#F1F3F6" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="128" cy="88" r="10" fill="#4F86E8"/>
+</svg>

@@ -72,6 +72,12 @@ class FrozenPackagingGuardsTests(unittest.TestCase):
         self.assertLess(smoke_pos, guard_pos)
 
         self.assertIn("--smoke-test-frozen-deps", workflow)
+        self.assertIn("needs_windows_build", workflow)
+        self.assertIn("concurrency:", workflow)
+
+        iss = (ROOT / "installer" / "VoiceTyper.iss").read_text(encoding="utf-8")
+        self.assertIn("LZMANumBlockThreads=", iss)
+        self.assertNotIn("lzma2/ultra64", iss)
 
     def test_model_switch_falls_back_to_bundled_tiny_when_previous_restore_also_fails(self):
         app_src = (ROOT / "voicetyper" / "app.py").read_text(encoding="utf-8")

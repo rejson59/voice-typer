@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="pl" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VoiceTyper — Lokalne dyktowanie głosem dla Windows 10/11</title>
+  <meta name="description" content="Lekka, darmowa aplikacja Open Source dla Windows 10/11 do dyktowania po polsku i angielsku. Pisanie na żywo słowo po słowie, lokalne modele Parakeet v3 i Faster-Whisper offline w pamięci RAM, bez konta i chmury.">
+  <meta name="theme-color" content="#111316">
+  <link rel="canonical" href="https://rejson59.github.io/voice-typer/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="pl_PL">
+  <meta property="og:site_name" content="VoiceTyper">
+  <meta property="og:title" content="VoiceTyper — Dyktuj po polsku tam, gdzie piszesz">
+  <meta property="og:description" content="Lokalne rozpoznawanie mowy offline dla Windows 10/11 (Parakeet v3 i Faster-Whisper). Pisanie na żywo słowo po słowie w dowolnej aplikacji, zero chmury, licencja MIT.">
+  <meta property="og:url" content="https://rejson59.github.io/voice-typer/">
+  <meta property="og:image" content="https://rejson59.github.io/voice-typer/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="VoiceTyper — Lokalne dyktowanie głosem dla Windows">
+  <meta name="twitter:description" content="Pisanie na żywo słowo po słowie po polsku i angielsku. 100% offline w pamięci RAM, bez subskrypcji i kont.">
+  <meta name="twitter:image" content="https://rejson59.github.io/voice-typer/og-image.png">
+
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("vt-theme");
+        var theme = saved === "light" || saved === "dark"
+          ? saved
+          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    })();
+  </script>
+
+  <link rel="stylesheet" href="styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "VoiceTyper",
+    "operatingSystem": "Windows 10, Windows 11",
+    "applicationCategory": "UtilitiesApplication",
+    "license": "https://github.com/rejson59/voice-typer/blob/main/LICENSE",
+    "url": "https://rejson59.github.io/voice-typer/",
+    "downloadUrl": "https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "PLN"
+    },
+    "description": "Lokalna aplikacja Open Source dla Windows 10/11 do dyktowania po polsku i angielsku z pisaniem na żywo słowo po słowie."
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Przejdź do treści</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="VoiceTyper — strona główna">
+        <img class="brand-logo" src="favicon.svg" width="32" height="32" alt="">
+        <span class="brand-name">VoiceTyper</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Nawigacja główna">
+        <a href="#funkcje">Funkcje</a>
+        <a href="#silniki">Silniki mowy</a>
+        <a href="#prywatnosc">Prywatność</a>
+        <a href="#pobierz">Pobierz</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="icon-button" id="theme-toggle" aria-label="Przełącz motyw kolorystyczny" title="Przełącz motyw (jasny / ciemny)">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <a class="btn btn-primary btn-sm" data-download-link href="https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Pobierz</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="hero" id="top">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="release-badge">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Windows 10 / 11 (64-bit)</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span data-release-tag>Najnowsze wydanie</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span>Open Source MIT</span>
+          </div>
+
+          <h1 class="hero-title">
+            Dyktuj po polsku<br>
+            <span class="accent-text">tam, gdzie piszesz.</span>
+          </h1>
+
+          <p class="hero-lead">
+            Lekka aplikacja w zasobniku Windows. Rozpoznaje mowę lokalnie w pamięci RAM, wpisuje słowa na żywo bezpośrednio w aktywnym oknie i nie wysyła Twojego głosu w chmurę.
+          </p>
+
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg" data-download-link href="https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Pobierz VoiceTyper dla Windows</span>
+            </a>
+
+            <a class="btn btn-secondary btn-lg" href="https://github.com/rejson59/voice-typer" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.02c-3.34.73-4.04-1.61-4.04-1.61a3.18 3.18 0 0 0-1.33-1.76c-1.09-.74.08-.73.08-.73a2.52 2.52 0 0 1 1.84 1.24 2.56 2.56 0 0 0 3.5 1 2.57 2.57 0 0 1 .76-1.61c-2.66-.3-5.47-1.33-5.47-5.93a4.64 4.64 0 0 1 1.24-3.22 4.31 4.31 0 0 1 .12-3.17s1.01-.32 3.3 1.23a11.38 11.38 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23a4.31 4.31 0 0 1 .12 3.17 4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.63-5.49 5.92a2.87 2.87 0 0 1 .82 2.23v3.3c0 .32.22.69.82.58A12 12 0 0 0 12 .5Z"/>
+              </svg>
+              <span>Kod na GitHubie</span>
+            </a>
+          </div>
+
+          <div class="download-meta" aria-live="polite">
+            <span class="meta-item">
+              <strong data-release-name>VoiceTyper-Setup.exe</strong>
+            </span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span class="meta-item" data-release-size>Instalator per-user</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span class="meta-item" data-release-date>Zawsze najnowsza stabilna wersja</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <a class="meta-link" data-sha-link href="https://github.com/rejson59/voice-typer/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>
+          </div>
+
+          <ul class="trust-list">
+            <li>
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10.5 8 14.5 16 6"></polyline></svg>
+              Bez uprawnień administratora i bez Pythona
+            </li>
+            <li>
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10.5 8 14.5 16 6"></polyline></svg>
+              Model offline <code>tiny</code> wbudowany w instalator
+            </li>
+            <li>
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10.5 8 14.5 16 6"></polyline></svg>
+              Zero kont, subskrypcji i limitów dyktowania
+            </li>
+          </ul>
+        </div>
+
+        <div class="hero-demo" aria-label="Interaktywny podgląd działania VoiceTyper">
+          <div class="demo-tabs" role="tablist" aria-label="Wybierz scenariusz demonstracji">
+            <button type="button" class="demo-tab is-active" role="tab" aria-selected="true" data-scenario="chat">Wiadomość</button>
+            <button type="button" class="demo-tab" role="tab" aria-selected="false" data-scenario="email">E-mail</button>
+            <button type="button" class="demo-tab" role="tab" aria-selected="false" data-scenario="rewrite">Edycja AI (F10)</button>
+          </div>
+
+          <div class="app-window">
+            <div class="window-bar">
+              <div class="window-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="window-title" id="demo-window-title">Komunikator · Aktywne pole tekstowe</div>
+              <button type="button" class="replay-btn" id="demo-replay" title="Odtwórz demonstrację ponownie">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10"></polyline>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                </svg>
+                <span>Odtwórz</span>
+              </button>
+            </div>
+
+            <div class="window-body">
+              <div class="demo-context" id="demo-context"></div>
+              <div class="demo-editor" aria-live="polite">
+                <span id="demo-text"></span><span class="caret" aria-hidden="true"></span>
+              </div>
+              <div class="demo-caption" id="demo-caption">
+                Pisanie na żywo przez Win32 SendInput (&lt;1 ms) bez dotykania schowka.
+              </div>
+            </div>
+          </div>
+
+          <div class="floating-pill" id="demo-pill" data-state="listening">
+            <button type="button" class="pill-key" id="demo-key-btn" title="Kliknij, aby odtworzyć scenariusz">F9</button>
+            <div class="pill-wave" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span>
+            </div>
+            <div class="pill-status">
+              <span class="pill-state" id="demo-pill-state">Słucham na żywo…</span>
+              <span class="pill-engine" id="demo-pill-engine">Parakeet v3 · lokalnie w RAM</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="steps-section" aria-labelledby="steps-heading">
+      <div class="container">
+        <h2 id="steps-heading" class="sr-only">Jak działa VoiceTyper w trzech krokach</h2>
+        <div class="steps-grid">
+          <div class="step-item">
+            <span class="step-num">01</span>
+            <h3>Przytrzymaj <kbd>F9</kbd></h3>
+            <p>Użyj klawisza, skrótu wieloklawiszowego (np. <kbd>Ctrl+Shift+Space</kbd>) albo bocznego przycisku myszy <kbd>X1</kbd>/<kbd>X2</kbd>. Możesz też włączyć tryb przełączania.</p>
+          </div>
+          <div class="step-item">
+            <span class="step-num">02</span>
+            <h3>Mów swobodnie</h3>
+            <p>Słowa pojawiają się na żywo w dowolnym polu tekstowym — w przeglądarce, Wordzie, Slacku czy edytorze kodu — już podczas mówienia.</p>
+          </div>
+          <div class="step-item">
+            <span class="step-num">03</span>
+            <h3>Puść — gotowe</h3>
+            <p>VoiceTyper domyka interpunkcję, usuwa powtórzenia na granicach zdań, przywraca głośność muzyki i cicho wraca do zasobnika.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="funkcje" aria-labelledby="features-heading">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Możliwości</p>
+          <h2 id="features-heading">Stworzony do codziennego pisania bez zacinania</h2>
+          <p class="section-desc">Każdy element — od przechwytywania dźwięku w pamięci po natywne wpisywanie znaków Unicode — zaprojektowano pod niskie opóźnienie i pełną kontrolę użytkownika.</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="feature-card feature-wide">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
+              </svg>
+            </div>
+            <h3>Pisanie na żywo słowo po słowie</h3>
+            <p>W domyślnym trybie na żywo tekst pojawia się w aktywnym polu przez natywne Win32 <code>SendInput</code> (<code>KEYEVENTF_UNICODE</code>, opóźnienie &lt;1 ms) bez nadpisywania schowka. Stabilizacja <code>LocalAgreement</code> i zakładka audio 0,22 s eliminują migotanie oraz ucięte sylaby.</p>
+            <div class="feature-tags">
+              <span>SendInput &lt;1 ms</span>
+              <span>LocalAgreement</span>
+              <span>Auto-stop po ciszy</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+            </div>
+            <h3>Ultra-szybki Parakeet v3 offline</h3>
+            <p>Na start masz wbudowany model <code>tiny</code>. Jednym kliknięciem w ustawieniach przełączysz się na <strong>NVIDIA Parakeet TDT 0.6B v3 (ONNX INT8)</strong> — 4–10× szybszy od Whispera na CPU i znakomity po polsku.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
+              </svg>
+            </div>
+            <h3>Głosowa edycja zaznaczenia (<kbd>F10</kbd>)</h3>
+            <p>Zaznacz tekst w dowolnym programie, przytrzymaj <kbd>F10</kbd> i powiedz np. <em>„skróć do dwóch zdań”</em> lub <em>„przetłumacz na angielski”</em>. Opcjonalnie z własnym kluczem Groq (Llama 3.1 8B) oraz usuwaniem przerywników „yyy / eee”.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" y1="19" x2="12" y2="23"></line>
+                <line x1="8" y1="23" x2="16" y2="23"></line>
+              </svg>
+            </div>
+            <h3>Komendy głosowe PL i EN</h3>
+            <p>Poprawiaj bez sięgania po klawiaturę: <em>„usuń ostatnie słowo”</em>, <em>„usuń ostatnie zdanie”</em>, <em>„nowy akapit”</em>, <em>„nowa linia”</em> oraz opcjonalne <em>„wyślij wiadomość”</em> (wyłączone domyślnie dla bezpieczeństwa).</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+              </svg>
+            </div>
+            <h3>Słownik, profile aplikacji i schowek</h3>
+            <p>Dodaj własne nazwy firm i terminy techniczne, dopasuj formatowanie per aplikacja (czat, e-mail, kod, lista) i nie martw się o schowek — VoiceTyper zachowuje nie tylko tekst, lecz także obrazy i skopiowane pliki.</p>
+          </article>
+
+          <article class="feature-card feature-wide">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+            </div>
+            <h3>Ergonomia zasobnika i aktualizacje w 2 sekundy</h3>
+            <p>VoiceTyper potrafi automatycznie przyciszać muzykę i YouTube podczas mówienia (Windows Audio Ducking), ma szybkie podmenu 5 ostatnich dyktowań w zasobniku, statystyki zaoszczędzonego czasu oraz hybrydowy aktualizator (błyskawiczne aktualizacje delta + pełny instalator z weryfikacją SHA-256 i auto-rollbackiem).</p>
+            <div class="feature-tags">
+              <span>Audio Ducking</span>
+              <span>Boczne przyciski myszy</span>
+              <span>Benchmark WER modeli</span>
+              <span>Auto-rollback</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="silniki" aria-labelledby="engines-heading">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Silniki rozpoznawania mowy</p>
+          <h2 id="engines-heading">Wybierz szybkość, dokładność i poziom prywatności</h2>
+          <p class="section-desc">Wszystkie lokalne silniki działają bez limitów i bez połączenia z siecią po pobraniu wag. W ustawieniach dostępny jest też wbudowany benchmark porównujący czas i WER na Twoim głosie.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="engines-table">
+            <thead>
+              <tr>
+                <th>Model / silnik</th>
+                <th>Tryb pracy</th>
+                <th>Szybkość</th>
+                <th>Jakość po polsku</th>
+                <th>Najlepszy do</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="is-recommended">
+                <td>
+                  <strong>parakeet-v3</strong>
+                  <span class="pill-tag pill-accent">Polecany</span>
+                  <div class="cell-sub">NVIDIA Parakeet TDT 0.6B v3 · ONNX INT8 (~640 MB)</div>
+                </td>
+                <td><span class="badge-offline">100% offline</span></td>
+                <td>4–10× szybszy na CPU</td>
+                <td>Bardzo wysoka</td>
+                <td>Codzienne pisanie na żywo na dowolnym PC bez GPU</td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>tiny</strong>
+                  <span class="pill-tag">Wbudowany</span>
+                  <div class="cell-sub">Faster-Whisper INT8 (w pakiecie instalatora)</div>
+                </td>
+                <td><span class="badge-offline">100% offline</span></td>
+                <td>Błyskawiczny start</td>
+                <td>Podstawowa</td>
+                <td>Praca od pierwszej sekundy bez internetu</td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>base / small</strong>
+                  <div class="cell-sub">Faster-Whisper CPU / CUDA 12</div>
+                </td>
+                <td><span class="badge-offline">100% offline</span></td>
+                <td>Szybki</td>
+                <td>Dobra</td>
+                <td>Starsze laptopy z mniejszą ilością RAM</td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>large-v3-turbo</strong>
+                  <div class="cell-sub">Faster-Whisper CPU / automatyczne CUDA 12</div>
+                </td>
+                <td><span class="badge-offline">100% offline</span></td>
+                <td>Najlepszy z GPU NVIDIA</td>
+                <td>Najwyższa lokalnie</td>
+                <td>Długie dyktowania, słownictwo specjalistyczne</td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Deepgram Nova-3 / Groq Cloud</strong>
+                  <span class="pill-tag">Opcjonalne BYOK</span>
+                  <div class="cell-sub">Streaming WebSocket (~150 ms) lub Groq Whisper Turbo</div>
+                </td>
+                <td><span class="badge-cloud">Własny klucz API</span></td>
+                <td>~150 ms</td>
+                <td>Najwyższa</td>
+                <td>Ultraniski czas reakcji na słabym CPU (klucze w DPAPI)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="prywatnosc" aria-labelledby="privacy-heading">
+      <div class="container">
+        <div class="privacy-panel">
+          <div class="privacy-intro">
+            <p class="eyebrow">Prywatność i bezpieczeństwo</p>
+            <h2 id="privacy-heading">Twój głos zostaje w pamięci RAM</h2>
+            <p>VoiceTyper powstał jako narzędzie prywatne z założenia — bez telemetrii, bez zakładania konta i bez wysyłania mikrofonu na cudze serwery.</p>
+          </div>
+
+          <div class="privacy-grid">
+            <div class="privacy-item">
+              <h3>Audio nigdy nie trafia na dysk</h3>
+              <p>Strumień z mikrofonu jest przetwarzany wyłącznie w buforach RAM i natychmiast czyszczony po transkrypcji. Pliki dźwiękowe nie są tworzone nawet tymczasowo.</p>
+            </div>
+            <div class="privacy-item">
+              <h3>Domyślnie 100% offline</h3>
+              <p>Po instalacji model <code>tiny</code> działa zupełnie bez sieci. Tryby chmurowe (Groq / Deepgram) są wyłączone domyślnie i wymagają świadomego podania własnego klucza API.</p>
+            </div>
+            <div class="privacy-item">
+              <h3>Szyfrowanie Windows DPAPI</h3>
+              <p>Opcjonalna historia dyktowań (którą możesz całkowicie wyłączyć) oraz opcjonalne klucze API są szyfrowane systemowym mechanizmem Windows DPAPI powiązanym z Twoim kontem.</p>
+            </div>
+            <div class="privacy-item">
+              <h3>Otwarty kod i sumy SHA-256</h3>
+              <p>Cały kod źródłowy oraz proces budowania instalatora w GitHub Actions są publiczne na licencji MIT. Każde wydanie publikuje zweryfikowany plik <code>SHA256SUMS.txt</code>.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="pobierz" aria-labelledby="download-heading">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Pobieranie</p>
+          <h2 id="download-heading">Zainstaluj w minutę — bez Pythona i bez admina</h2>
+          <p class="section-desc">Instalator zawiera środowisko uruchomieniowe, zależności oraz wbudowany model offline <code>tiny</code>. Przy aktualizacjach automatycznie zachowuje Twoje ustawienia i historię.</p>
+        </div>
+
+        <div class="download-layout">
+          <div class="download-card">
+            <div class="download-card-head">
+              <div>
+                <span class="pill-tag pill-success">Stabilne wydanie Windows</span>
+                <h3 data-release-title>VoiceTyper dla Windows (64-bit)</h3>
+              </div>
+              <div class="download-version" data-release-tag-short>Najnowsza</div>
+            </div>
+
+            <dl class="release-facts">
+              <div>
+                <dt>Plik instalatora</dt>
+                <dd><code>VoiceTyper-Setup.exe</code></dd>
+              </div>
+              <div>
+                <dt>Rozmiar</dt>
+                <dd data-release-size>Ładowanie…</dd>
+              </div>
+              <div>
+                <dt>Data publikacji</dt>
+                <dd data-release-date>Najnowsze wydanie na GitHubie</dd>
+              </div>
+              <div>
+                <dt>Wymagania</dt>
+                <dd>Windows 10 / 11 (x64), mikrofon</dd>
+              </div>
+            </dl>
+
+            <div class="download-actions">
+              <a class="btn btn-primary btn-lg btn-block" data-download-link href="https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe">
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span>Pobierz VoiceTyper-Setup.exe</span>
+              </a>
+            </div>
+
+            <div class="download-links">
+              <a data-sha-link href="https://github.com/rejson59/voice-typer/releases/latest/download/SHA256SUMS.txt">Pobierz SHA256SUMS.txt</a>
+              <a data-release-page-link href="https://github.com/rejson59/voice-typer/releases/latest" target="_blank" rel="noopener noreferrer">Opis wydania na GitHubie</a>
+              <a href="https://github.com/rejson59/voice-typer/releases" target="_blank" rel="noopener noreferrer">Wszystkie wersje</a>
+            </div>
+          </div>
+
+          <div class="install-notes">
+            <div class="note-card">
+              <h3>Weryfikacja integralności (PowerShell)</h3>
+              <p>Po pobraniu możesz porównać sumę kontrolną pliku z oficjalnym <code>SHA256SUMS.txt</code> z wydania GitHub:</p>
+              <div class="code-box">
+                <code id="hash-command">Get-FileHash "$env:USERPROFILE\Downloads\VoiceTyper-Setup.exe" -Algorithm SHA256</code>
+                <button type="button" class="copy-btn" id="copy-hash-btn" aria-label="Kopiuj polecenie PowerShell">Kopiuj</button>
+              </div>
+            </div>
+
+            <div class="note-card">
+              <h3>Komunikat Windows SmartScreen</h3>
+              <p>VoiceTyper to darmowy projekt Open Source bez płatnego certyfikatu komercyjnego, dlatego przy pierwszym uruchomieniu instalatora Windows Defender SmartScreen może wyświetlić ostrzeżenie. Kliknij <strong>Więcej informacji → Uruchom mimo to</strong> — albo sprawdź jawny kod na GitHubie i skompiluj instalator lokalnie komendą <code>.\build.ps1</code>.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq" aria-labelledby="faq-heading">
+      <div class="container faq-container">
+        <div class="section-head">
+          <p class="eyebrow">Częste pytania</p>
+          <h2 id="faq-heading">Najważniejsze odpowiedzi</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Czy VoiceTyper działa całkowicie bez internetu?</summary>
+            <p>Tak. Instalator <code>VoiceTyper-Setup.exe</code> zawiera lokalny model <code>tiny</code> i działa offline od razu po instalacji. Jeśli chcesz jeszcze wyższej jakości i szybkości na CPU, w ustawieniach pobierzesz jednorazowo model <code>parakeet-v3</code> (~640 MB) lub modele Whisper — po pobraniu one również działają całkowicie offline.</p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Czy muszę mieć zainstalowanego Pythona albo uprawnienia administratora?</summary>
+            <p>Nie. Instalator zawiera samodzielny pakiet uruchomieniowy i instaluje się wyłącznie dla Twojego konta użytkownika w Windows (per-user), tworząc skrót w Menu Start bez prośby o uprawnienia administratora.</p>
+          </details>
+
+          <details class="faq-item">
+            <summary>W jakich aplikacjach działa dyktowanie?</summary>
+            <p>W praktycznie każdej aplikacji na Windows: w przeglądarkach (Chrome, Edge, Firefox), Outlooku, Teamsach, Slacku, Discordzie, Wordzie, Notatniku, VS Code i terminalach. Jedynym wyjątkiem narzuconym przez Windows są okna uruchomione „Jako administrator” — aby pisać także w nich, uruchom VoiceTyper z tym samym poziomem uprawnień.</p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Jak działają aktualizacje programu?</summary>
+            <p>Wbudowany aktualizator w ustawieniach sprawdza nowe wersje bezpośrednio z GitHuba. Drobne poprawki kodu instaluje w ~1–2 sekundy jako weryfikowane pakiety delta z automatycznym wycofaniem w razie błędu, a większe wydania pobiera jako kompletny <code>VoiceTyper-Setup.exe</code> ze sprawdzeniem sumy SHA-256 i zachowaniem Twojego <code>config.json</code>.</p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Czy potrzebuję płatnego klucza API, żeby korzystać z aplikacji?</summary>
+            <p>Nie — lokalne silniki (<code>parakeet-v3</code>, <code>tiny</code>, <code>base</code>, <code>small</code>, <code>large-v3-turbo</code>) są całkowicie darmowe i działają lokalnie. Własny klucz API (Groq lub Deepgram) jest wyłącznie opcjonalnym dodatkiem dla osób, które chcą używać strumieniowania chmurowego lub głosowej edycji AI pod klawiszem <kbd>F10</kbd>.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="favicon.svg" width="24" height="24" alt="">
+        <span><strong>VoiceTyper</strong> · Open Source na licencji MIT</span>
+      </div>
+
+      <div class="footer-links">
+        <a href="https://github.com/rejson59/voice-typer" target="_blank" rel="noopener noreferrer">Repozytorium GitHub</a>
+        <a href="https://github.com/rejson59/voice-typer/releases/latest" target="_blank" rel="noopener noreferrer">Najnowsze wydanie</a>
+        <a href="https://github.com/rejson59/voice-typer/issues" target="_blank" rel="noopener noreferrer">Zgłoś błąd lub pomysł</a>
+        <a href="https://github.com/rejson59/voice-typer/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Licencja MIT</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
