@@ -5,6 +5,9 @@ on:
     branches:
       - main
       - "arena/**"
+    paths-ignore:
+      - "docs/**"
+      - ".github/workflows/deploy-pages.yml"
   pull_request:
     branches:
       - main
