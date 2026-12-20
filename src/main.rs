@@ -123,37 +123,72 @@ fn main() -> ExitCode {
         540.0,
     );
 
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title(product::WINDOW_TITLE)
-        .with_app_id(product::APP_ID)
-        .with_decorations(false)
-        .with_visible(false) // Revealed on frame 1 after dark/light theme paints -> zero white flash
-        .with_inner_size([clamped_geom.width, clamped_geom.height])
-        .with_min_inner_size([760.0, 540.0])
-        .with_position([clamped_geom.x, clamped_geom.y])
-        .with_maximized(clamped_geom.maximized);
+    let build_viewport = || {
+        let mut vp = egui::ViewportBuilder::default()
+            .with_title(product::WINDOW_TITLE)
+            .with_app_id(product::APP_ID)
+            .with_decorations(false)
+            .with_visible(false) // Revealed on frame 1 after dark/light theme paints -> zero white flash
+            .with_inner_size([clamped_geom.width, clamped_geom.height])
+            .with_min_inner_size([760.0, 540.0])
+            .with_position([clamped_geom.x, clamped_geom.y])
+            .with_maximized(clamped_geom.maximized);
 
-    if let Some(icon) = product::load_embedded_icon_data() {
-        viewport = viewport.with_icon(Arc::new(icon));
-    }
+        if let Some(icon) = product::load_embedded_icon_data() {
+            vp = vp.with_icon(Arc::new(icon));
+        }
+        vp
+    };
 
-    let native_options = eframe::NativeOptions {
-        viewport,
+    let centered = store.data.window_geometry.is_none();
+    drop(store);
+
+    logging::log_info("gui", "Starting native GUI runtime (Wgpu)");
+    let wgpu_options = eframe::NativeOptions {
+        viewport: build_viewport(),
         renderer: eframe::Renderer::Wgpu,
-        centered: store.data.window_geometry.is_none(),
+        hardware_acceleration: eframe::HardwareAcceleration::Preferred,
+        centered,
         ..Default::default()
     };
 
-    let ctrl = AppController::new(store);
     let run_result = eframe::run_native(
         product::WINDOW_TITLE,
-        native_options,
-        Box::new(move |cc| Ok(Box::new(ui::VoiceTyperApp::new(cc, ctrl, start_minimized)))),
+        wgpu_options,
+        Box::new(move |cc| {
+            let ctrl = AppController::new(ConfigStore::load_default());
+            logging::log_info("gui", "VoiceTyperApp initialized on Wgpu");
+            Ok(Box::new(ui::VoiceTyperApp::new(cc, ctrl, start_minimized)))
+        }),
     );
 
-    if let Err(err) = run_result {
-        logging::log_error("eframe", &format!("GUI runtime exited with error: {err}"));
-        return ExitCode::from(1);
+    if let Err(wgpu_err) = run_result {
+        logging::log_warn(
+            "gui",
+            &format!("Wgpu backend unavailable ({wgpu_err}); falling back to Glow"),
+        );
+        let glow_options = eframe::NativeOptions {
+            viewport: build_viewport(),
+            renderer: eframe::Renderer::Glow,
+            hardware_acceleration: eframe::HardwareAcceleration::Preferred,
+            centered,
+            ..Default::default()
+        };
+        if let Err(glow_err) = eframe::run_native(
+            product::WINDOW_TITLE,
+            glow_options,
+            Box::new(move |cc| {
+                let ctrl = AppController::new(ConfigStore::load_default());
+                logging::log_info("gui", "VoiceTyperApp initialized on Glow");
+                Ok(Box::new(ui::VoiceTyperApp::new(cc, ctrl, start_minimized)))
+            }),
+        ) {
+            logging::log_error(
+                "gui",
+                &format!("All GPU/software GUI backends failed — Wgpu: {wgpu_err} | Glow: {glow_err}"),
+            );
+            return ExitCode::from(1);
+        }
     }
 
     ExitCode::SUCCESS

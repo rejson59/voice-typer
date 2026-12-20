@@ -94,7 +94,7 @@ jobs:
           $p1 = Start-Process -FilePath $exe -ArgumentList "--minimized" -PassThru
           Start-Sleep -Seconds 3
           if ($p1.HasExited) {
-            $logDump = if (Test-Path $logFile) { Get-Content $logFile -Raw } else { "(no log)" }
+            $logDump = if (Test-Path $logFile) { ((Get-Content $logFile -Encoding UTF8) -join " | ") } else { "(no log)" }
             Write-Host "::error::VoiceTyper.exe exited unexpectedly during GUI launch (code $($p1.ExitCode)): $logDump"
             exit 1
           }
@@ -120,7 +120,8 @@ jobs:
           Write-Host "=== Live GUI launch log ==="
           Write-Host $logText
           if ($logText -match "\[ERROR\]") {
-            Write-Host "::error::Found [ERROR] entries in runtime log during live GUI verification"
+            $errLines = ((Get-Content $logFile -Encoding UTF8 | Where-Object { $_ -match "\[ERROR\]" }) -join " | ")
+            Write-Host "::error::Found [ERROR] entries in runtime log during live GUI verification: $errLines"
             exit 1
           }
           Write-Host "Live GUI launch & single-instance verification PASSED"

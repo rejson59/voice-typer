@@ -18,7 +18,7 @@ default = ["local-whisper"]
 local-whisper = ["dep:whisper-rs"]
 
 [dependencies]
-eframe = { version = "0.29", default-features = false, features = ["wgpu", "default_fonts"] }
+eframe = { version = "0.29", default-features = false, features = ["wgpu", "glow", "default_fonts"] }
 egui = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
