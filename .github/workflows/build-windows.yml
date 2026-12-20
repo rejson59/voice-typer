@@ -58,9 +58,10 @@ jobs:
           $code = $LASTEXITCODE
           $output | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) {
-            $errLines = ($output | Select-String -Pattern "error(\[E\d+\])?:|FAILED|panicked at" | Select-Object -First 15)
-            foreach ($line in $errLines) {
-              Write-Host "::error::$($line.Line)"
+            $errMatches = ($output | Select-String -Pattern "error(\[E\d+\])?:|FAILED|panicked at" -Context 0,3 | Select-Object -First 10)
+            foreach ($m in $errMatches) {
+              $msg = (@($m.Line) + $m.Context.PostContext) -join " | "
+              Write-Host "::error::$msg"
             }
             exit $code
           }

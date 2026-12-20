@@ -293,19 +293,19 @@ mod win {
     pub fn apply_dwm_theme(hwnd_raw: isize, is_dark: bool) {
         let hwnd = hwnd_raw as HWND;
         let dark_val: BOOL = if is_dark { 1 } else { 0 };
-        let corner_pref: u32 = DWMWCP_ROUND;
+        let corner_pref = DWMWCP_ROUND;
         unsafe {
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
                 &dark_val as *const _ as *const _,
-                std::mem::size_of::<BOOL>() as u32,
+                std::mem::size_of_val(&dark_val) as u32,
             );
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
                 &corner_pref as *const _ as *const _,
-                std::mem::size_of::<u32>() as u32,
+                std::mem::size_of_val(&corner_pref) as u32,
             );
         }
     }
