@@ -1,17 +1,7 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.build-venv/
-
-# Local VoiceTyper profile and downloaded models
-config.json
+/target/
+/dist/
+Cargo.lock
 *.log
-assets/models/
-assets/voicetyper.ico
-assets/build_info.json
-
-# PyInstaller
-build/
-dist/
+*.tmp
+.DS_Store
+Thumbs.db

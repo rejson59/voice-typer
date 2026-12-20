@@ -1,163 +1,177 @@
+# VoiceTyper Rust Release Build, Verification & Installer Script
+# Reads ALL product metadata from product.json (Single Source of Truth).
 param(
-    [ValidateSet("all", "prepare", "dependencies", "icon", "model", "exe", "installer")]
-    [string]$Stage = "all"
+    [switch]$SkipInstaller,
+    [switch]$SkipTests,
+    [switch]$NoLocalWhisper
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-$Project = $PSScriptRoot
-$Venv = Join-Path $Project ".build-venv"
-$Python = Join-Path $Venv "Scripts\python.exe"
-$ModelDir = Join-Path $Project "assets\models\tiny"
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $Root
 
-if ($env:OS -ne "Windows_NT") {
-    throw "VoiceTyper.exe należy budować w 64-bitowym Windows."
+$Meta = Get-Content (Join-Path $Root "product.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+Write-Host "==> Building $($Meta.name) v$($Meta.version) (Rust Release)" -ForegroundColor Cyan
+
+# Ensure LLVM/libclang is discoverable for whisper-rs bindgen on Windows
+if (-not $env:LIBCLANG_PATH) {
+    $llvmBin = "C:\Program Files\LLVM\bin"
+    if (Test-Path $llvmBin) {
+        $env:LIBCLANG_PATH = $llvmBin
+        Write-Host "Using LIBCLANG_PATH=$llvmBin"
+    }
 }
 
-$IsccPath = $null
-if ($Stage -in @("all", "installer")) {
-    $IsccCommand = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
-    if ($IsccCommand) { $IsccPath = $IsccCommand.Source }
-    if (-not $IsccPath) {
-        $ProgramFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
-        $ProgramFiles = [Environment]::GetFolderPath("ProgramFiles")
-        $InnoCandidates = @(
-            (Join-Path $ProgramFilesX86 "Inno Setup 6\ISCC.exe"),
-            (Join-Path $ProgramFiles "Inno Setup 6\ISCC.exe"),
-            (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+$CargoArgs = @()
+if ($NoLocalWhisper) {
+    $CargoArgs += "--no-default-features"
+}
+
+if (-not $SkipTests) {
+    Write-Host "==> Running cargo test" -ForegroundColor Cyan
+    & cargo test @CargoArgs
+    if ($LASTEXITCODE -ne 0) { throw "cargo test failed with exit code $LASTEXITCODE" }
+}
+
+Write-Host "==> Running cargo build --release" -ForegroundColor Cyan
+& cargo build --release @CargoArgs
+if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
+
+$ExePath = Join-Path $Root "target\release\$($Meta.exe_name)"
+if (-not (Test-Path $ExePath)) {
+    throw "Expected executable not found: $ExePath"
+}
+
+$ExeSizeMb = [Math]::Round((Get-Item $ExePath).Length / 1MB, 2)
+Write-Host "==> Built $ExePath ($ExeSizeMb MB)" -ForegroundColor Green
+
+# 1. Verify PE Subsystem == Windows GUI (2) — no stray console window
+$Bytes = [System.IO.File]::ReadAllBytes($ExePath)
+$PeOffset = [BitConverter]::ToInt32($Bytes, 0x3C)
+$OptOffset = $PeOffset + 24
+$Subsystem = [BitConverter]::ToUInt16($Bytes, $OptOffset + 68)
+if ($Subsystem -ne 2) {
+    throw "PE Subsystem check failed: expected 2 (Windows GUI), got $Subsystem"
+}
+Write-Host "  [OK] PE Subsystem = 2 (Windows GUI, no console window)"
+
+# 2. Verify embedded VersionInfo matches product.json
+$VerInfo = (Get-Item $ExePath).VersionInfo
+if ($VerInfo.ProductName -ne $Meta.name) {
+    throw "VersionInfo ProductName mismatch: '$($VerInfo.ProductName)' != '$($Meta.name)'"
+}
+if ($VerInfo.CompanyName -ne $Meta.publisher) {
+    throw "VersionInfo CompanyName mismatch: '$($VerInfo.CompanyName)' != '$($Meta.publisher)'"
+}
+if ($VerInfo.LegalCopyright -ne $Meta.copyright) {
+    throw "VersionInfo LegalCopyright mismatch: '$($VerInfo.LegalCopyright)' != '$($Meta.copyright)'"
+}
+if (-not $VerInfo.ProductVersion.StartsWith($Meta.version)) {
+    throw "VersionInfo ProductVersion mismatch: '$($VerInfo.ProductVersion)' != '$($Meta.version)'"
+}
+Write-Host "  [OK] VersionInfo verified ($($VerInfo.ProductName) $($VerInfo.ProductVersion) by $($VerInfo.CompanyName))"
+
+# 3. Verify embedded application icon in .exe
+Add-Type -AssemblyName System.Drawing
+$ExtractedIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($ExePath)
+if ($null -eq $ExtractedIcon -or $ExtractedIcon.Width -lt 16) {
+    throw "Failed to extract embedded application icon from $ExePath"
+}
+$ExtractedIcon.Dispose()
+Write-Host "  [OK] Embedded .ico icon present in $($Meta.exe_name)"
+
+# 4. Automated post-build runtime verification:
+#    - Startup + LocalAppData config/log creation
+#    - Single-instance named mutex blocks duplicate instance
+#    - Zero [ERROR] lines in LocalAppData log & zero files written beside .exe
+$DataDir = Join-Path $env:LOCALAPPDATA $Meta.data_dir_name
+$LogFile = Join-Path $DataDir "logs\voicetyper.log"
+if (Test-Path $LogFile) { Remove-Item $LogFile -Force }
+
+Write-Host "==> Running post-build smoke test & single-instance lock verification" -ForegroundColor Cyan
+$First = Start-Process -FilePath $ExePath -ArgumentList "--smoke-test --hold-ms 2500" -PassThru
+Start-Sleep -Milliseconds 600
+$Second = Start-Process -FilePath $ExePath -ArgumentList "--smoke-test" -PassThru -Wait
+$First.WaitForExit(10000) | Out-Null
+
+if ($Second.ExitCode -ne 10) {
+    throw "Single-instance check failed: second instance exited with $($Second.ExitCode) instead of 10 (blocked)"
+}
+if ($First.ExitCode -ne 0) {
+    throw "Primary smoke-test instance failed with exit code $($First.ExitCode)"
+}
+Write-Host "  [OK] Single-instance mutex verified (1st=0, 2nd=10 blocked)"
+
+$ConfigFile = Join-Path $DataDir "config.json"
+if (-not (Test-Path $ConfigFile)) { throw "Expected config in LocalAppData: $ConfigFile" }
+if (-not (Test-Path $LogFile)) { throw "Expected log file in LocalAppData: $LogFile" }
+if (Test-Path (Join-Path (Split-Path $ExePath) "config.json")) {
+    throw "Forbidden: config.json was written beside the .exe!"
+}
+$LogContent = Get-Content $LogFile -Raw -Encoding UTF8
+if ($LogContent -match "\[ERROR\]") {
+    throw "Unexpected [ERROR] entry found in log file:`n$LogContent"
+}
+Write-Host "  [OK] LocalAppData config & log verified with 0 errors"
+
+# 5. Build Inno Setup installer + SHA256SUMS.txt + update-manifest.json
+$DistDir = Join-Path $Root "dist"
+New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+Copy-Item $ExePath (Join-Path $DistDir $Meta.exe_name) -Force
+
+if (-not $SkipInstaller) {
+    $Iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+    if (-not $Iscc) {
+        $Candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
         )
-        $IsccPath = $InnoCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $Iscc = $Candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
-    if (-not $IsccPath) {
-        throw "Brak Inno Setup 6 (ISCC.exe). Zainstaluj Inno Setup 6, aby zbudować instalator z wpisem w menu Start."
-    }
-}
-
-if ($Stage -in @("all", "prepare", "dependencies")) {
-    $DepsHashFile = Join-Path $Venv ".deps-hash"
-    $ReqHash = (Get-FileHash -Algorithm SHA256 (Join-Path $Project "requirements.txt")).Hash
-    $BuildReqHash = (Get-FileHash -Algorithm SHA256 (Join-Path $Project "build-requirements.txt")).Hash
-    $ExpectedDepsHash = "$ReqHash-$BuildReqHash"
-
-    if ((Test-Path $Python) -and (Test-Path $DepsHashFile) -and ((Get-Content $DepsHashFile -Raw).Trim() -eq $ExpectedDepsHash)) {
-        Write-Host "Środowisko kompilacyjne jest aktualne (cache trafiony) — pomijam pip install." -ForegroundColor Green
-    } else {
-        if (-not (Test-Path $Python)) {
-            Write-Host "Tworzenie środowiska kompilacyjnego Python..." -ForegroundColor Cyan
-            $PythonLauncher = Get-Command "py.exe" -ErrorAction SilentlyContinue
-            if ($PythonLauncher) {
-                & $PythonLauncher.Source -3.11 -m venv $Venv
-            } else {
-                $BasePython = Get-Command "python.exe" -ErrorAction SilentlyContinue
-                if (-not $BasePython) { throw "Nie znaleziono Python 3.11. Zainstaluj go lub dodaj do PATH." }
-                & $BasePython.Source -m venv $Venv
-            }
-            if ($LASTEXITCODE -ne 0) { throw "Nie udało się utworzyć środowiska Python 3.11." }
-        }
-
-        Write-Host "Instalowanie zależności i PyInstallera..." -ForegroundColor Cyan
-        & $Python -m pip install --upgrade pip
-        if ($LASTEXITCODE -ne 0) { throw "Aktualizacja pip nie powiodła się." }
-        & $Python -m pip install -r (Join-Path $Project "build-requirements.txt")
-        if ($LASTEXITCODE -ne 0) { throw "Instalacja zależności kompilacyjnych nie powiodła się." }
-        Set-Content -Path $DepsHashFile -Value $ExpectedDepsHash -Encoding ascii
-    }
-}
-
-if ($Stage -in @("all", "prepare", "icon", "model")) {
-    if (-not (Test-Path $Python)) {
-        throw "Brak środowiska kompilacyjnego. Uruchom najpierw: .\build.ps1 -Stage dependencies"
-    }
-}
-
-if ($Stage -in @("all", "prepare", "icon")) {
-    & $Python (Join-Path $Project "tools\create_icon.py")
-    if ($LASTEXITCODE -ne 0) { throw "Nie udało się wygenerować ikony aplikacji." }
-    Write-Host "Ikona Windows wygenerowana." -ForegroundColor Green
-}
-
-if ($Stage -in @("all", "prepare", "model")) {
-    # Wagi publiczne są dołączane do aplikacji, by instalacja działała offline.
-    # Whisper tiny/base/small używają vocabulary.txt, a large-v3+ vocabulary.json.
-    $RequiredModelFiles = @("config.json", "model.bin", "tokenizer.json")
-    $HasVocab = (Test-Path (Join-Path $ModelDir "vocabulary.txt")) -or (Test-Path (Join-Path $ModelDir "vocabulary.json"))
-    $NeedsModel = -not $HasVocab
-    foreach ($File in $RequiredModelFiles) {
-        if (-not (Test-Path (Join-Path $ModelDir $File))) { $NeedsModel = $true }
-    }
-    if ($NeedsModel) {
-        Write-Host "Pobieranie lokalnego modelu Faster-Whisper tiny (wymaga internetu)..." -ForegroundColor Cyan
-        New-Item -ItemType Directory -Force -Path $ModelDir | Out-Null
-        $env:VOICETYPER_BUNDLE_MODEL_DIR = $ModelDir
-        & $Python -c 'import os; from huggingface_hub import snapshot_download; snapshot_download(repo_id="Systran/faster-whisper-tiny", local_dir=os.environ["VOICETYPER_BUNDLE_MODEL_DIR"])'
-        $DownloadExit = $LASTEXITCODE
-        Remove-Item Env:VOICETYPER_BUNDLE_MODEL_DIR -ErrorAction SilentlyContinue
-        if ($DownloadExit -ne 0) { Write-Warning "Pobranie modelu na maszynie budującej nie powiodło się (kod $DownloadExit)." }
+    if (-not $Iscc) {
+        throw "Inno Setup 6 (ISCC.exe) not found. Install Inno Setup 6 or pass -SkipInstaller."
     }
 
-    $HasVocab = (Test-Path (Join-Path $ModelDir "vocabulary.txt")) -or (Test-Path (Join-Path $ModelDir "vocabulary.json"))
-    $ModelComplete = $HasVocab
-    foreach ($File in $RequiredModelFiles) {
-        if (-not (Test-Path (Join-Path $ModelDir $File))) { $ModelComplete = $false }
-    }
-    Remove-Item -Recurse -Force (Join-Path $ModelDir ".cache") -ErrorAction SilentlyContinue
-    if ($ModelComplete) {
-        Write-Host "Model tiny zostanie dołączony do EXE." -ForegroundColor Green
-    } else {
-        Write-Warning "Nie udało się pobrać kompletu wag. EXE nadal jest samodzielne; VoiceTyper pobierze model tiny przy pierwszym uruchomieniu (wymagany internet)."
-        if (Test-Path $ModelDir) { Remove-Item -Recurse -Force $ModelDir }
-    }
-}
+    $AppIdEscaped = "{" + $Meta.installer_guid
+    Write-Host "==> Building installer with Inno Setup ($Iscc)" -ForegroundColor Cyan
+    & $Iscc `
+        "/DAppName=$($Meta.name)" `
+        "/DAppIdValue=$AppIdEscaped" `
+        "/DAppVersion=$($Meta.version)" `
+        "/DAppPublisher=$($Meta.publisher)" `
+        "/DAppCopyright=$($Meta.copyright)" `
+        "/DAppUrl=$($Meta.website_url)" `
+        "/DAppExeName=$($Meta.exe_name)" `
+        "/DAppShortcutName=$($Meta.shortcut_name)" `
+        "/DAppUninstallName=$($Meta.uninstall_name)" `
+        "/DAppDataDirName=$($Meta.data_dir_name)" `
+        "/DOutputBaseName=$($Meta.installer_base_name)" `
+        (Join-Path $Root "installer\VoiceTyper.iss")
+    if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
 
-if ($Stage -in @("prepare", "dependencies", "icon", "model")) { return }
+    $SetupExe = Join-Path $DistDir "$($Meta.installer_base_name).exe"
+    $SetupHash = (Get-FileHash -Path $SetupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $BinHash = (Get-FileHash -Path (Join-Path $DistDir $Meta.exe_name) -Algorithm SHA256).Hash.ToLowerInvariant()
+    $SetupSize = (Get-Item $SetupExe).Length
 
-if ($Stage -in @("all", "exe")) {
-    if (-not (Test-Path $Python)) {
-        throw "Brak środowiska kompilacyjnego. Uruchom najpierw: .\build.ps1 -Stage prepare"
-    }
-    Write-Host "Budowanie VoiceTyper (onedir bundle, bez konsoli)..." -ForegroundColor Cyan
-    Push-Location $Project
-    try {
-        & $Python -m PyInstaller --clean --noconfirm (Join-Path $Project "VoiceTyper.spec")
-        if ($LASTEXITCODE -ne 0) { throw "PyInstaller zakończył się błędem." }
-    }
-    finally {
-        Pop-Location
-    }
-}
+    @(
+        "$SetupHash  $($Meta.installer_base_name).exe"
+        "$BinHash  $($Meta.exe_name)"
+    ) | Set-Content -Path (Join-Path $DistDir "SHA256SUMS.txt") -Encoding ASCII
 
-if ($Stage -eq "exe") { return }
+    $ManifestObj = [ordered]@{
+        name         = $Meta.name
+        version      = $Meta.version
+        download_url = "https://github.com/$($Meta.repo_slug)/releases/latest/download/$($Meta.installer_base_name).exe"
+        sha256       = $SetupHash
+        size_bytes   = $SetupSize
+        published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) w Rust dla Windows x64: wlasny pasek tytulu z Aero Snap, zasobnik systemowy, single instance, szyfrowanie DPAPI, lokalny Whisper offline, lokalna Ollama AI, snippety glosowe, transkrypcja plikow audio oraz weryfikowane aktualizacje SHA-256."
+    }
+    $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 
-if ($Stage -in @("all", "installer")) {
-    $Output = Join-Path $Project "dist\VoiceTyper\VoiceTyper.exe"
-    if (-not (Test-Path $Output)) { throw "Brak dist\VoiceTyper\VoiceTyper.exe. Najpierw zbuduj aplikację." }
-    $Version = "1.0.0"
-    $InitFile = Join-Path $Project "voicetyper\__init__.py"
-    if (Test-Path $InitFile) {
-        $Match = [regex]::Match((Get-Content $InitFile -Raw), '__version__\s*=\s*["'']([^"'']+)["'']')
-        if ($Match.Success) { $Version = $Match.Groups[1].Value }
-    }
-    if ($env:GITHUB_RUN_NUMBER -and ($env:GITHUB_RUN_NUMBER -as [int]) -gt 0) {
-        $Parts = $Version.Split('.')
-        if ($Parts.Length -ge 2) { $Version = "$($Parts[0]).$($Parts[1]).$($env:GITHUB_RUN_NUMBER)" }
-    }
-    $SetupCompression = if (-not [string]::IsNullOrWhiteSpace($env:VOICETYPER_SETUP_COMPRESSION)) {
-        $env:VOICETYPER_SETUP_COMPRESSION.Trim()
-    } else {
-        "lzma2/fast"
-    }
-    Write-Host "Budowanie instalatora z menu Start (wersja $Version, kompresja $SetupCompression)..." -ForegroundColor Cyan
-    & $IsccPath "/DAppVersion=$Version" "/DSetupCompression=$SetupCompression" (Join-Path $Project "installer\VoiceTyper.iss")
-    if ($LASTEXITCODE -ne 0) { throw "Inno Setup nie zbudował instalatora." }
-
-    $Installer = Join-Path $Project "dist\VoiceTyper-Setup.exe"
-    if (-not (Test-Path $Installer)) { throw "Nie znaleziono oczekiwanego instalatora $Installer" }
-    $ExeHash = (Get-FileHash -Algorithm SHA256 $Output).Hash.ToLowerInvariant()
-    $InstallerHash = (Get-FileHash -Algorithm SHA256 $Installer).Hash.ToLowerInvariant()
-    @("$ExeHash  VoiceTyper.exe", "$InstallerHash  VoiceTyper-Setup.exe") | Set-Content -Encoding ascii (Join-Path $Project "dist\SHA256SUMS.txt")
-    Write-Host "Gotowe pliki:" -ForegroundColor Green
-    Write-Host "  $Output"
-    Write-Host "  $Installer"
-    Write-Host "Instalator tworzy skrót VoiceTyper w menu Start (tylko dla bieżącego użytkownika)."
+    Write-Host "==> Installer ready: $SetupExe (SHA-256: $SetupHash)" -ForegroundColor Green
 }

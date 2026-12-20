@@ -1,0 +1,554 @@
+use crate::ai_polish::{validate_ai_base_url, DEFAULT_OLLAMA_URL};
+use crate::logging;
+use crate::product;
+use crate::snippets::sanitize_snippets;
+use crate::win_integration;
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    System,
+    Dark,
+    Light,
+}
+
+impl Default for ThemeMode {
+    fn default() -> Self {
+        Self::System
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DictationMode {
+    PushToTalk,
+    Toggle,
+}
+
+impl Default for DictationMode {
+    fn default() -> Self {
+        Self::PushToTalk
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FormatMode {
+    Plain,
+    Bullets,
+    Code,
+}
+
+impl Default for FormatMode {
+    fn default() -> Self {
+        Self::Plain
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiProvider {
+    Groq,
+    Ollama,
+    OpenaiCompatible,
+}
+
+impl Default for AiProvider {
+    fn default() -> Self {
+        Self::Groq
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub text: String,
+    pub timestamp: i64,
+    #[serde(default)]
+    pub engine: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UsageStats {
+    pub total_dictations: u64,
+    pub total_words: u64,
+    pub total_chars: u64,
+    pub last_latency_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub language: String,
+    pub mode: DictationMode,
+    pub format_mode: FormatMode,
+    pub hotkey: String,
+    pub ai_edit_hotkey: String,
+    pub microphone: Option<String>,
+    pub stt_engine: String,
+    pub local_model: String,
+    pub stt_server_url: String,
+
+    // Secrets are held in memory as plaintext and encrypted via DPAPI on Windows before writing to disk.
+    #[serde(skip)]
+    pub groq_api_key: String,
+    #[serde(skip)]
+    pub deepgram_api_key: String,
+    #[serde(skip)]
+    pub ai_api_key: String,
+
+    // Persisted protected fields (or plaintext fallback off-Windows)
+    #[serde(default)]
+    pub groq_api_key_protected: String,
+    #[serde(default)]
+    pub deepgram_api_key_protected: String,
+    #[serde(default)]
+    pub ai_api_key_protected: String,
+
+    // Audio DSP
+    pub noise_gate: f32,
+    pub gain: f32,
+    pub auto_gain: bool,
+    pub auto_stop_silence: bool,
+    pub auto_stop_seconds: f32,
+
+    // Postprocessing & AI
+    pub remove_fillers: bool,
+    pub smart_chat_punctuation: bool,
+    pub smart_spacing: bool,
+    pub voice_commands: bool,
+    pub voice_send_command: bool,
+    pub ai_polish: bool,
+    pub ai_provider: AiProvider,
+    pub ai_polish_model: String,
+    pub ai_base_url: String,
+    pub ai_custom_model: String,
+
+    // Dictionary & Voice Snippets
+    pub replacements: BTreeMap<String, String>,
+    pub snippets: BTreeMap<String, String>,
+
+    // History
+    pub history_enabled: bool,
+    pub encrypt_history: bool,
+    pub history_retention_days: u32,
+    #[serde(default)]
+    pub history: Vec<HistoryItem>,
+    #[serde(default)]
+    pub history_protected: String,
+
+    // Appearance, Tray & System
+    pub theme: ThemeMode,
+    pub close_to_tray: bool,
+    pub minimize_to_tray: bool,
+    pub start_minimized: bool,
+    pub autostart: bool,
+    pub onboarded: bool,
+    pub window_geometry: Option<WindowGeometry>,
+
+    // Updater
+    pub auto_check_updates: bool,
+    pub update_source_url: String,
+    pub release_channel: String,
+
+    // Stats
+    pub stats: UsageStats,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            language: "pl".to_string(),
+            mode: DictationMode::PushToTalk,
+            format_mode: FormatMode::Plain,
+            hotkey: "f9".to_string(),
+            ai_edit_hotkey: "f10".to_string(),
+            microphone: None,
+            stt_engine: "local_whisper".to_string(),
+            local_model: "tiny".to_string(),
+            stt_server_url: "http://127.0.0.1:8080/v1/audio/transcriptions".to_string(),
+            groq_api_key: String::new(),
+            deepgram_api_key: String::new(),
+            ai_api_key: String::new(),
+            groq_api_key_protected: String::new(),
+            deepgram_api_key_protected: String::new(),
+            ai_api_key_protected: String::new(),
+            noise_gate: 0.002,
+            gain: 1.0,
+            auto_gain: true,
+            auto_stop_silence: false,
+            auto_stop_seconds: 1.8,
+            remove_fillers: true,
+            smart_chat_punctuation: true,
+            smart_spacing: true,
+            voice_commands: true,
+            voice_send_command: false,
+            ai_polish: false,
+            ai_provider: AiProvider::Groq,
+            ai_polish_model: "llama-3.1-8b-instant".to_string(),
+            ai_base_url: DEFAULT_OLLAMA_URL.to_string(),
+            ai_custom_model: "qwen2.5:7b".to_string(),
+            replacements: BTreeMap::new(),
+            snippets: BTreeMap::new(),
+            history_enabled: true,
+            encrypt_history: false,
+            history_retention_days: 30,
+            history: Vec::new(),
+            history_protected: String::new(),
+            theme: ThemeMode::System,
+            close_to_tray: true,
+            minimize_to_tray: false,
+            start_minimized: false,
+            autostart: false,
+            onboarded: false,
+            window_geometry: None,
+            auto_check_updates: true,
+            update_source_url: product::UPDATE_MANIFEST_URL.to_string(),
+            release_channel: "stable".to_string(),
+            stats: UsageStats::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn sanitize(&mut self) {
+        if !matches!(self.language.as_str(), "pl" | "en" | "auto") {
+            self.language = "pl".to_string();
+        }
+        if !matches!(
+            self.stt_engine.as_str(),
+            "local_whisper" | "groq_cloud" | "deepgram" | "openai_stt"
+        ) {
+            self.stt_engine = "local_whisper".to_string();
+        }
+        if !matches!(
+            self.local_model.as_str(),
+            "tiny" | "base" | "small" | "large-v3-turbo-q5"
+        ) {
+            self.local_model = "tiny".to_string();
+        }
+        if self.hotkey.trim().is_empty() {
+            self.hotkey = "f9".to_string();
+        }
+        if self.ai_edit_hotkey.trim().is_empty() {
+            self.ai_edit_hotkey = "f10".to_string();
+        }
+        self.noise_gate = self.noise_gate.clamp(0.0, 0.08);
+        self.gain = self.gain.clamp(0.2, 4.0);
+        self.auto_stop_seconds = self.auto_stop_seconds.clamp(0.6, 6.0);
+        if !matches!(self.release_channel.as_str(), "stable" | "preview") {
+            self.release_channel = "stable".to_string();
+        }
+        if !self.update_source_url.trim().is_empty()
+            && !self.update_source_url.trim().starts_with("https://")
+        {
+            self.update_source_url = product::UPDATE_MANIFEST_URL.to_string();
+        }
+        if validate_ai_base_url(&self.ai_base_url).is_err() {
+            self.ai_base_url = DEFAULT_OLLAMA_URL.to_string();
+        }
+        if validate_ai_base_url(&self.stt_server_url).is_err() {
+            self.stt_server_url = "http://127.0.0.1:8080/v1/audio/transcriptions".to_string();
+        }
+        self.snippets = sanitize_snippets(&self.snippets);
+        self.history_retention_days = self.history_retention_days.clamp(1, 365);
+
+        if let Some(ref mut g) = self.window_geometry {
+            if !g.x.is_finite()
+                || !g.y.is_finite()
+                || !g.width.is_finite()
+                || !g.height.is_finite()
+                || g.width < 680.0
+                || g.height < 500.0
+                || g.width > 6000.0
+                || g.height > 4000.0
+            {
+                self.window_geometry = None;
+            }
+        }
+
+        self.prune_history();
+    }
+
+    pub fn prune_history(&mut self) {
+        let now = chrono::Utc::now().timestamp();
+        let cutoff = now - i64::from(self.history_retention_days) * 86_400;
+        self.history.retain(|h| h.timestamp >= cutoff && !h.text.trim().is_empty());
+        if self.history.len() > 200 {
+            self.history.truncate(200);
+        }
+    }
+
+    pub fn record_dictation(&mut self, text: &str, engine: &str, latency_ms: Option<u64>) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.stats.total_dictations = self.stats.total_dictations.saturating_add(1);
+        self.stats.total_words = self
+            .stats
+            .total_words
+            .saturating_add(trimmed.split_whitespace().count() as u64);
+        self.stats.total_chars = self
+            .stats
+            .total_chars
+            .saturating_add(trimmed.chars().count() as u64);
+        if let Some(ms) = latency_ms {
+            self.stats.last_latency_ms = Some(ms);
+        }
+        if self.history_enabled {
+            self.history.insert(
+                0,
+                HistoryItem {
+                    text: trimmed.to_string(),
+                    timestamp: chrono::Utc::now().timestamp(),
+                    engine: engine.to_string(),
+                },
+            );
+            self.prune_history();
+        }
+    }
+
+    fn decrypt_protected_fields(&mut self) {
+        if !self.groq_api_key_protected.is_empty() {
+            if let Ok(plain) = win_integration::dpapi_unprotect_string(&self.groq_api_key_protected) {
+                self.groq_api_key = plain;
+            }
+        }
+        if !self.deepgram_api_key_protected.is_empty() {
+            if let Ok(plain) =
+                win_integration::dpapi_unprotect_string(&self.deepgram_api_key_protected)
+            {
+                self.deepgram_api_key = plain;
+            }
+        }
+        if !self.ai_api_key_protected.is_empty() {
+            if let Ok(plain) = win_integration::dpapi_unprotect_string(&self.ai_api_key_protected) {
+                self.ai_api_key = plain;
+            }
+        }
+        if self.encrypt_history && !self.history_protected.is_empty() {
+            if let Ok(json_str) = win_integration::dpapi_unprotect_string(&self.history_protected) {
+                if let Ok(items) = serde_json::from_str::<Vec<HistoryItem>>(&json_str) {
+                    self.history = items;
+                }
+            }
+        }
+    }
+
+    fn prepare_for_disk(&self) -> Self {
+        let mut disk = self.clone();
+        disk.groq_api_key_protected = if self.groq_api_key.trim().is_empty() {
+            String::new()
+        } else {
+            win_integration::dpapi_protect_string(self.groq_api_key.trim()).unwrap_or_default()
+        };
+        disk.deepgram_api_key_protected = if self.deepgram_api_key.trim().is_empty() {
+            String::new()
+        } else {
+            win_integration::dpapi_protect_string(self.deepgram_api_key.trim()).unwrap_or_default()
+        };
+        disk.ai_api_key_protected = if self.ai_api_key.trim().is_empty() {
+            String::new()
+        } else {
+            win_integration::dpapi_protect_string(self.ai_api_key.trim()).unwrap_or_default()
+        };
+        if self.encrypt_history {
+            if let Ok(raw) = serde_json::to_string(&self.history) {
+                if let Ok(blob) = win_integration::dpapi_protect_string(&raw) {
+                    disk.history_protected = blob;
+                    disk.history.clear();
+                }
+            }
+        } else {
+            disk.history_protected.clear();
+        }
+        disk
+    }
+}
+
+pub struct ConfigStore {
+    pub path: PathBuf,
+    pub data: AppConfig,
+}
+
+impl ConfigStore {
+    pub fn load_default() -> Self {
+        Self::load_from(product::config_path())
+    }
+
+    pub fn load_from(path: PathBuf) -> Self {
+        let mut data = match fs::read_to_string(&path) {
+            Ok(raw) => match serde_json::from_str::<AppConfig>(&raw) {
+                Ok(mut parsed) => {
+                    parsed.decrypt_protected_fields();
+                    parsed.sanitize();
+                    parsed
+                }
+                Err(err) => {
+                    logging::log_warn(
+                        "config",
+                        &format!("Corrupt config file detected ({err}); backing up and resetting to defaults"),
+                    );
+                    let stamp = Local::now().format("%Y%m%d-%H%M%S");
+                    let backup = path.with_file_name(format!("config.json.corrupt.{stamp}"));
+                    let _ = fs::rename(&path, &backup);
+                    AppConfig::default()
+                }
+            },
+            Err(_) => AppConfig::default(),
+        };
+        data.sanitize();
+        let store = Self { path, data };
+        if !store.path.exists() {
+            let _ = store.save();
+        }
+        store
+    }
+
+    /// Atomic write: write temp file -> flush & fsync -> replace target file.
+    pub fn save(&self) -> Result<(), String> {
+        let mut disk = self.data.prepare_for_disk();
+        disk.sanitize();
+        let serialized =
+            serde_json::to_string_pretty(&disk).map_err(|e| format!("JSON serialize error: {e}"))?;
+        atomic_write_bytes(&self.path, serialized.as_bytes())
+            .map_err(|e| format!("Config atomic save failed: {e}"))
+    }
+
+    pub fn reset_preserving_history(&mut self) -> Result<(), String> {
+        let history = self.data.history.clone();
+        let model = self.data.local_model.clone();
+        self.data = AppConfig::default();
+        self.data.history = history;
+        self.data.local_model = model;
+        self.data.onboarded = true;
+        self.save()
+    }
+}
+
+pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_name = format!(
+        ".{}.{}.tmp",
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string()),
+        std::process::id()
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    {
+        let mut file = fs::File::create(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    #[cfg(windows)]
+    {
+        // On Windows, fs::rename may fail if target exists; remove/replace safely.
+        if path.exists() {
+            let bak_path = path.with_extension("json.bak");
+            let _ = fs::remove_file(&bak_path);
+            let _ = fs::rename(path, &bak_path);
+            match fs::rename(&tmp_path, path) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&bak_path);
+                    Ok(())
+                }
+                Err(err) => {
+                    let _ = fs::rename(&bak_path, path);
+                    let _ = fs::remove_file(&tmp_path);
+                    Err(err)
+                }
+            }
+        } else {
+            fs::rename(&tmp_path, path)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(&tmp_path, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_config_path(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("vt_cfg_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("config.json")
+    }
+
+    #[test]
+    fn roundtrip_atomic_save_and_corrupt_fallback() {
+        let path = temp_config_path("roundtrip");
+        let mut store = ConfigStore::load_from(path.clone());
+        store.data.language = "en".to_string();
+        store.data.theme = ThemeMode::Dark;
+        store.data.close_to_tray = false;
+        store.data.window_geometry = Some(WindowGeometry {
+            x: 120.0,
+            y: 80.0,
+            width: 1040.0,
+            height: 700.0,
+            maximized: false,
+        });
+        store.data.record_dictation("Hello world test", "tiny", Some(120));
+        store.save().unwrap();
+
+        let reloaded = ConfigStore::load_from(path.clone());
+        assert_eq!(reloaded.data.language, "en");
+        assert_eq!(reloaded.data.theme, ThemeMode::Dark);
+        assert!(!reloaded.data.close_to_tray);
+        assert_eq!(reloaded.data.stats.total_words, 3);
+        assert_eq!(reloaded.data.history.len(), 1);
+        assert!(reloaded.data.window_geometry.is_some());
+
+        // Corrupt the JSON and verify safe fallback to defaults
+        fs::write(&path, "{broken json!!!").unwrap();
+        let recovered = ConfigStore::load_from(path.clone());
+        assert_eq!(recovered.data.language, "pl");
+        assert_eq!(recovered.data.theme, ThemeMode::System);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn sanitize_clamps_invalid_values_and_rejects_insecure_remote_urls() {
+        let mut cfg = AppConfig::default();
+        cfg.language = "fr".to_string();
+        cfg.noise_gate = 99.0;
+        cfg.ai_base_url = "http://evil.example.com:11434".to_string();
+        cfg.update_source_url = "http://insecure.example.com/manifest.json".to_string();
+        cfg.window_geometry = Some(WindowGeometry {
+            x: 10.0,
+            y: 10.0,
+            width: 50.0,
+            height: 50.0,
+            maximized: false,
+        });
+        cfg.sanitize();
+        assert_eq!(cfg.language, "pl");
+        assert!((cfg.noise_gate - 0.08).abs() < 1e-6);
+        assert_eq!(cfg.ai_base_url, DEFAULT_OLLAMA_URL);
+        assert!(cfg.update_source_url.starts_with("https://"));
+        assert!(cfg.window_geometry.is_none());
+    }
+}

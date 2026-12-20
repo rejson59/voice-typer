@@ -2,14 +2,13 @@ name: Deploy VoiceTyper GitHub Pages
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "docs/**"
+      - "product.json"
       - ".github/workflows/deploy-pages.yml"
   release:
-    types:
-      - published
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -28,13 +27,18 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Sync latest update-manifest.json from GitHub Releases if published
+        run: |
+          curl -fsSL "https://github.com/rejson59/voice-typer/releases/latest/download/update-manifest.json" \
+            -o docs/update-manifest.json || echo "Using repository docs/update-manifest.json fallback"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload Pages artifact
+      - name: Upload static site artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs

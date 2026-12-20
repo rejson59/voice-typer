@@ -1,85 +1,114 @@
-#define AppName "VoiceTyper"
-#ifndef AppVersion
-  #define AppVersion "1.0.0"
+; VoiceTyper Windows Installer (Inno Setup 6)
+; All product metadata is injected from product.json by build.ps1 (Single Source of Truth).
+
+#ifndef AppName
+  #define AppName "VoiceTyper"
 #endif
-#define AppPublisher "VoiceTyper"
+#ifndef AppIdValue
+  #define AppIdValue "{{B7E4A6F1-92D3-4F58-A12C-8E4B7C3D9F01}"
+#endif
+#ifndef AppVersion
+  #define AppVersion "2.0.0"
+#endif
+#ifndef AppPublisher
+  #define AppPublisher "rejson59"
+#endif
+#ifndef AppCopyright
+  #define AppCopyright "Copyright (c) 2026 rejson59"
+#endif
+#ifndef AppUrl
+  #define AppUrl "https://rejson59.github.io/voice-typer/"
+#endif
+#ifndef AppExeName
+  #define AppExeName "VoiceTyper.exe"
+#endif
+#ifndef AppShortcutName
+  #define AppShortcutName "VoiceTyper"
+#endif
+#ifndef AppUninstallName
+  #define AppUninstallName "VoiceTyper"
+#endif
+#ifndef AppDataDirName
+  #define AppDataDirName "VoiceTyper"
+#endif
+#ifndef OutputBaseName
+  #define OutputBaseName "VoiceTyper-Setup"
+#endif
+#ifndef ExeSourcePath
+  #define ExeSourcePath "..\target\release\VoiceTyper.exe"
+#endif
+#ifndef IconSourcePath
+  #define IconSourcePath "..\assets\voicetyper.ico"
+#endif
 
 [Setup]
-AppId={{A7C231D8-96CE-4E57-8D14-7C0C39D58711}
+AppId={#AppIdValue}
 AppName={#AppName}
 AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-AppMutex=Local\VoiceTyper.Singleton.v1
-CloseApplications=yes
-RestartApplications=no
-DefaultDirName={localappdata}\Programs\VoiceTyper
+AppCopyright={#AppCopyright}
+AppPublisherURL={#AppUrl}
+AppSupportURL={#AppUrl}
+AppUpdatesURL={#AppUrl}
+DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=VoiceTyper-Setup
-SetupIconFile=..\assets\voicetyper.ico
-UninstallDisplayIcon={app}\VoiceTyper.exe
-#ifndef SetupCompression
-  #define SetupCompression "lzma2/fast"
-#endif
-Compression={#SetupCompression}
-LZMANumBlockThreads=4
-SolidCompression=no
+OutputBaseFilename={#OutputBaseName}
+SetupIconFile={#IconSourcePath}
+UninstallDisplayIcon={app}\{#AppExeName}
+UninstallDisplayName={#AppUninstallName}
+Compression=lzma2/max
+SolidCompression=yes
 WizardStyle=modern
-Uninstallable=yes
+CloseApplications=yes
+CloseApplicationsFilter={#AppExeName}
+RestartApplications=yes
+ChangesEnvironment=no
 
 [Languages]
 Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Utwórz skrót na pulpicie"; GroupDescription: "Skróty:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "autostart"; Description: "Uruchamiaj {#AppName} automatycznie po zalogowaniu do Windows"; GroupDescription: "Autostart:"; Flags: unchecked
 
 [Files]
-Source: "..\dist\VoiceTyper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#ExeSourcePath}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#IconSourcePath}"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; WorkingDir: "{app}"; IconFilename: "{app}\VoiceTyper.exe"; Comment: "Minimalistyczne dyktowanie głosowe dla Windows"
-Name: "{autoprograms}\Odinstaluj VoiceTyper"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\VoiceTyper"; Filename: "{app}\VoiceTyper.exe"; WorkingDir: "{app}"; Tasks: desktopicon; IconFilename: "{app}\VoiceTyper.exe"; Comment: "Minimalistyczne dyktowanie głosowe dla Windows"
+Name: "{autoprograms}\{#AppShortcutName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#AppShortcutName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\VoiceTyper.exe"; Description: "Uruchom VoiceTyper"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "Uruchom {#AppName} teraz"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\assets"
 
 [Code]
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  UninstallString: String;
-  UninstallKey: String;
-  LegacyConfig: String;
-  UserConfig: String;
-  ResultCode: Integer;
+  DataDir: String;
 begin
-  Result := '';
-  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A7C231D8-96CE-4E57-8D14-7C0C39D58711}_is1';
-  if RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString) then begin
-    UninstallString := RemoveQuotes(UninstallString);
-    if FileExists(UninstallString) then begin
-      LegacyConfig := AddBackslash(ExtractFileDir(UninstallString)) + 'config.json';
-      UserConfig := ExpandConstant('{localappdata}\VoiceTyper\config.json');
-      if FileExists(LegacyConfig) and not FileExists(UserConfig) then begin
-        if not ForceDirectories(ExtractFileDir(UserConfig)) or not FileCopy(LegacyConfig, UserConfig, False) then begin
-          Result := 'Nie udało się zabezpieczyć zapisanych ustawień. Instalacja została przerwana, aby ich nie utracić.';
-          Exit;
-        end;
-      end;
-      if not Exec(UninstallString, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /UPGRADE=1', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
-        Result := 'Nie udało się usunąć poprzedniej wersji VoiceTyper. Zamknij aplikację i spróbuj ponownie.';
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DataDir := ExpandConstant('{localappdata}\{#AppDataDirName}');
+    if DirExists(DataDir) then
+    begin
+      if MsgBox('Czy usunąć również zapisane ustawienia, historię i pobrane modele z folderu ' + DataDir + '?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      begin
+        DelTree(DataDir, True, True, True);
       end;
     end;
-  end;
-end;
-
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-begin
-  if (CurUninstallStep = usPostUninstall) and (ExpandConstant('{param:UPGRADE|0}') <> '1') then begin
-    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'VoiceTyper');
   end;
 end;
