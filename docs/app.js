@@ -3,12 +3,100 @@
 
   var REPO = "rejson59/voice-typer";
   var API_LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest";
+  var API_RELEASES = "https://api.github.com/repos/" + REPO + "/releases?per_page=6";
   var FALLBACK_DOWNLOAD = "https://github.com/" + REPO + "/releases/latest/download/VoiceTyper-Setup.exe";
   var FALLBACK_SHA = "https://github.com/" + REPO + "/releases/latest/download/SHA256SUMS.txt";
   var CACHE_KEY = "vt-latest-release-v1";
+  var RELEASES_CACHE_KEY = "vt-recent-releases-v1";
   var CACHE_TTL_MS = 15 * 60 * 1000;
 
   var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var activeLang = "pl";
+  try {
+    if (localStorage.getItem("vt-lang") === "en") activeLang = "en";
+  } catch (e) {
+    // Ignore storage failures.
+  }
+
+  var I18N = {
+    pl: {
+      pageTitle: "VoiceTyper — Lokalne dyktowanie głosem dla Windows 10/11",
+      "nav.features": "Funkcje",
+      "nav.engines": "Silniki mowy",
+      "nav.privacy": "Prywatność",
+      "nav.download": "Pobierz",
+      "nav.changelog": "Nowości",
+      "nav.faq": "FAQ",
+      "hero.title1": "Dyktuj po polsku",
+      "hero.title2": "tam, gdzie piszesz.",
+      "hero.lead": "Lekka aplikacja w zasobniku Windows. Rozpoznaje mowę lokalnie w pamięci RAM, wpisuje słowa na żywo bezpośrednio w aktywnym oknie i nie wysyła Twojego głosu w chmurę.",
+      "hero.downloadCta": "Pobierz VoiceTyper dla Windows",
+      "hero.githubCta": "Kod na GitHubie",
+      "feat.aiTitle": "Głosowa edycja AI (F10) — także offline w Ollamie",
+      "feat.aiDesc": "Zaznacz tekst w dowolnym programie, przytrzymaj F10 i powiedz „skróć do dwóch zdań” lub „przetłumacz na angielski”. Działa z lokalną Ollamą (localhost), LM Studio / OpenAI-compatible albo Groq Cloud.",
+      "feat.filesTitle": "Transkrypcja plików audio i wideo",
+      "feat.filesDesc": "Upuść nagranie MP3, WAV, M4A, OGG, MP4 lub MKV (Drag & Drop) i wygeneruj lokalnie offline gotową transkrypcję z czasami w formacie TXT, Markdown lub napisów SRT.",
+      "feat.snippetsTitle": "Słownik, snippety głosowe i komendy",
+      "feat.snippetsDesc": "Wieloliniowe szablony (np. „podpis formalny”, „notatka ze spotkania”) ze zmiennymi {data}, {godzina} i {schowek}, komendy edycji PL/EN oraz ochrona schowka.",
+      "changelog.eyebrow": "Co nowego",
+      "changelog.heading": "Najnowsze ulepszenia i historia wydań",
+      "changelog.desc": "Lista ostatnich stabilnych wydań pobierana automatycznie z GitHub Releases."
+    },
+    en: {
+      pageTitle: "VoiceTyper — Local Offline Voice Dictation for Windows 10/11",
+      "nav.features": "Features",
+      "nav.engines": "Speech Engines",
+      "nav.privacy": "Privacy",
+      "nav.download": "Download",
+      "nav.changelog": "What's New",
+      "nav.faq": "FAQ",
+      "hero.title1": "Dictate anywhere",
+      "hero.title2": "100% offline on Windows.",
+      "hero.lead": "Lightweight Windows tray app that transcribes speech locally in RAM, types word-by-word directly into any app via SendInput, and never uploads your audio to the cloud.",
+      "hero.downloadCta": "Download VoiceTyper for Windows",
+      "hero.githubCta": "View on GitHub",
+      "feat.aiTitle": "Voice AI Editing (F10) — cloud or local Ollama",
+      "feat.aiDesc": "Select text in any app, hold F10, and say 'make it concise' or 'translate to English'. Works locally with Ollama or LM Studio (zero cloud) as well as Groq Cloud.",
+      "feat.filesTitle": "Offline Audio & Video Transcription",
+      "feat.filesDesc": "Drag & drop MP3, WAV, M4A, OGG, MP4, or MKV files to generate local timestamped transcripts exported to TXT, Markdown, or SRT subtitles.",
+      "feat.snippetsTitle": "Dictionary, Voice Snippets & Commands",
+      "feat.snippetsDesc": "Multi-line voice templates with dynamic {date}, {time}, and {clipboard} variables, Polish/English voice editing commands, and full clipboard preservation.",
+      "changelog.eyebrow": "What's New",
+      "changelog.heading": "Recent Improvements & Release History",
+      "changelog.desc": "Latest stable Windows builds hydrated automatically from GitHub Releases."
+    }
+  };
+
+  function applyLanguage(lang) {
+    activeLang = lang === "en" ? "en" : "pl";
+    var dict = I18N[activeLang] || I18N.pl;
+    document.documentElement.setAttribute("lang", activeLang);
+    document.title = dict.pageTitle;
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      var key = el.getAttribute("data-i18n");
+      if (key && dict[key]) {
+        el.textContent = dict[key];
+      }
+    });
+    var langToggle = document.getElementById("lang-toggle");
+    if (langToggle) {
+      langToggle.textContent = activeLang === "pl" ? "EN" : "PL";
+      langToggle.setAttribute("title", activeLang === "pl" ? "Switch to English" : "Przełącz na język polski");
+    }
+    try {
+      localStorage.setItem("vt-lang", activeLang);
+    } catch (e) {
+      // Ignore storage errors.
+    }
+  }
+
+  var langBtn = document.getElementById("lang-toggle");
+  if (langBtn) {
+    langBtn.addEventListener("click", function () {
+      applyLanguage(activeLang === "pl" ? "en" : "pl");
+      runScenario(activeScenarioKey);
+    });
+  }
 
   /* ---------------------------------------------------------------------- */
   /* Theme toggle                                                           */
@@ -155,7 +243,84 @@
       });
   }
 
+  function renderRecentReleases(releases) {
+    var container = document.getElementById("changelog-list");
+    if (!container || !Array.isArray(releases)) return;
+    var stable = releases.filter(function (rel) {
+      return rel && !rel.draft && !rel.prerelease;
+    }).slice(0, 3);
+    if (!stable.length) return;
+
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+    stable.forEach(function (rel) {
+      var card = document.createElement("article");
+      card.className = "changelog-card";
+
+      var head = document.createElement("div");
+      head.className = "changelog-card-head";
+      var tag = document.createElement("strong");
+      tag.textContent = extractBuildLabel(rel.tag_name, rel.name);
+      var dt = document.createElement("span");
+      dt.textContent = formatPolishDate(rel.published_at) || rel.tag_name || "";
+      head.appendChild(tag);
+      head.appendChild(dt);
+
+      var title = document.createElement("h3");
+      var link = document.createElement("a");
+      link.href = rel.html_url || ("https://github.com/" + REPO + "/releases");
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = rel.name || rel.tag_name || "VoiceTyper";
+      title.appendChild(link);
+
+      var summary = document.createElement("p");
+      var rawBody = String(rel.body || "").replace(/\s+/g, " ").trim();
+      summary.textContent = rawBody.length > 180 ? rawBody.slice(0, 177) + "…" : (rawBody || "Standalone per-user Windows x64 installer.");
+
+      card.appendChild(head);
+      card.appendChild(title);
+      card.appendChild(summary);
+      container.appendChild(card);
+    });
+  }
+
+  function loadRecentReleases() {
+    try {
+      var cachedRaw = sessionStorage.getItem(RELEASES_CACHE_KEY);
+      if (cachedRaw) {
+        var cached = JSON.parse(cachedRaw);
+        if (cached && cached.ts && Date.now() - cached.ts < CACHE_TTL_MS && Array.isArray(cached.data)) {
+          renderRecentReleases(cached.data);
+          return;
+        }
+      }
+    } catch (e) {
+      // Ignore storage read failures.
+    }
+    if (typeof window.fetch !== "function") return;
+    fetch(API_RELEASES, { headers: { Accept: "application/vnd.github+json" } })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (list) {
+        renderRecentReleases(list);
+        try {
+          sessionStorage.setItem(RELEASES_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: list }));
+        } catch (e) {
+          // Ignore quota errors.
+        }
+      })
+      .catch(function () {
+        // Static highlight cards remain visible as fallback.
+      });
+  }
+
+  applyLanguage(activeLang);
   loadLatestRelease();
+  loadRecentReleases();
 
   /* ---------------------------------------------------------------------- */
   /* Copy SHA-256 PowerShell verification command                           */

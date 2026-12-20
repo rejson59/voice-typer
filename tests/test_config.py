@@ -268,6 +268,49 @@ class SettingsStoreTests(unittest.TestCase):
             sanitized = SettingsStore(path)
             self.assertEqual(sanitized.get("ai_polish_model"), "llama-3.1-8b-instant")
 
+    def test_snippets_multi_provider_ai_and_stable_default_channel(self):
+        def protect(raw, *_args):
+            return b"locked:" + raw
+
+        def unprotect(blob, *_args):
+            return ("VoiceTyper secret", blob.removeprefix(b"locked:"))
+
+        fake = types.SimpleNamespace(CryptProtectData=protect, CryptUnprotectData=unprotect)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {"win32crypt": fake}), patch.object(
+            config_module.sys, "platform", "win32"
+        ):
+            path = Path(tmp) / "config.json"
+            store = SettingsStore(path)
+            self.assertEqual(store.get("release_channel"), "stable")
+            self.assertEqual(store.get("ai_provider"), "groq")
+            self.assertEqual(store.get("snippets"), {})
+
+            store.set("ai_provider", "ollama")
+            store.set("ai_base_url", "http://127.0.0.1:11434")
+            store.set("ai_custom_model", "qwen2.5:7b")
+            store.set("ai_api_key", "local_secret_token")
+            store.set("snippets", {"podpis": "Pozdrawiam,\nJan"})
+
+            raw = path.read_text(encoding="utf-8")
+            self.assertNotIn("local_secret_token", raw)
+            self.assertIn("ai_api_key_protected", raw)
+
+            reopened = SettingsStore(path)
+            self.assertEqual(reopened.get("ai_provider"), "ollama")
+            self.assertEqual(reopened.get("ai_base_url"), "http://127.0.0.1:11434")
+            self.assertEqual(reopened.get("ai_custom_model"), "qwen2.5:7b")
+            self.assertEqual(reopened.get("ai_api_key"), "local_secret_token")
+            self.assertEqual(reopened.get("snippets"), {"podpis": "Pozdrawiam,\nJan"})
+
+            # Remote insecure HTTP base_url must fall back to safe local default during sanitization.
+            path.write_text(
+                json.dumps({"ai_provider": "bogus", "ai_base_url": "http://evil.example.com:8080"}),
+                encoding="utf-8",
+            )
+            sanitized = SettingsStore(path)
+            self.assertEqual(sanitized.get("ai_provider"), "groq")
+            self.assertEqual(sanitized.get("ai_base_url"), "http://127.0.0.1:11434")
+
 
 if __name__ == "__main__":
     unittest.main()

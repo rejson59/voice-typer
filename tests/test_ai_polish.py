@@ -6,8 +6,14 @@ from urllib.error import HTTPError
 
 from voicetyper.ai_polish import (
     detect_app_category,
+    discover_ollama_models,
+    discover_openai_models,
+    is_ai_provider_configured,
+    polish_transcript,
     polish_transcript_groq,
+    rewrite_selection,
     rewrite_selection_groq,
+    validate_ai_base_url,
 )
 
 
@@ -128,6 +134,90 @@ class AiPolishTests(unittest.TestCase):
         self.assertIn("VoiceTyper, PySide6", captured[0]["messages"][0]["content"])
         self.assertEqual(captured[1]["model"], "llama-3.1-8b-instant")
         self.assertIn("Supabase", captured[1]["messages"][0]["content"])
+
+    def test_validate_ai_base_url_allows_localhost_http_and_remote_https_only(self):
+        self.assertEqual(validate_ai_base_url("http://127.0.0.1:11434/"), "http://127.0.0.1:11434")
+        self.assertEqual(validate_ai_base_url("http://localhost:1234/v1/"), "http://localhost:1234/v1")
+        self.assertEqual(validate_ai_base_url("https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1")
+        with self.assertRaises(ValueError):
+            validate_ai_base_url("http://remote-server.example.com:11434")
+        with self.assertRaises(ValueError):
+            validate_ai_base_url("ftp://127.0.0.1:11434")
+
+    def test_is_ai_provider_configured(self):
+        self.assertFalse(is_ai_provider_configured({"ai_provider": "groq", "groq_api_key": ""}))
+        self.assertTrue(is_ai_provider_configured({"ai_provider": "groq", "groq_api_key": "gsk_123"}))
+        self.assertFalse(is_ai_provider_configured({"ai_provider": "ollama", "ai_custom_model": ""}))
+        self.assertTrue(
+            is_ai_provider_configured(
+                {"ai_provider": "ollama", "ai_base_url": "http://127.0.0.1:11434", "ai_custom_model": "qwen2.5:7b"}
+            )
+        )
+        self.assertFalse(
+            is_ai_provider_configured(
+                {
+                    "ai_provider": "openai_compatible",
+                    "ai_base_url": "https://openrouter.ai/api/v1",
+                    "ai_custom_model": "mistral",
+                    "ai_api_key": "",
+                }
+            )
+        )
+        self.assertTrue(
+            is_ai_provider_configured(
+                {
+                    "ai_provider": "openai_compatible",
+                    "ai_base_url": "https://openrouter.ai/api/v1",
+                    "ai_custom_model": "mistral",
+                    "ai_api_key": "sk-or-123",
+                }
+            )
+        )
+        self.assertTrue(
+            is_ai_provider_configured(
+                {
+                    "ai_provider": "openai_compatible",
+                    "ai_base_url": "http://127.0.0.1:1234/v1",
+                    "ai_custom_model": "mistral-7b",
+                }
+            )
+        )
+
+    def test_polish_and_rewrite_support_local_ollama_without_api_key(self):
+        captured = []
+
+        def fake_urlopen(req, timeout=None):
+            captured.append((req.full_url, req.get_header("Authorization"), json.loads(req.data.decode("utf-8"))))
+            return _FakeResponse({"message": {"content": "Gotowe lokalnie."}})
+
+        ollama_cfg = {
+            "ai_provider": "ollama",
+            "ai_base_url": "http://127.0.0.1:11434",
+            "ai_custom_model": "qwen2.5:7b",
+        }
+        with patch("voicetyper.ai_polish.ai_urlopen", side_effect=fake_urlopen):
+            out = polish_transcript("yyy gotowe lokalnie", ollama_cfg)
+            rewritten = rewrite_selection("hej", "napisz grzecznie", ollama_cfg)
+
+        self.assertEqual(out, "Gotowe lokalnie.")
+        self.assertEqual(rewritten, "Gotowe lokalnie.")
+        self.assertEqual(captured[0][0], "http://127.0.0.1:11434/api/chat")
+        self.assertIsNone(captured[0][1])
+        self.assertEqual(captured[0][2]["model"], "qwen2.5:7b")
+        self.assertIs(captured[0][2]["stream"], False)
+
+    def test_discover_ollama_and_openai_models(self):
+        with patch(
+            "voicetyper.ai_polish.ai_urlopen",
+            return_value=_FakeResponse({"models": [{"name": "qwen2.5:7b"}, {"name": "llama3.2:3b"}]}),
+        ):
+            self.assertEqual(discover_ollama_models("http://127.0.0.1:11434"), ["qwen2.5:7b", "llama3.2:3b"])
+
+        with patch(
+            "voicetyper.ai_polish.ai_urlopen",
+            return_value=_FakeResponse({"data": [{"id": "mistral-7b"}, {"id": "gemma-2"}]}),
+        ):
+            self.assertEqual(discover_openai_models("http://127.0.0.1:1234/v1"), ["mistral-7b", "gemma-2"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from .ai_polish import DEFAULT_OLLAMA_URL, VALID_AI_PROVIDERS, sanitize_ai_base_url
+from .snippets import sanitize_snippets
 from .stats import empty_stats, record_dictation_stats, sanitize_stats
 from .window_chrome import sanitize_window_geometry
 
@@ -22,16 +24,18 @@ DEFAULTS: dict[str, Any] = {
     "live_insert": False, "gboard_live_typing": True,
     "groq_api_key": "", "deepgram_api_key": "",
     "ai_polish": False, "ai_polish_model": "llama-3.1-8b-instant",
+    "ai_provider": "groq", "ai_base_url": DEFAULT_OLLAMA_URL,
+    "ai_api_key": "", "ai_custom_model": "qwen2.5:7b",
     "remove_fillers": True, "smart_chat_punctuation": True, "smart_spacing": True,
     "sound_cues": True, "duck_audio": False,
     "voice_commands": True, "voice_send_command": False,
     "auto_stop_silence": False, "auto_stop_seconds": 2.2,
-    "format_mode": "plain", "dictionary": {}, "replacements": {}, "profiles": {},
+    "format_mode": "plain", "dictionary": {}, "replacements": {}, "snippets": {}, "profiles": {},
     "stats": empty_stats(),
     "mic_gain": 1.0, "auto_gain": True, "noise_gate": 0.002,
     "pause_tolerance": "natural", "two_pass_finalize": True,
     "pill_preview": False, "pill_duration": 1.1,
-    "onboarded": False, "release_channel": "preview", "fast_code_updates": True,
+    "onboarded": False, "release_channel": "stable", "fast_code_updates": True,
     "theme": "system",
     "close_to_tray": True,
     "minimize_to_tray": False,
@@ -90,12 +94,14 @@ class SettingsStore:
             encrypted_history = None
             encrypted_groq_key = None
             encrypted_deepgram_key = None
+            encrypted_ai_key = None
             try:
                 loaded = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     encrypted_history = loaded.pop("history_protected", None)
                     encrypted_groq_key = loaded.pop("groq_api_key_protected", None)
                     encrypted_deepgram_key = loaded.pop("deepgram_api_key_protected", None)
+                    encrypted_ai_key = loaded.pop("ai_api_key_protected", None)
                     self.data.update(loaded)
             except (OSError, json.JSONDecodeError):
                 pass
@@ -105,6 +111,8 @@ class SettingsStore:
                 self.data["groq_api_key"] = self._unprotect_secret(encrypted_groq_key)
             if encrypted_deepgram_key:
                 self.data["deepgram_api_key"] = self._unprotect_secret(encrypted_deepgram_key)
+            if encrypted_ai_key:
+                self.data["ai_api_key"] = self._unprotect_secret(encrypted_ai_key)
             self._sanitize()
             if not self.path.exists():
                 self.save()
@@ -132,6 +140,7 @@ class SettingsStore:
             "theme": ("system", "dark", "light"),
             "pause_tolerance": ("short", "natural", "long"),
             "ai_polish_model": ("llama-3.1-8b-instant", "llama-3.3-70b-versatile"),
+            "ai_provider": VALID_AI_PROVIDERS,
         }
         for key, choices in valid.items():
             if self.data.get(key) not in choices:
@@ -140,9 +149,15 @@ class SettingsStore:
             self.data["hotkey"] = DEFAULTS["hotkey"]
         if not isinstance(self.data.get("ai_edit_hotkey"), str):
             self.data["ai_edit_hotkey"] = DEFAULTS["ai_edit_hotkey"]
-        for secret_key in ("groq_api_key", "deepgram_api_key"):
+        for secret_key in ("groq_api_key", "deepgram_api_key", "ai_api_key"):
             if not isinstance(self.data.get(secret_key), str):
                 self.data[secret_key] = ""
+        self.data["ai_base_url"] = sanitize_ai_base_url(self.data.get("ai_base_url"), DEFAULT_OLLAMA_URL)
+        custom_model = self.data.get("ai_custom_model")
+        if not isinstance(custom_model, str) or not custom_model.strip():
+            self.data["ai_custom_model"] = DEFAULTS["ai_custom_model"]
+        else:
+            self.data["ai_custom_model"] = custom_model.strip()
         source_url = self.data.get("update_source_url")
         if not isinstance(source_url, str):
             self.data["update_source_url"] = ""
@@ -169,6 +184,7 @@ class SettingsStore:
         for key in ("dictionary", "replacements", "profiles"):
             if not isinstance(self.data.get(key), dict):
                 self.data[key] = {}
+        self.data["snippets"] = sanitize_snippets(self.data.get("snippets"))
         self.data["stats"] = sanitize_stats(self.data.get("stats"))
         self.data["history_retention_days"] = self._clamp_int(self.data.get("history_retention_days"), 30, 0, 365)
         self.data["mic_gain"] = self._clamp_float(self.data.get("mic_gain"), 1.0, 0.5, 3.0)
@@ -307,9 +323,11 @@ class SettingsStore:
             payload.pop("history_protected", None)
             payload.pop("groq_api_key_protected", None)
             payload.pop("deepgram_api_key_protected", None)
+            payload.pop("ai_api_key_protected", None)
             for plain_key, protected_key, label in (
                 ("groq_api_key", "groq_api_key_protected", "VoiceTyper Groq API key"),
                 ("deepgram_api_key", "deepgram_api_key_protected", "VoiceTyper Deepgram API key"),
+                ("ai_api_key", "ai_api_key_protected", "VoiceTyper custom AI API key"),
             ):
                 secret = str(payload.get(plain_key) or "").strip()
                 if secret and sys.platform == "win32":

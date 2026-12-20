@@ -696,6 +696,12 @@ class SettingsWindow(QDialog):
     undo_requested = Signal()
     dictionary_added = Signal(str, str)
     dictionary_removed = Signal(str)
+    snippet_added = Signal(str, str)
+    snippet_removed = Signal(str)
+    sample_snippets_requested = Signal()
+    ai_discover_models_requested = Signal()
+    file_transcribe_requested = Signal()
+    onboarding_requested = Signal()
     diagnostics_requested = Signal()
     open_log_requested = Signal()
     open_log_folder_requested = Signal()
@@ -1277,9 +1283,21 @@ class SettingsWindow(QDialog):
         self.ai_polish_check = self._make_toggle()
         self.ai_polish_check.toggled.connect(self._on_ai_polish_toggled)
         box2.addLayout(_setting_row(
-            "Korekta AI (Groq Llama)",
+            "Korekta AI (Groq / Ollama / OpenAI)",
             self.ai_polish_check,
             "Usuwa zająknięcia i autokorekty oraz dopasowuje styl do aktywnej aplikacji (czat, mail, kod).",
+        ))
+
+        self.ai_provider_combo = QComboBox()
+        self.ai_provider_combo.setMinimumWidth(265)
+        self.ai_provider_combo.addItem("Groq Cloud (szybka chmura)", "groq")
+        self.ai_provider_combo.addItem("Ollama (100% lokalnie — offline)", "ollama")
+        self.ai_provider_combo.addItem("Serwer OpenAI-compatible (LM Studio / własny)", "openai_compatible")
+        self.ai_provider_combo.currentIndexChanged.connect(self._on_ai_provider_changed)
+        box2.addLayout(_setting_row(
+            "Dostawca AI (Korekta i F10)",
+            self.ai_provider_combo,
+            "Wybierz chmurę Groq, lokalną Ollamę bez internetu albo własny serwer zgodny z OpenAI.",
         ))
 
         self.ai_polish_model_combo = QComboBox()
@@ -1289,11 +1307,75 @@ class SettingsWindow(QDialog):
         self.ai_polish_model_combo.currentIndexChanged.connect(
             lambda _i: self.setting_changed.emit("ai_polish_model", self.ai_polish_model_combo.currentData())
         )
-        box2.addLayout(_setting_row(
-            "Model korekty AI",
+        self.ai_groq_model_row = QWidget()
+        gm_layout = QVBoxLayout(self.ai_groq_model_row)
+        gm_layout.setContentsMargins(0, 0, 0, 0)
+        gm_layout.addLayout(_setting_row(
+            "Model korekty AI (Groq)",
             self.ai_polish_model_combo,
             "Używany dla Korekty AI i Edycji AI zaznaczenia (wymaga klucza Groq API).",
         ))
+        box2.addWidget(self.ai_groq_model_row)
+
+        self.ai_custom_panel = QWidget()
+        cp_layout = QVBoxLayout(self.ai_custom_panel)
+        cp_layout.setContentsMargins(0, 4, 0, 0)
+        cp_layout.setSpacing(8)
+
+        url_row = QHBoxLayout()
+        url_row.setSpacing(8)
+        self.ai_base_url_edit = QLineEdit()
+        self.ai_base_url_edit.setPlaceholderText("http://127.0.0.1:11434 (Ollama) lub http://127.0.0.1:1234/v1")
+        self.ai_base_url_save = QPushButton("Zapisz adres")
+        self.ai_base_url_save.setFixedHeight(32)
+        self.ai_base_url_save.clicked.connect(self._save_ai_base_url)
+        url_row.addWidget(self.ai_base_url_edit, 1)
+        url_row.addWidget(self.ai_base_url_save)
+        cp_layout.addLayout(url_row)
+
+        model_row = QHBoxLayout()
+        model_row.setSpacing(8)
+        self.ai_custom_model_edit = QLineEdit()
+        self.ai_custom_model_edit.setPlaceholderText("Nazwa modelu, np. qwen2.5:7b lub llama3.2")
+        self.ai_custom_model_save = QPushButton("Zapisz model")
+        self.ai_custom_model_save.setFixedHeight(32)
+        self.ai_custom_model_save.clicked.connect(self._save_ai_custom_model)
+        self.ai_discover_button = QPushButton("Wykryj modele")
+        self.ai_discover_button.setFixedHeight(32)
+        self.ai_discover_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ai_discover_button.clicked.connect(lambda _checked=False: self.ai_discover_models_requested.emit())
+        model_row.addWidget(self.ai_custom_model_edit, 1)
+        model_row.addWidget(self.ai_custom_model_save)
+        model_row.addWidget(self.ai_discover_button)
+        cp_layout.addLayout(model_row)
+
+        self.ai_detected_models_combo = QComboBox()
+        self.ai_detected_models_combo.setVisible(False)
+        self.ai_detected_models_combo.currentIndexChanged.connect(self._on_detected_ai_model_picked)
+        cp_layout.addWidget(self.ai_detected_models_combo)
+
+        self.ai_api_key_row = QWidget()
+        ak_layout = QHBoxLayout(self.ai_api_key_row)
+        ak_layout.setContentsMargins(0, 0, 0, 0)
+        ak_layout.setSpacing(8)
+        self.ai_api_key_edit = QLineEdit()
+        self.ai_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.ai_api_key_edit.setPlaceholderText("Opcjonalny klucz API (szyfrowany Windows DPAPI; niewymagany dla localhost)")
+        self.ai_api_key_save = QPushButton("Zapisz klucz")
+        self.ai_api_key_save.setFixedHeight(32)
+        self.ai_api_key_save.clicked.connect(self._save_ai_api_key)
+        ak_layout.addWidget(self.ai_api_key_edit, 1)
+        ak_layout.addWidget(self.ai_api_key_save)
+        cp_layout.addWidget(self.ai_api_key_row)
+
+        self.ai_discover_status_label = QLabel(
+            "Dla lokalnej Ollamy nie potrzeba klucza ani internetu (adres domyślny: http://127.0.0.1:11434)."
+        )
+        self.ai_discover_status_label.setObjectName("hint")
+        self.ai_discover_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.ai_discover_status_label.setWordWrap(True)
+        cp_layout.addWidget(self.ai_discover_status_label)
+        box2.addWidget(self.ai_custom_panel)
         box2.addWidget(_divider())
 
         self.remove_fillers_check = self._make_toggle()
@@ -1539,23 +1621,51 @@ class SettingsWindow(QDialog):
         layout.addWidget(self.history_scroll, 1)
         return page
 
-    # ------------------------------------------------------------------ Page 4: Słownik
+    # ------------------------------------------------------------------ Page 4: Słownik i szablony
     def _dictionary_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 22, 28, 22)
         layout.setSpacing(14)
 
+        head_row = QHBoxLayout()
+        head_row.setSpacing(12)
         head = QVBoxLayout()
         head.setSpacing(3)
-        t = QLabel("Słownik i zamiany")
+        t = QLabel("Słownik i szablony głosowe")
         t.setObjectName("pageTitle")
-        s = QLabel("Automatyczna korekta nazw własnych, skrótów firmowych lub częstych zwrotów.")
+        s = QLabel("Zamiany nazw własnych oraz wieloliniowe szablony (Snippets) wywoływane głosem.")
         s.setObjectName("pageSubtitle")
         s.setWordWrap(True)
         head.addWidget(t)
         head.addWidget(s)
-        layout.addLayout(head)
+        head_row.addLayout(head, 1)
+
+        seg_row = QHBoxLayout()
+        seg_row.setSpacing(6)
+        self.dict_tab_phrases_btn = QPushButton("Zamiany")
+        self.dict_tab_phrases_btn.setCheckable(True)
+        self.dict_tab_phrases_btn.setChecked(True)
+        self.dict_tab_phrases_btn.setFixedHeight(30)
+        self.dict_tab_phrases_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.dict_tab_phrases_btn.clicked.connect(lambda _checked=False: self._switch_dictionary_subpage(0))
+        self.dict_tab_snippets_btn = QPushButton("Szablony (Snippets)")
+        self.dict_tab_snippets_btn.setCheckable(True)
+        self.dict_tab_snippets_btn.setFixedHeight(30)
+        self.dict_tab_snippets_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.dict_tab_snippets_btn.clicked.connect(lambda _checked=False: self._switch_dictionary_subpage(1))
+        seg_row.addWidget(self.dict_tab_phrases_btn)
+        seg_row.addWidget(self.dict_tab_snippets_btn)
+        head_row.addLayout(seg_row)
+        layout.addLayout(head_row)
+
+        self.dict_sub_stack = QStackedWidget()
+
+        # Subpage 0: Word/phrase replacements
+        phrases_page = QWidget()
+        pl = QVBoxLayout(phrases_page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(12)
 
         add_frame = QFrame()
         add_frame.setObjectName("groupPanel")
@@ -1575,7 +1685,7 @@ class SettingsWindow(QDialog):
         af.addWidget(self.from_edit, 1)
         af.addWidget(self.to_edit, 1)
         af.addWidget(self.add_phrase_button)
-        layout.addWidget(add_frame)
+        pl.addWidget(add_frame)
 
         self.phrase_scroll = QScrollArea()
         self.phrase_scroll.setWidgetResizable(True)
@@ -1588,8 +1698,64 @@ class SettingsWindow(QDialog):
         self.phrase_rows.setContentsMargins(0, 0, 4, 0)
         self.phrase_rows.setSpacing(8)
         self.phrase_scroll.setWidget(self.phrase_content)
-        layout.addWidget(self.phrase_scroll, 1)
+        pl.addWidget(self.phrase_scroll, 1)
+        self.dict_sub_stack.addWidget(phrases_page)
+
+        # Subpage 1: Multi-line Voice Snippets
+        snippets_page = QWidget()
+        sl = QVBoxLayout(snippets_page)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(12)
+
+        snip_frame = QFrame()
+        snip_frame.setObjectName("groupPanel")
+        sf = QVBoxLayout(snip_frame)
+        sf.setContentsMargins(14, 12, 14, 12)
+        sf.setSpacing(8)
+
+        trig_row = QHBoxLayout()
+        trig_row.setSpacing(8)
+        self.snippet_trigger_edit = QLineEdit()
+        self.snippet_trigger_edit.setPlaceholderText("Hasło głosowe, np. podpis formalny")
+        self.add_snippet_button = QPushButton("Dodaj szablon")
+        self.add_snippet_button.setObjectName("primaryButton")
+        self.add_snippet_button.setFixedHeight(32)
+        self.add_snippet_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_snippet_button.clicked.connect(self._add_snippet)
+        self.sample_snippets_button = QPushButton("Dodaj przykłady")
+        self.sample_snippets_button.setFixedHeight(32)
+        self.sample_snippets_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sample_snippets_button.clicked.connect(lambda _checked=False: self.sample_snippets_requested.emit())
+        trig_row.addWidget(self.snippet_trigger_edit, 1)
+        trig_row.addWidget(self.add_snippet_button)
+        trig_row.addWidget(self.sample_snippets_button)
+        sf.addLayout(trig_row)
+
+        self.snippet_body_edit = QPlainTextEdit()
+        self.snippet_body_edit.setFixedHeight(78)
+        self.snippet_body_edit.setPlaceholderText(
+            "Treść szablonu (może mieć wiele linii). Zmienne: {data}, {data_pl}, {godzina}, {rok}, {schowek}"
+        )
+        sf.addWidget(self.snippet_body_edit)
+        sl.addWidget(snip_frame)
+
+        self.snippet_scroll = QScrollArea()
+        self.snippet_scroll.setWidgetResizable(True)
+        self.snippet_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.snippet_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.snippet_scroll.viewport().setStyleSheet("background: transparent;")
+        self.snippet_content = QWidget()
+        self.snippet_content.setStyleSheet("background: transparent;")
+        self.snippet_rows = QVBoxLayout(self.snippet_content)
+        self.snippet_rows.setContentsMargins(0, 0, 4, 0)
+        self.snippet_rows.setSpacing(8)
+        self.snippet_scroll.setWidget(self.snippet_content)
+        sl.addWidget(self.snippet_scroll, 1)
+        self.dict_sub_stack.addWidget(snippets_page)
+
+        layout.addWidget(self.dict_sub_stack, 1)
         self._refresh_phrases()
+        self._refresh_snippets()
         return page
 
     # ------------------------------------------------------------------ Page 5: System
@@ -1684,6 +1850,28 @@ class SettingsWindow(QDialog):
         self.benchmark_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.benchmark_button.clicked.connect(lambda _checked=False: self.benchmark_requested.emit())
         box3.addLayout(_setting_row("Test wydajności modeli", self.benchmark_button, "Porównuje czas rozpoznawania i WER na jednej próbce w RAM-ie."))
+        box3.addWidget(_divider())
+
+        self.file_transcribe_button = QPushButton("Transkrybuj plik…")
+        self.file_transcribe_button.setFixedHeight(32)
+        self.file_transcribe_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.file_transcribe_button.clicked.connect(lambda _checked=False: self.file_transcribe_requested.emit())
+        box3.addLayout(_setting_row(
+            "Transkrypcja plików audio / wideo",
+            self.file_transcribe_button,
+            "Przetwarza lokalne pliki MP3, WAV, M4A, MP4 i MKV offline z eksportem do TXT, Markdown i napisów SRT.",
+        ))
+        box3.addWidget(_divider())
+
+        self.onboarding_button = QPushButton("Uruchom kreator…")
+        self.onboarding_button.setFixedHeight(32)
+        self.onboarding_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.onboarding_button.clicked.connect(lambda _checked=False: self.onboarding_requested.emit())
+        box3.addLayout(_setting_row(
+            "Kreator pierwszego uruchomienia",
+            self.onboarding_button,
+            "Kalibracja mikrofonu, szybkie włączenie modelu parakeet-v3 i pole testowe na żywo.",
+        ))
         layout.addLayout(g3)
 
         # Group 4: Updates
@@ -1982,10 +2170,63 @@ class SettingsWindow(QDialog):
 
     def _sync_model_helper_rows(self, model_id: str | None = None) -> None:
         current = model_id if model_id is not None else self.model_combo.currentData()
-        wants_groq = current == "groq-turbo" or self.ai_polish_check.isChecked()
+        provider = self.ai_provider_combo.currentData() or "groq"
+        wants_groq = current == "groq-turbo" or (self.ai_polish_check.isChecked() and provider == "groq")
         self.groq_key_row.setVisible(wants_groq)
         self.deepgram_key_row.setVisible(current == "deepgram-nova3")
         self.quick_parakeet_button.setVisible(current in ("tiny", "base", "small"))
+        self.ai_groq_model_row.setVisible(provider == "groq")
+        self.ai_custom_panel.setVisible(provider in ("ollama", "openai_compatible"))
+        self.ai_api_key_row.setVisible(provider == "openai_compatible")
+
+    def _on_ai_provider_changed(self, _index: int) -> None:
+        provider = self.ai_provider_combo.currentData() or "groq"
+        self._sync_model_helper_rows()
+        if provider == "ollama" and not self.ai_base_url_edit.text().strip():
+            self.ai_base_url_edit.setText("http://127.0.0.1:11434")
+        elif provider == "openai_compatible" and self.ai_base_url_edit.text().strip() == "http://127.0.0.1:11434":
+            self.ai_base_url_edit.setText("http://127.0.0.1:1234/v1")
+        self.setting_changed.emit("ai_provider", provider)
+
+    def _save_ai_base_url(self) -> None:
+        url = self.ai_base_url_edit.text().strip()
+        self.setting_changed.emit("ai_base_url", url)
+
+    def _save_ai_custom_model(self) -> None:
+        model = self.ai_custom_model_edit.text().strip()
+        if model:
+            self.setting_changed.emit("ai_custom_model", model)
+
+    def _save_ai_api_key(self) -> None:
+        self.setting_changed.emit("ai_api_key", self.ai_api_key_edit.text().strip())
+
+    def _on_detected_ai_model_picked(self, index: int) -> None:
+        if index < 0:
+            return
+        model = self.ai_detected_models_combo.itemData(index)
+        if model:
+            self.ai_custom_model_edit.setText(str(model))
+            self.setting_changed.emit("ai_custom_model", str(model))
+
+    def set_discovered_ai_models(self, models: list[str], status_text: str) -> None:
+        self.ai_discover_status_label.setText(status_text)
+        self.ai_detected_models_combo.blockSignals(True)
+        try:
+            self.ai_detected_models_combo.clear()
+            for name in models:
+                self.ai_detected_models_combo.addItem(f"Wykryty model: {name}", name)
+            self.ai_detected_models_combo.setVisible(bool(models))
+            if models:
+                current = self.ai_custom_model_edit.text().strip()
+                idx = self.ai_detected_models_combo.findData(current)
+                if idx >= 0:
+                    self.ai_detected_models_combo.setCurrentIndex(idx)
+                else:
+                    self.ai_detected_models_combo.setCurrentIndex(0)
+                    self.ai_custom_model_edit.setText(models[0])
+                    self.setting_changed.emit("ai_custom_model", models[0])
+        finally:
+            self.ai_detected_models_combo.blockSignals(False)
 
     def _save_groq_key(self) -> None:
         self.setting_changed.emit("groq_api_key", self.groq_key_edit.text().strip())
@@ -2053,7 +2294,8 @@ class SettingsWindow(QDialog):
             self.mic_combo, self.model_combo, self.groq_key_edit, self.deepgram_key_edit,
             self.auto_gain_check, self.gain_slider, self.gate_slider,
             self.gboard_live_typing_check, self.two_pass_check,
-            self.ai_polish_check, self.ai_polish_model_combo,
+            self.ai_polish_check, self.ai_provider_combo, self.ai_polish_model_combo,
+            self.ai_base_url_edit, self.ai_custom_model_edit, self.ai_api_key_edit,
             self.remove_fillers_check, self.smart_chat_punct_check, self.smart_spacing_check,
             self.voice_commands_check, self.voice_send_check,
             self.sound_cues_check, self.duck_audio_check,
@@ -2090,8 +2332,13 @@ class SettingsWindow(QDialog):
             self.gboard_live_typing_check.setChecked(settings.get("gboard_live_typing", True))
             self.two_pass_check.setChecked(settings.get("two_pass_finalize", True))
             self.ai_polish_check.setChecked(settings.get("ai_polish", False))
+            provider = str(settings.get("ai_provider", "groq"))
+            self.ai_provider_combo.setCurrentIndex(max(0, self.ai_provider_combo.findData(provider)))
             polish_model = str(settings.get("ai_polish_model", "llama-3.1-8b-instant"))
             self.ai_polish_model_combo.setCurrentIndex(max(0, self.ai_polish_model_combo.findData(polish_model)))
+            self.ai_base_url_edit.setText(str(settings.get("ai_base_url", "http://127.0.0.1:11434")))
+            self.ai_custom_model_edit.setText(str(settings.get("ai_custom_model", "qwen2.5:7b")))
+            self.ai_api_key_edit.setText(str(settings.get("ai_api_key", "")))
             self.remove_fillers_check.setChecked(settings.get("remove_fillers", True))
             self.smart_chat_punct_check.setChecked(settings.get("smart_chat_punctuation", True))
             self.smart_spacing_check.setChecked(settings.get("smart_spacing", True))
@@ -2124,7 +2371,7 @@ class SettingsWindow(QDialog):
             self.update_source_edit.setText(str(settings.get("update_source_url", "")))
 
             self.retention_combo.setCurrentIndex(max(0, self.retention_combo.findData(settings.get("history_retention_days", 30))))
-            self.channel_combo.setCurrentIndex(max(0, self.channel_combo.findData(settings.get("release_channel", "preview"))))
+            self.channel_combo.setCurrentIndex(max(0, self.channel_combo.findData(settings.get("release_channel", "stable"))))
             self.hotkey_button.setText(GlobalHotkeyLabel(settings.get("hotkey", "f9")))
             self.edit_hotkey_button.setText(GlobalHotkeyLabel(settings.get("ai_edit_hotkey", "f10")))
             self._sync_model_helper_rows(selected_model)
@@ -2135,6 +2382,7 @@ class SettingsWindow(QDialog):
             for control, old_state in old_states:
                 control.blockSignals(old_state)
         self._refresh_phrases()
+        self._refresh_snippets()
 
     def _fill_devices(self, selected) -> None:
         self.mic_combo.blockSignals(True)
@@ -2229,6 +2477,73 @@ class SettingsWindow(QDialog):
         self.settings["dictionary"] = dict(dictionary)
         self.settings["replacements"] = dict(replacements)
         self._refresh_phrases()
+
+    def _switch_dictionary_subpage(self, index: int) -> None:
+        self.dict_sub_stack.setCurrentIndex(index)
+        self.dict_tab_phrases_btn.setChecked(index == 0)
+        self.dict_tab_snippets_btn.setChecked(index == 1)
+
+    def _add_snippet(self) -> None:
+        trigger = self.snippet_trigger_edit.text().strip()
+        body = self.snippet_body_edit.toPlainText().strip()
+        if trigger and body:
+            self.snippet_added.emit(trigger, body)
+            self.snippet_trigger_edit.clear()
+            self.snippet_body_edit.clear()
+            self.snippet_trigger_edit.setFocus()
+
+    def set_snippets(self, snippets: dict) -> None:
+        self.settings["snippets"] = dict(snippets or {})
+        self._refresh_snippets()
+
+    def _refresh_snippets(self) -> None:
+        if not hasattr(self, "snippet_rows"):
+            return
+        while self.snippet_rows.count():
+            item = self.snippet_rows.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        snippets = dict(self.settings.get("snippets", {}))
+        if not snippets:
+            self.snippet_rows.addWidget(
+                self._empty_state(
+                    "Brak szablonów głosowych",
+                    "Dodaj własny szablon powyżej albo kliknij „Dodaj przykłady”. Powiedz hasło (lub „wstaw <hasło>”), aby rozwinąć wieloliniowy tekst.",
+                )
+            )
+            self.snippet_rows.addStretch()
+            return
+        for trigger, template in snippets.items():
+            row = QFrame()
+            row.setObjectName("groupPanel")
+            line = QHBoxLayout(row)
+            line.setContentsMargins(14, 10, 8, 10)
+            line.setSpacing(10)
+            text_col = QVBoxLayout()
+            text_col.setSpacing(3)
+            trig_lbl = QLabel(trigger)
+            trig_lbl.setObjectName("sectionTitle")
+            trig_lbl.setTextFormat(Qt.TextFormat.PlainText)
+            preview = template.replace("\n", " ↵ ")
+            if len(preview) > 120:
+                preview = preview[:117] + "…"
+            body_lbl = QLabel(preview)
+            body_lbl.setObjectName("hint")
+            body_lbl.setTextFormat(Qt.TextFormat.PlainText)
+            body_lbl.setWordWrap(True)
+            text_col.addWidget(trig_lbl)
+            text_col.addWidget(body_lbl)
+            remove = QToolButton()
+            remove.setObjectName("ghostButton")
+            remove.setToolTip("Usuń szablon")
+            remove.setFixedSize(28, 28)
+            remove.setIcon(vector_icon("trash", self._palette.text_muted, 14))
+            remove.setCursor(Qt.CursorShape.PointingHandCursor)
+            remove.clicked.connect(lambda _checked=False, value=trigger: self.snippet_removed.emit(value))
+            line.addLayout(text_col, 1)
+            line.addWidget(remove)
+            self.snippet_rows.addWidget(row)
+        self.snippet_rows.addStretch()
 
     def _empty_state(self, title: str, subtitle: str) -> QFrame:
         box = QFrame()

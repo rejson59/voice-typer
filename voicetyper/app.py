@@ -32,7 +32,18 @@ from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
 
 from . import __version__
-from .ai_polish import detect_app_category, polish_transcript_groq, rewrite_selection_groq
+from .ai_polish import (
+    DEFAULT_OLLAMA_URL,
+    DEFAULT_OPENAI_COMPAT_URL,
+    ai_provider_missing_hint,
+    detect_app_category,
+    discover_ollama_models,
+    discover_openai_models,
+    is_ai_provider_configured,
+    polish_transcript,
+    rewrite_selection,
+    validate_ai_base_url,
+)
 from .audio import AudioCapture
 from .audio_fx import AudioDucker, play_cue
 from .clipboard import ClipboardPaster
@@ -50,6 +61,7 @@ from .code_sync import (
 from .config import DEFAULTS, SettingsStore, app_directory, resolve_capture_options
 from .benchmark import word_error_rate
 from .deepgram_stream import DeepgramLiveSession
+from .file_transcribe_dialog import FileTranscribeDialog
 from .hotkeys import GlobalHotkey
 from .icons import app_icon, vector_icon
 from .live_typing import (
@@ -66,7 +78,9 @@ from .logging_setup import (
     open_log_file,
     open_log_folder,
 )
+from .onboarding import OnboardingWizardDialog
 from .postprocess import apply_customizations, apply_format, clean_transcript
+from .snippets import SAMPLE_SNIPPETS, apply_voice_snippets
 from .streaming import (
     SpeechChunker,
     StreamingTranscriber,
@@ -133,6 +147,7 @@ class Signals(QObject):
     update_progress = Signal(int)
     benchmark_progress = Signal(str)
     benchmark_finished = Signal(object, str, str)
+    ai_models_discovered = Signal(object, str)
 
 
 class _NoopHotkeys:
@@ -223,6 +238,8 @@ class VoiceTyperApp:
         self._benchmark_capture: AudioCapture | None = None
         self._benchmark_samples = None
         self._benchmark_dialog: ModelBenchmarkDialog | None = None
+        self._onboarding_dialog: OnboardingWizardDialog | None = None
+        self._file_transcribe_dialog: FileTranscribeDialog | None = None
         self._benchmark_elapsed = 0
         self._benchmark_cancel = threading.Event()
         self._update_check_in_progress = False
@@ -250,6 +267,10 @@ class VoiceTyperApp:
         self._menu.addAction(self._dictate_action)
 
         self._recent_menu = self._menu.addMenu("Ostatnie dyktowania")
+        self._transcribe_file_action = QAction("Transkrybuj plik audio / wideo…", self._menu)
+        self._transcribe_file_action.triggered.connect(self._open_file_transcribe)
+        self._menu.addAction(self._transcribe_file_action)
+
         self._retranscribe_action = QAction("Przelicz ostatnie nagranie", self._menu)
         self._retranscribe_action.setEnabled(False)
         self._retranscribe_action.triggered.connect(self._retranscribe_last_audio)
@@ -321,6 +342,12 @@ class VoiceTyperApp:
         self.settings.undo_requested.connect(self._undo_last_paste)
         self.settings.dictionary_added.connect(self._add_dictionary_entry)
         self.settings.dictionary_removed.connect(self._remove_dictionary_entry)
+        self.settings.snippet_added.connect(self._add_snippet)
+        self.settings.snippet_removed.connect(self._remove_snippet)
+        self.settings.sample_snippets_requested.connect(self._add_sample_snippets)
+        self.settings.ai_discover_models_requested.connect(self._discover_ai_models)
+        self.settings.file_transcribe_requested.connect(self._open_file_transcribe)
+        self.settings.onboarding_requested.connect(self._open_onboarding)
         self.settings.diagnostics_requested.connect(self._export_diagnostics)
         self.settings.updates_requested.connect(self._check_updates)
         self.settings.full_update_requested.connect(self._check_release_updates)
@@ -369,6 +396,7 @@ class VoiceTyperApp:
         self.signals.update_progress.connect(self._update_progress, Qt.ConnectionType.QueuedConnection)
         self.signals.benchmark_progress.connect(self._benchmark_progress, Qt.ConnectionType.QueuedConnection)
         self.signals.benchmark_finished.connect(self._benchmark_finished, Qt.ConnectionType.QueuedConnection)
+        self.signals.ai_models_discovered.connect(self._on_ai_models_discovered, Qt.ConnectionType.QueuedConnection)
 
         hotkey_type = _NoopHotkeys if self.smoke_test else GlobalHotkey
         self.hotkeys = hotkey_type(
@@ -391,8 +419,7 @@ class VoiceTyperApp:
             except OSError as exc:
                 LOGGER.warning("Could not sync Windows autostart entry: %s", exc)
             if not self.store.get("onboarded", False):
-                self.store.set("onboarded", True)
-                self.open_settings()
+                QTimer.singleShot(250, self._open_onboarding)
             elif not bool(self.store.get("start_minimized", True)):
                 self.open_settings()
             if getattr(sys, "frozen", False):
@@ -409,6 +436,7 @@ class VoiceTyperApp:
         self._open_action.setIcon(vector_icon("sliders", color, size=15))
         self._dictate_action.setIcon(vector_icon("mic", palette.accent, size=15))
         self._recent_menu.setIcon(vector_icon("history", color, size=15))
+        self._transcribe_file_action.setIcon(vector_icon("file_text", color, size=15))
         self._undo_action.setIcon(vector_icon("undo", color, size=15))
         self._settings_action.setIcon(vector_icon("settings", color, size=15))
         self._updates_action.setIcon(vector_icon("download", color, size=15))
@@ -437,6 +465,10 @@ class VoiceTyperApp:
             self._pending_dialog.apply_theme(palette)
         if self._benchmark_dialog is not None:
             self._benchmark_dialog.apply_theme(palette)
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.apply_theme(palette)
+        if self._file_transcribe_dialog is not None:
+            self._file_transcribe_dialog.apply_theme(palette)
         self._refresh_tray_icons()
 
     def _sync_system_theme(self) -> None:
@@ -584,6 +616,12 @@ class VoiceTyperApp:
             return
         self._model_loading = False
         self.settings.set_model_status(ready, not ready, self._model_status_detail() if ready else "")
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.set_model_status(
+                self.engine.model_name,
+                ready,
+                self._model_status_detail() if ready else "Model niedostępny. Sprawdź połączenie.",
+            )
         if self.smoke_test:
             if ready:
                 QTimer.singleShot(200, self.quit)
@@ -708,6 +746,17 @@ class VoiceTyperApp:
             except Exception as exc:
                 LOGGER.warning("Theme switch failed: %s", exc)
                 self._show_error(f"Motyw: {exc}")
+            return
+        if key == "ai_base_url":
+            raw_url = str(value or "").strip()
+            try:
+                validated = validate_ai_base_url(raw_url)
+            except ValueError as exc:
+                self.settings.load_settings(self.store.data)
+                self.settings.set_banner(str(exc), "error")
+                return
+            self.store.set("ai_base_url", validated)
+            self.settings.set_banner(f"Zapisano adres serwera AI: {validated}", "success")
             return
         if key == "update_source_url":
             raw_url = str(value or "").strip()
@@ -1023,9 +1072,8 @@ class VoiceTyperApp:
     def _begin_ai_edit(self):
         if self.state != "idle":
             return
-        groq_key = str(self.store.get("groq_api_key", "")).strip()
-        if not groq_key:
-            self._show_error("Edycja AI wymaga klucza Groq API (wklej go w Ustawieniach).")
+        if not is_ai_provider_configured(self.store.data):
+            self._show_error(ai_provider_missing_hint(self.store.data))
             return
         self._stop_microphone_test()
         self._target_hwnd, self._last_app_key, self._last_app_name = self._foreground_context()
@@ -1358,13 +1406,11 @@ class VoiceTyperApp:
             if not instruction:
                 self.signals.ai_edit_ready.emit(generation, "", "Nie rozpoznano polecenia edycji.")
                 return
-            groq_key = str(self.store.get("groq_api_key", "")).strip()
-            rewritten = rewrite_selection_groq(
+            rewritten = rewrite_selection(
                 selected,
                 instruction,
-                groq_key,
+                dict(self.store.data),
                 app_category=app_category,
-                model=str(self.store.get("ai_polish_model", "llama-3.1-8b-instant")),
                 context_terms=self._speech_context_terms(),
             )
             self.signals.ai_edit_ready.emit(generation, rewritten, "")
@@ -1455,6 +1501,13 @@ class VoiceTyperApp:
     def _use_auto_question(self) -> bool:
         return bool(self.store.get("smart_chat_punctuation", True))
 
+    def _read_clipboard_text(self) -> str:
+        try:
+            clip = QApplication.clipboard()
+            return clip.text() if clip is not None else ""
+        except Exception:
+            return ""
+
     def _format_transcript(self, raw: str, *, fmt: str | None = None, app_category: str | None = None) -> str:
         active_fmt = getattr(self, "_capture_format", "plain") if fmt is None else fmt
         text = clean_transcript(
@@ -1464,6 +1517,13 @@ class VoiceTyperApp:
             auto_question_mark=self._use_auto_question(),
             chat_style=self._use_chat_style(app_category),
         )
+        snippet_text, snippet_matched = apply_voice_snippets(
+            text,
+            self.store.get("snippets", {}),
+            clipboard_reader=self._read_clipboard_text,
+        )
+        if snippet_matched:
+            return snippet_text
         text = apply_customizations(
             text,
             self.store.get("dictionary", {}),
@@ -1661,19 +1721,18 @@ class VoiceTyperApp:
     ) -> str:
         if not text or not self.store.get("ai_polish", False):
             return text
-        groq_key = str(self.store.get("groq_api_key", "")).strip()
-        if not groq_key:
+        if not is_ai_provider_configured(self.store.data):
             return text
         try:
-            return polish_transcript_groq(
+            return polish_transcript(
                 text,
-                groq_key,
+                dict(self.store.data),
                 language=self._capture_language if language is None else language,
                 app_category=self._capture_app_category if app_category is None else app_category,
-                model=str(self.store.get("ai_polish_model", "llama-3.1-8b-instant")),
                 context_terms=self._speech_context_terms(),
             )
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning("AI polish failed (%s): %s", self.store.get("ai_provider", "groq"), exc)
             return text
 
     def _on_live_finished(self, generation: int, error: str):
@@ -1717,15 +1776,23 @@ class VoiceTyperApp:
             else 0
         )
 
+        snippet_text, snippet_matched = apply_voice_snippets(
+            cmd.text,
+            self.store.get("snippets", {}),
+            clipboard_reader=self._read_clipboard_text,
+        )
+        effective_text = snippet_text if snippet_matched else cmd.text
+
         needs_ai_polish = (
             bool(self.store.get("ai_polish", False))
-            and bool(str(self.store.get("groq_api_key", "")).strip())
-            and bool(cmd.text)
+            and is_ai_provider_configured(self.store.data)
+            and bool(effective_text)
+            and not snippet_matched
             and not cmd.delete_sentence
         )
         if needs_ai_polish:
             def polish_and_finish():
-                polished = self._maybe_polish_text(cmd.text)
+                polished = self._maybe_polish_text(effective_text)
                 self.signals.live_polish_ready.emit(
                     generation,
                     polished,
@@ -1740,7 +1807,7 @@ class VoiceTyperApp:
 
         self._record_processing_latency()
         self._live_prefix_space = ""
-        final_text = cmd.text
+        final_text = effective_text
         if final_text:
             if self.store.get("pill_preview", False):
                 self.pill.set_preview_text(final_text[-120:])
@@ -1915,7 +1982,7 @@ class VoiceTyperApp:
             self._hide_timer.start(500)
             return
 
-        if self.store.get("ai_polish", False) and str(self.store.get("groq_api_key", "")).strip():
+        if self.store.get("ai_polish", False) and is_ai_provider_configured(self.store.data):
             self._pending_press_enter = cmd.press_enter
             def polish_worker():
                 polished = self._maybe_polish_text(final_text)
@@ -2077,6 +2144,8 @@ class VoiceTyperApp:
             self._update_audio_health_diagnostic(capture)
             self.test_audio = None
             self.settings.set_mic_test_active(False)
+            if self._onboarding_dialog is not None:
+                self._onboarding_dialog.set_microphone_testing(False)
 
     def _store_last_audio(self, samples) -> None:
         if samples is None or len(samples) < int(AudioCapture.sample_rate * 0.2):
@@ -2224,18 +2293,23 @@ class VoiceTyperApp:
         self.settings.set_mic_calibration_state(False)
         self.settings.set_mic_level(0.0)
         if not ok:
-            self.settings.set_banner(f"Kalibracja mikrofonu nie powiodła się: {detail}", "error")
+            msg = f"Kalibracja mikrofonu nie powiodła się: {detail}"
+            self.settings.set_banner(msg, "error")
+            if self._onboarding_dialog is not None:
+                self._onboarding_dialog.set_calibration_status(msg, busy=False)
             return
         self.store.set("noise_gate", recommended_gate)
         self.settings.load_settings(self.store.data)
-        self.settings.set_banner(
-            f"Skalibrowano mikrofon — szum tła: {floor_rms:.4f}, bramka szumów: {recommended_gate:.3f}{detail}.",
-            "success",
-        )
+        msg = f"Skalibrowano mikrofon — szum tła: {floor_rms:.4f}, bramka szumów: {recommended_gate:.3f}{detail}."
+        self.settings.set_banner(msg, "success")
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.set_calibration_status(msg, busy=False)
 
     def _set_live_level(self, value: float):
         self.pill.set_level(value)
         self.settings.set_mic_level(value)
+        if self._onboarding_dialog is not None and self._onboarding_dialog.isVisible():
+            self._onboarding_dialog.set_level(value)
         if self.test_audio is not None:
             self._diag_frame_counter += 1
             if self._diag_frame_counter >= 16:
@@ -2590,6 +2664,8 @@ class VoiceTyperApp:
             else:
                 summary = f"Nie udało się uruchomić modelu {name}."
             message = f"{summary}\n\nSzczegóły: {error[:1200]}"
+            if self._onboarding_dialog is not None:
+                self._onboarding_dialog.set_model_status(self.engine.model_name, False, summary)
             if self.settings.isVisible():
                 QMessageBox.warning(self.settings, "Nie udało się zmienić modelu", message)
             self._show_error(summary)
@@ -2598,6 +2674,8 @@ class VoiceTyperApp:
         self._last_latency_ms = None
         self.store.set("model", name)
         self.settings.set_model_status(True, False, self._model_status_detail())
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.set_model_status(name, True, self._model_status_detail())
 
     def _add_dictionary_entry(self, source, target):
         mapping = dict(self.store.get("replacements", {}))
@@ -2613,6 +2691,123 @@ class VoiceTyperApp:
         self.store.set("replacements", mapping)
         self.store.set("dictionary", dictionary)
         self.settings.set_phrases(dictionary, mapping)
+
+    def _add_snippet(self, trigger: str, template: str):
+        snippets = dict(self.store.get("snippets", {}))
+        snippets[trigger.strip()] = template
+        self.store.set("snippets", snippets)
+        self.settings.set_snippets(self.store.get("snippets", {}))
+
+    def _remove_snippet(self, trigger: str):
+        snippets = dict(self.store.get("snippets", {}))
+        snippets.pop(trigger, None)
+        self.store.set("snippets", snippets)
+        self.settings.set_snippets(self.store.get("snippets", {}))
+
+    def _add_sample_snippets(self):
+        snippets = dict(self.store.get("snippets", {}))
+        for trigger, template in SAMPLE_SNIPPETS.items():
+            snippets.setdefault(trigger, template)
+        self.store.set("snippets", snippets)
+        self.settings.set_snippets(self.store.get("snippets", {}))
+        self.settings.set_banner("Dodano przykładowe szablony głosowe (np. „podpis formalny”, „notatka ze spotkania”).", "success")
+
+    def _discover_ai_models(self):
+        provider = str(self.store.get("ai_provider", "groq") or "groq").strip().lower()
+        base_url = str(
+            self.store.get("ai_base_url")
+            or (DEFAULT_OLLAMA_URL if provider == "ollama" else DEFAULT_OPENAI_COMPAT_URL)
+        ).strip()
+        api_key = str(self.store.get("ai_api_key", "") or "").strip()
+        self.settings.set_discovered_ai_models([], f"Szukam modeli na {base_url}…")
+
+        def worker():
+            try:
+                if provider == "ollama":
+                    models = discover_ollama_models(base_url)
+                else:
+                    models = discover_openai_models(base_url, api_key=api_key)
+                if models:
+                    self.signals.ai_models_discovered.emit(
+                        models, f"Wykryto {len(models)} model(i) na {base_url}."
+                    )
+                else:
+                    self.signals.ai_models_discovered.emit(
+                        [],
+                        f"Połączono z {base_url}, ale nie znaleziono zainstalowanych modeli (np. uruchom: ollama pull qwen2.5:7b).",
+                    )
+            except Exception as exc:
+                self.signals.ai_models_discovered.emit([], f"Nie wykryto serwera AI ({exc}).")
+
+        threading.Thread(target=worker, name="VoiceTyper-ai-discover", daemon=True).start()
+
+    def _on_ai_models_discovered(self, models: list[str], status_text: str):
+        self.settings.set_discovered_ai_models(list(models or []), status_text)
+
+    def _open_file_transcribe(self):
+        if self._file_transcribe_dialog is None:
+            self._file_transcribe_dialog = FileTranscribeDialog(
+                lambda: self.engine if self.engine.ready else None,
+                default_language=str(self.store.get("language", "pl")),
+                context_terms_provider=self._speech_context_terms,
+                postprocess_fn=lambda raw: self._format_transcript(raw, fmt="plain", app_category="document"),
+                parent=self.settings if self.settings.isVisible() else None,
+                palette=self._palette,
+            )
+            self._file_transcribe_dialog.finished.connect(self._on_file_transcribe_closed)
+        self._file_transcribe_dialog.apply_theme(self._palette)
+        self._file_transcribe_dialog.show()
+        self._file_transcribe_dialog.raise_()
+        self._file_transcribe_dialog.activateWindow()
+
+    def _on_file_transcribe_closed(self, _result: int = 0):
+        self._file_transcribe_dialog = None
+
+    def _open_onboarding(self):
+        if self._onboarding_dialog is None:
+            self._onboarding_dialog = OnboardingWizardDialog(
+                self.store.data,
+                self._devices(),
+                parent=self.settings if self.settings.isVisible() else None,
+                palette=self._palette,
+            )
+            self._onboarding_dialog.microphone_changed.connect(self._on_onboarding_microphone_changed)
+            self._onboarding_dialog.microphone_test_requested.connect(self._toggle_microphone_test)
+            self._onboarding_dialog.calibrate_mic_requested.connect(self._on_onboarding_calibrate_requested)
+            self._onboarding_dialog.parakeet_requested.connect(self._on_onboarding_parakeet_requested)
+            self._onboarding_dialog.autostart_changed.connect(self._on_onboarding_autostart_changed)
+            self._onboarding_dialog.finished_onboarding.connect(self._on_onboarding_finished)
+            self._onboarding_dialog.finished.connect(self._on_onboarding_closed)
+        self._onboarding_dialog.apply_theme(self._palette)
+        self._onboarding_dialog.show()
+        self._onboarding_dialog.raise_()
+        self._onboarding_dialog.activateWindow()
+
+    def _on_onboarding_microphone_changed(self, device_name):
+        self._set_setting("microphone", device_name)
+        self.settings.load_settings(self.store.data)
+
+    def _on_onboarding_calibrate_requested(self):
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.set_calibration_status("Zachowaj ciszę przez 2 sekundy — mierzę szum tła…", busy=True)
+        self._calibrate_microphone()
+
+    def _on_onboarding_parakeet_requested(self):
+        self._switch_model(PARAKEET_MODEL_ID)
+
+    def _on_onboarding_autostart_changed(self, enabled: bool):
+        self._set_setting("autostart", enabled)
+        self.settings.load_settings(self.store.data)
+
+    def _on_onboarding_finished(self):
+        if not self.store.get("onboarded", False):
+            self.store.set("onboarded", True)
+
+    def _on_onboarding_closed(self, _result: int = 0):
+        self._stop_microphone_test()
+        if not self.store.get("onboarded", False):
+            self.store.set("onboarded", True)
+        self._onboarding_dialog = None
 
     def _delete_history(self, index):
         self.store.delete_history(index)
@@ -3139,6 +3334,12 @@ class VoiceTyperApp:
         if self._benchmark_dialog:
             self._benchmark_dialog.close()
             self._benchmark_dialog = None
+        if self._onboarding_dialog:
+            self._onboarding_dialog.close()
+            self._onboarding_dialog = None
+        if self._file_transcribe_dialog:
+            self._file_transcribe_dialog.close()
+            self._file_transcribe_dialog = None
         self.hotkeys.stop()
         self._tray.hide()
         self.pill.hide()

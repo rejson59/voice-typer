@@ -148,8 +148,8 @@ class AppSignalWiringTests(unittest.TestCase):
             "winId", "reject", "rejected", "finished", "width", "height",
         }
 
-        def class_members(class_name: str) -> set[str]:
-            cls = next(n for n in ui_tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+        def class_members(tree: ast.Module, class_name: str) -> set[str]:
+            cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
             names: set[str] = set()
             for node in cls.body:
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -165,13 +165,18 @@ class AppSignalWiringTests(unittest.TestCase):
                             names.add(target.attr)
             return names
 
-        for attr_name, cls_name in (
-            ("settings", "SettingsWindow"),
-            ("pill", "Pill"),
-            ("_benchmark_dialog", "ModelBenchmarkDialog"),
-            ("_pending_dialog", "PreviewDialog"),
+        onboarding_tree = ast.parse((ROOT / "voicetyper" / "onboarding.py").read_text(encoding="utf-8"))
+        file_transcribe_tree = ast.parse((ROOT / "voicetyper" / "file_transcribe_dialog.py").read_text(encoding="utf-8"))
+
+        for attr_name, source_tree, cls_name in (
+            ("settings", ui_tree, "SettingsWindow"),
+            ("pill", ui_tree, "Pill"),
+            ("_benchmark_dialog", ui_tree, "ModelBenchmarkDialog"),
+            ("_pending_dialog", ui_tree, "PreviewDialog"),
+            ("_onboarding_dialog", onboarding_tree, "OnboardingWizardDialog"),
+            ("_file_transcribe_dialog", file_transcribe_tree, "FileTranscribeDialog"),
         ):
-            members = class_members(cls_name) | qt_common
+            members = class_members(source_tree, cls_name) | qt_common
             used: set[str] = set()
             for tree in (app_tree, main_tree):
                 for node in ast.walk(tree):

@@ -31,10 +31,16 @@ class GitHubPagesSiteTests(unittest.TestCase):
 
     def test_app_js_hydrates_latest_release_from_github_api_with_fallback(self):
         js = (DOCS / "app.js").read_text(encoding="utf-8")
+        html = (DOCS / "index.html").read_text(encoding="utf-8")
         self.assertIn("https://api.github.com/repos/", js)
         self.assertIn("/releases/latest", js)
         self.assertIn("VoiceTyper-Setup.exe", js)
         self.assertIn("SHA256SUMS.txt", js)
+        self.assertIn("lang-toggle", html)
+        self.assertIn('id="nowosci"', html)
+        self.assertIn("changelog-list", html)
+        self.assertIn("applyLanguage", js)
+        self.assertIn("loadRecentReleases", js)
 
     def test_deploy_pages_workflow_targets_docs_directory(self):
         workflow = (ROOT / ".github" / "workflows" / "deploy-pages.yml").read_text(encoding="utf-8")
