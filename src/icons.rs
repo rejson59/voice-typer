@@ -1,5 +1,6 @@
 use egui::{Color32, Pos2, Rect, Rounding, Stroke, Vec2};
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconKind {
     Mic,

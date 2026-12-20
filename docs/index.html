@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VoiceTyper — Lokalne dyktowanie głosem dla Windows 10/11</title>
-  <meta name="description" content="Lekka, darmowa aplikacja Open Source dla Windows 10/11 do dyktowania po polsku i angielsku. Pisanie na żywo słowo po słowie, lokalne modele Parakeet v3 i Faster-Whisper offline w pamięci RAM, bez konta i chmury.">
+  <meta name="description" content="Natywna aplikacja w Rust dla Windows 10/11 do lokalnego dyktowania głosem po polsku i angielsku. Offline Whisper GGML, lokalna Ollama AI, pływający HUD, zasobnik Windows i zero chmury.">
   <meta name="theme-color" content="#111316">
   <link rel="canonical" href="https://rejson59.github.io/voice-typer/">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -13,7 +13,7 @@
   <meta property="og:locale" content="pl_PL">
   <meta property="og:site_name" content="VoiceTyper">
   <meta property="og:title" content="VoiceTyper — Dyktuj po polsku tam, gdzie piszesz">
-  <meta property="og:description" content="Lokalne rozpoznawanie mowy offline dla Windows 10/11 (Parakeet v3 i Faster-Whisper). Pisanie na żywo słowo po słowie w dowolnej aplikacji, zero chmury, licencja MIT.">
+  <meta property="og:description" content="Natywna aplikacja w Rust dla Windows 10/11 do lokalnego dyktowania offline (Whisper GGML + lokalna Ollama AI). Pływający HUD, zasobnik systemowy, zero chmury, licencja MIT.">
   <meta property="og:url" content="https://rejson59.github.io/voice-typer/">
   <meta property="og:image" content="https://rejson59.github.io/voice-typer/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -212,7 +212,7 @@
             </div>
             <div class="pill-status">
               <span class="pill-state" id="demo-pill-state">Słucham na żywo…</span>
-              <span class="pill-engine" id="demo-pill-engine">Parakeet v3 · lokalnie w RAM</span>
+              <span class="pill-engine" id="demo-pill-engine">Whisper GGML · lokalnie w RAM</span>
             </div>
           </div>
         </div>
@@ -273,8 +273,8 @@
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
               </svg>
             </div>
-            <h3>Ultra-szybki Parakeet v3 offline</h3>
-            <p>Na start masz wbudowany model <code>tiny</code>. Jednym kliknięciem w ustawieniach przełączysz się na <strong>NVIDIA Parakeet TDT 0.6B v3 (ONNX INT8)</strong> — 4–10× szybszy od Whispera na CPU i znakomity po polsku.</p>
+            <h3>Natywny Rust i lokalny Whisper GGML offline</h3>
+            <p>Aplikacja zajmuje zaledwie ~6 MB w instalatorze, startuje błyskawicznie bez ciężkich runtime'ów i uruchamia lokalne modele <strong>Whisper GGML</strong> (<code>tiny</code>, <code>base</code>, <code>small</code>, <code>large-v3-turbo-q5</code>) prosto w pamięci RAM.</p>
           </article>
 
           <article class="feature-card">
@@ -321,7 +321,7 @@
               </svg>
             </div>
             <h3>Ergonomia zasobnika i aktualizacje w 2 sekundy</h3>
-            <p>VoiceTyper potrafi automatycznie przyciszać muzykę i YouTube podczas mówienia (Windows Audio Ducking), ma szybkie podmenu 5 ostatnich dyktowań w zasobniku, statystyki zaoszczędzonego czasu oraz hybrydowy aktualizator (błyskawiczne aktualizacje delta + pełny instalator z weryfikacją SHA-256 i auto-rollbackiem).</p>
+            <p>VoiceTyper oferuje niekradnący fokusu pływający HUD ze wskaźnikiem poziomu głosu, dynamiczną ikonę stanu w zasobniku Windows, auto-stop po ciszy (VAD), statystyki zaoszczędzonego czasu, bezpieczny eksport/import kopii konfiguracji JSON oraz weryfikowany aktualizator SHA-256.</p>
             <div class="feature-tags">
               <span>Audio Ducking</span>
               <span>Boczne przyciski myszy</span>
@@ -533,19 +533,19 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
+              <strong>v2.1.0 · Rust</strong>
+              <span>HUD &amp; VAD</span>
+            </div>
+            <h3>Pływający HUD, ikona stanu w trayu i auto-stop VAD</h3>
+            <p>Niekradnąca fokusu pigułka stanu u dołu monitora z poziomem głosu, dynamiczna ikona zasobnika Windows, automatyczne zatrzymywanie po ciszy w trybie Przełącznik oraz bezpieczna kopia konfiguracji JSON.</p>
+          </article>
+          <article class="changelog-card">
+            <div class="changelog-card-head">
               <strong>v2.0.0 · Rust</strong>
               <span>Windows x64</span>
             </div>
             <h3>Przepisanie w 100% na natywny Rust</h3>
-            <p>Błyskawiczny start, niskie zużycie pamięci bez Pythona i WebView2, własny pasek tytułu z Windows Aero Snap, zasobnik systemowy, blokada wielu instancji oraz logi z rotacją w LocalAppData.</p>
-          </article>
-          <article class="changelog-card">
-            <div class="changelog-card-head">
-              <strong>Offline AI &amp; Audio</strong>
-              <span>Zero chmury</span>
-            </div>
-            <h3>Lokalny Whisper GGML, Ollama AI, Snippety i pliki audio</h3>
-            <p>Menedżer lokalnych modeli Whisper, prywatna edycja AI przez Ollamę/LM Studio, głosowe szablony ze zmiennymi oraz dekoder WAV/MP3/FLAC/OGG/M4A (bez FFmpeg) z eksportem TXT/MD/SRT.</p>
+            <p>Instalator ~6 MB, błyskawiczny start bez Pythona i WebView2, własny pasek tytułu z Windows Aero Snap, zasobnik systemowy, blokada wielu instancji, lokalny Whisper GGML, Ollama AI i pliki audio (TXT/MD/SRT).</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
@@ -569,12 +569,12 @@
         <div class="faq-list">
           <details class="faq-item" open>
             <summary>Czy VoiceTyper działa całkowicie bez internetu?</summary>
-            <p>Tak. Instalator <code>VoiceTyper-Setup.exe</code> zawiera lokalny model <code>tiny</code> i działa offline od razu po instalacji. Jeśli chcesz jeszcze wyższej jakości i szybkości na CPU, w ustawieniach pobierzesz jednorazowo model <code>parakeet-v3</code> (~640 MB) lub modele Whisper — po pobraniu one również działają całkowicie offline.</p>
+            <p>Tak. Po jednorazowym pobraniu wybranego modelu <strong>Whisper GGML</strong> (<code>tiny</code> ~75 MB, <code>base</code>, <code>small</code> lub <code>large-v3-turbo-q5</code>) do <code>%LOCALAPPDATA%\VoiceTyper\models</code> całe rozpoznawanie mowy — a także korekta AI przez lokalną Ollamę — działa w 100% offline, bez wysyłania nagrań na zewnętrzne serwery.</p>
           </details>
 
           <details class="faq-item">
-            <summary>Czy muszę mieć zainstalowanego Pythona albo uprawnienia administratora?</summary>
-            <p>Nie. Instalator zawiera samodzielny pakiet uruchomieniowy i instaluje się wyłącznie dla Twojego konta użytkownika w Windows (per-user), tworząc skrót w Menu Start bez prośby o uprawnienia administratora.</p>
+            <summary>Czy muszę mieć zainstalowanego Pythona, WebView2 albo uprawnienia administratora?</summary>
+            <p>Nie. VoiceTyper jest skompilowany do pojedynczego natywnego pliku <code>VoiceTyper.exe</code> w języku Rust (~6 MB w instalatorze) i instaluje się wyłącznie dla Twojego konta użytkownika w Windows (per-user), tworząc skrót w Menu Start bez prośby o uprawnienia administratora.</p>
           </details>
 
           <details class="faq-item">
@@ -584,12 +584,12 @@
 
           <details class="faq-item">
             <summary>Jak działają aktualizacje programu?</summary>
-            <p>Wbudowany aktualizator w ustawieniach sprawdza nowe wersje bezpośrednio z GitHuba. Drobne poprawki kodu instaluje w ~1–2 sekundy jako weryfikowane pakiety delta z automatycznym wycofaniem w razie błędu, a większe wydania pobiera jako kompletny <code>VoiceTyper-Setup.exe</code> ze sprawdzeniem sumy SHA-256 i zachowaniem Twojego <code>config.json</code>.</p>
+            <p>Wbudowany aktualizator w zakładce <em>System</em> sprawdza manifest <code>update-manifest.json</code> lub GitHub Releases, pobiera <code>VoiceTyper-Setup.exe</code> w tle, obowiązkowo weryfikuje kryptograficzną sumę kontrolną SHA-256 i uruchamia instalator dopiero po Twoim potwierdzeniu, zachowując całą konfigurację w <code>%LOCALAPPDATA%\VoiceTyper</code>.</p>
           </details>
 
           <details class="faq-item">
             <summary>Czy potrzebuję płatnego klucza API, żeby korzystać z aplikacji?</summary>
-            <p>Nie — lokalne silniki (<code>parakeet-v3</code>, <code>tiny</code>, <code>base</code>, <code>small</code>, <code>large-v3-turbo</code>) są całkowicie darmowe i działają lokalnie. Własny klucz API (Groq lub Deepgram) jest wyłącznie opcjonalnym dodatkiem dla osób, które chcą używać strumieniowania chmurowego lub głosowej edycji AI pod klawiszem <kbd>F10</kbd>.</p>
+            <p>Nie — lokalne modele Whisper GGML (<code>tiny</code>, <code>base</code>, <code>small</code>, <code>large-v3-turbo-q5</code>) oraz lokalna Ollama dla AI Polish i edycji <kbd>F10</kbd> są całkowicie darmowe i działają lokalnie. Własny klucz API (Groq, Deepgram lub serwer OpenAI-compatible) jest wyłącznie opcjonalnym dodatkiem.</p>
           </details>
         </div>
       </div>

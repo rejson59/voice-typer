@@ -366,7 +366,7 @@
     chat: {
       title: "Komunikator · Aktywne pole tekstowe",
       key: "F9",
-      engine: "Parakeet v3 · lokalnie w RAM",
+      engine: "Whisper GGML · lokalnie w RAM",
       contextHtml: 'Dyktujesz bez odrywania wzroku od rozmowy:',
       caption: "Pisanie na żywo przez Win32 SendInput (<1 ms) ze stabilizacją LocalAgreement — bez ruszania schowka.",
       steps: [
@@ -379,7 +379,7 @@
     email: {
       title: "Outlook · Nowa wiadomość",
       key: "F9",
-      engine: "Parakeet v3 + komendy głosowe",
+      engine: "Whisper GGML + komendy głosowe",
       contextHtml: 'Komenda głosowa <span class="selected-chip">„nowy akapit”</span> automatycznie łamie wiersze:',
       caption: "Prywatny słownik poprawia nazwy projektów, a po zakończeniu schowek pozostaje nienaruszony.",
       steps: [

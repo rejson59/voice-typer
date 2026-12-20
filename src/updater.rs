@@ -26,7 +26,7 @@ pub struct UpdateManifest {
 
 #[derive(Debug, Clone)]
 pub enum UpdateCheckOutcome {
-    UpToDate { current: String, latest: String },
+    UpToDate { latest: String },
     UpdateAvailable(UpdateManifest),
 }
 
@@ -122,7 +122,6 @@ pub fn check_for_updates(source_url: &str, current_version: &str) -> Result<Upda
         Ok(UpdateCheckOutcome::UpdateAvailable(manifest))
     } else {
         Ok(UpdateCheckOutcome::UpToDate {
-            current: current_version.to_string(),
             latest: manifest.version,
         })
     }

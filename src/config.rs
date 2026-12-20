@@ -90,6 +90,26 @@ pub struct UsageStats {
     pub last_latency_ms: Option<u64>,
 }
 
+impl UsageStats {
+    /// Conservative time-saved estimate comparing dictation (~130 WPM) vs typing (~40 WPM).
+    pub fn estimated_saved_minutes(&self) -> f64 {
+        let w = self.total_words as f64;
+        (w / 40.0 - w / 130.0).max(0.0)
+    }
+
+    pub fn format_saved_time(&self) -> String {
+        let mins = self.estimated_saved_minutes();
+        if mins < 1.0 {
+            format!("{} s", (mins * 60.0).round() as u64)
+        } else if mins < 60.0 {
+            format!("{:.1} min", mins)
+        } else {
+            let total_m = mins.round() as u64;
+            format!("{} h {} min", total_m / 60, total_m % 60)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -153,6 +173,7 @@ pub struct AppConfig {
 
     // Appearance, Tray & System
     pub theme: ThemeMode,
+    pub show_hud: bool,
     pub close_to_tray: bool,
     pub minimize_to_tray: bool,
     pub start_minimized: bool,
@@ -210,6 +231,7 @@ impl Default for AppConfig {
             history: Vec::new(),
             history_protected: String::new(),
             theme: ThemeMode::System,
+            show_hud: true,
             close_to_tray: true,
             minimize_to_tray: false,
             start_minimized: false,
@@ -439,6 +461,52 @@ impl ConfigStore {
         self.data.onboarded = true;
         self.save()
     }
+
+    /// Export a clean portable JSON backup (strips API keys and local window geometry so
+    /// backups can be safely shared or moved across Windows machines).
+    pub fn export_backup_json(&self) -> Result<String, String> {
+        let mut portable = self.data.clone();
+        portable.groq_api_key.clear();
+        portable.deepgram_api_key.clear();
+        portable.ai_api_key.clear();
+        portable.groq_api_key_protected.clear();
+        portable.deepgram_api_key_protected.clear();
+        portable.ai_api_key_protected.clear();
+        portable.history.clear();
+        portable.history_protected.clear();
+        portable.window_geometry = None;
+        serde_json::to_string_pretty(&portable)
+            .map_err(|e| format!("Błąd eksportu kopii zapasowej: {e}"))
+    }
+
+    /// Import a portable JSON backup while preserving local secrets, history, and window geometry.
+    pub fn import_backup_json(&mut self, raw: &str) -> Result<(usize, usize), String> {
+        let mut parsed: AppConfig =
+            serde_json::from_str(raw).map_err(|e| format!("Nieprawidłowy plik kopii JSON: {e}"))?;
+        parsed.sanitize();
+
+        let keep_groq = self.data.groq_api_key.clone();
+        let keep_dg = self.data.deepgram_api_key.clone();
+        let keep_ai = self.data.ai_api_key.clone();
+        let keep_history = self.data.history.clone();
+        let keep_stats = self.data.stats.clone();
+        let keep_geom = self.data.window_geometry;
+
+        let dict_count = parsed.replacements.len();
+        let snip_count = parsed.snippets.len();
+
+        self.data = parsed;
+        self.data.groq_api_key = keep_groq;
+        self.data.deepgram_api_key = keep_dg;
+        self.data.ai_api_key = keep_ai;
+        self.data.history = keep_history;
+        self.data.stats = keep_stats;
+        self.data.window_geometry = keep_geom;
+        self.data.onboarded = true;
+        self.data.sanitize();
+        self.save()?;
+        Ok((dict_count, snip_count))
+    }
 }
 
 pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -550,5 +618,44 @@ mod tests {
         assert_eq!(cfg.ai_base_url, DEFAULT_OLLAMA_URL);
         assert!(cfg.update_source_url.starts_with("https://"));
         assert!(cfg.window_geometry.is_none());
+    }
+
+    #[test]
+    fn backup_export_strips_secrets_and_import_preserves_them() {
+        let path = temp_config_path("backup");
+        let mut store = ConfigStore::load_from(path.clone());
+        store.data.groq_api_key = "gsk_super_secret_key".to_string();
+        store.data.replacements.insert("kuber".to_string(), "Kubernetes".to_string());
+        store.data.snippets.insert("podpis".to_string(), "Pozdrawiam".to_string());
+        store.data.auto_stop_silence = true;
+        store.data.auto_stop_seconds = 2.2;
+
+        let json = store.export_backup_json().expect("export");
+        assert!(!json.contains("gsk_super_secret_key"));
+        assert!(json.contains("Kubernetes"));
+
+        let path2 = temp_config_path("backup_dest");
+        let mut dest = ConfigStore::load_from(path2.clone());
+        dest.data.groq_api_key = "gsk_local_only_key".to_string();
+        let (d, s) = dest.import_backup_json(&json).expect("import");
+        assert_eq!((d, s), (1, 1));
+        assert_eq!(dest.data.groq_api_key, "gsk_local_only_key");
+        assert_eq!(dest.data.replacements.get("kuber").map(String::as_str), Some("Kubernetes"));
+        assert!(dest.data.auto_stop_silence);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+        let _ = fs::remove_dir_all(path2.parent().unwrap());
+    }
+
+    #[test]
+    fn saved_time_stats_estimate_positively() {
+        let stats = UsageStats {
+            total_dictations: 10,
+            total_words: 400,
+            total_chars: 2400,
+            last_latency_ms: Some(180),
+        };
+        assert!(stats.estimated_saved_minutes() > 6.0);
+        assert!(stats.format_saved_time().contains("min"));
     }
 }

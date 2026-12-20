@@ -1,12 +1,13 @@
 use crate::config::{DictationMode, FormatMode};
 use crate::controller::{AppController, RecordingState};
+use crate::hud;
 use crate::stt;
 use crate::theme::Palette;
 use crate::ui::widgets::{
     card_frame, card_title, level_meter, primary_button, secondary_button, section_heading,
-    setting_row, subtle_divider,
+    setting_row, subtle_divider, toggle_switch,
 };
-use egui::{RichText, TextEdit, Ui};
+use egui::{RichText, Slider, TextEdit, Ui};
 
 pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mut String) {
     section_heading(
@@ -21,10 +22,22 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mu
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             let (status_label, status_color) = match ctrl.state {
-                RecordingState::Idle => ("Gotowy do dyktowania", p.success),
-                RecordingState::Listening => ("Nagrywanie głosu…", p.accent),
-                RecordingState::ListeningAiEdit => ("Nagrywanie polecenia edycji AI…", p.warning),
-                RecordingState::Transcribing => ("Rozpoznawanie mowy…", p.accent),
+                RecordingState::Idle => ("Gotowy do dyktowania".to_string(), p.success),
+                RecordingState::Listening => (
+                    format!(
+                        "Nagrywanie głosu…  {}",
+                        hud::format_elapsed_mmss(ctrl.recording_elapsed_secs())
+                    ),
+                    p.danger,
+                ),
+                RecordingState::ListeningAiEdit => (
+                    format!(
+                        "Nagrywanie edycji AI…  {}",
+                        hud::format_elapsed_mmss(ctrl.recording_elapsed_secs())
+                    ),
+                    p.accent,
+                ),
+                RecordingState::Transcribing => ("Rozpoznawanie mowy…".to_string(), p.accent),
             };
 
             let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
@@ -118,6 +131,31 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mu
                 }
             },
         );
+
+        if ctrl.store.data.mode == DictationMode::Toggle {
+            subtle_divider(ui, p);
+            setting_row(
+                ui,
+                p,
+                "Auto-stop po ciszy (VAD)",
+                "W trybie Przełącznik automatycznie kończy nagrywanie po przerwie w mowie.",
+                |ui| {
+                    if ctrl.store.data.auto_stop_silence {
+                        let resp = ui.add(
+                            Slider::new(&mut ctrl.store.data.auto_stop_seconds, 1.0..=4.0)
+                                .step_by(0.2)
+                                .suffix(" s"),
+                        );
+                        if resp.changed() {
+                            changed = true;
+                        }
+                    }
+                    if toggle_switch(ui, p, &mut ctrl.store.data.auto_stop_silence).changed() {
+                        changed = true;
+                    }
+                },
+            );
+        }
 
         subtle_divider(ui, p);
 
@@ -242,9 +280,10 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mu
             card_title(ui, p, "Statystyki lokalne");
             let s = &ctrl.store.data.stats;
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 stat_chip(ui, p, "Dyktowania", &s.total_dictations.to_string());
                 stat_chip(ui, p, "Słowa", &s.total_words.to_string());
+                stat_chip(ui, p, "Zaoszczędzono", &s.format_saved_time());
                 stat_chip(
                     ui,
                     p,
@@ -277,7 +316,7 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mu
 fn stat_chip(ui: &mut Ui, p: Palette, label: &str, value: &str) {
     egui::Frame::none()
         .fill(p.bg_surface_elevated)
-        .stroke(egui::Stroke::new(1.0, p.border))
+        .stroke(egui::Stroke::new(1.0_f32, p.border))
         .rounding(egui::Rounding::same(8.0))
         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {

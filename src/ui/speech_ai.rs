@@ -141,8 +141,7 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
 
             egui::Frame::none()
                 .fill(if is_active { p.accent_soft } else { p.bg_surface_elevated })
-                .stroke(egui::Stroke::new(
-                    1.0,
+                .stroke(egui::Stroke::new(1.0_f32,
                     if is_active { p.accent } else { p.border },
                 ))
                 .rounding(egui::Rounding::same(8.0))

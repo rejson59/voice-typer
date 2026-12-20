@@ -66,6 +66,20 @@ pub fn show(
         setting_row(
             ui,
             p,
+            "Pływający pasek stanu podczas dyktowania (HUD)",
+            "Dyskretna pigułka u dołu monitora pokazująca nagrywanie i poziom głosu bez kradzenia fokusu.",
+            |ui| {
+                if toggle_switch(ui, p, &mut ctrl.store.data.show_hud).changed() {
+                    changed = true;
+                }
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
             "Zamykanie okna zwija do zasobnika",
             "Przycisk X ukrywa okno w tle; pełne wyjście jest dostępne z menu zasobnika.",
             |ui| {
@@ -271,7 +285,7 @@ pub fn show(
             UpdateState::Available(manifest) => {
                 egui::Frame::none()
                     .fill(p.accent_soft)
-                    .stroke(egui::Stroke::new(1.0, p.accent))
+                    .stroke(egui::Stroke::new(1.0_f32, p.accent))
                     .rounding(egui::Rounding::same(8.0))
                     .inner_margin(egui::Margin::same(12.0))
                     .show(ui, |ui| {
@@ -397,6 +411,52 @@ pub fn show(
                 st.show_log_preview = !st.show_log_preview;
                 if st.show_log_preview {
                     st.cached_logs = logging::read_recent_log_lines(40);
+                }
+            }
+            if secondary_button(ui, p, "Eksportuj kopię (.json)").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("voicetyper-backup.json")
+                    .add_filter("Kopia konfiguracji JSON", &["json"])
+                    .save_file()
+                {
+                    match ctrl
+                        .store
+                        .export_backup_json()
+                        .and_then(|json| std::fs::write(&path, json).map_err(|e| e.to_string()))
+                    {
+                        Ok(()) => ctrl.set_banner(
+                            format!("Zapisano bezpieczną kopię bez kluczy API: {}", path.display()),
+                            BannerKind::Success,
+                        ),
+                        Err(err) => ctrl.set_banner(err, BannerKind::Error),
+                    }
+                }
+            }
+            if secondary_button(ui, p, "Importuj kopię (.json)").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Kopia konfiguracji JSON", &["json"])
+                    .pick_file()
+                {
+                    match std::fs::read_to_string(&path)
+                        .map_err(|e| format!("Błąd odczytu pliku: {e}"))
+                        .and_then(|raw| ctrl.store.import_backup_json(&raw))
+                    {
+                        Ok((dict_n, snip_n)) => {
+                            *theme_changed = true;
+                            ctrl.hotkeys.set_hotkeys(
+                                &ctrl.store.data.hotkey,
+                                &ctrl.store.data.ai_edit_hotkey,
+                            );
+                            win_integration::set_close_to_tray_flag(ctrl.store.data.close_to_tray);
+                            ctrl.set_banner(
+                                format!(
+                                    "Zaimportowano konfigurację (słownik: {dict_n}, szablony: {snip_n})."
+                                ),
+                                BannerKind::Success,
+                            );
+                        }
+                        Err(err) => ctrl.set_banner(err, BannerKind::Error),
+                    }
                 }
             }
             if secondary_button(ui, p, "Uruchom kreator startowy").clicked() {

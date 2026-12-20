@@ -51,7 +51,7 @@ jobs:
           }
           Write-Host "Metadata & docs syntax verified (v$($meta.version))"
 
-      - name: Run Rust unit & integration tests
+      - name: Run Rust unit & integration tests (zero warnings enforced)
         shell: pwsh
         run: |
           $output = & cargo test --no-fail-fast 2>&1
@@ -64,6 +64,11 @@ jobs:
               Write-Host "::error::$msg"
             }
             exit $code
+          }
+          $warnMatches = ($output | Select-String -Pattern "^warning:" -Context 0,2 | Select-Object -First 30)
+          foreach ($w in $warnMatches) {
+            $wmsg = (@($w.Line) + $w.Context.PostContext) -join " | "
+            Write-Host "::warning::$wmsg"
           }
 
       - name: Build optimized Release .exe, verify PE/icon/mutex & create Inno Setup installer
@@ -150,9 +155,10 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
-          - Błyskawiczny start, niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).
+          - Błyskawiczny start (~6 MB instalator), niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).
+          - Niekradnący fokusu pływający pasek stanu podczas dyktowania (HUD), dynamiczna ikona stanu w zasobniku Windows i automatyczne zatrzymywanie po ciszy (VAD).
           - Minimalistyczny interfejs (Ciemny / Jasny / Systemowy Windows) bez białego rozbłysku przy starcie + własny pasek tytułu z natywnym Aero Snap.
-          - Zasobnik systemowy Windows (tray), blokada wielu instancji (single instance mutex), atomowy zapis konfiguracji i rotowane logi w `%LOCALAPPDATA%\VoiceTyper`.
+          - Blokada wielu instancji (single instance mutex), atomowy zapis konfiguracji, bezpieczny eksport/import kopii JSON i rotowane logi w `%LOCALAPPDATA%\VoiceTyper`.
           - Lokalny offline Whisper GGML, lokalna Ollama / OpenAI-compatible / Groq AI Polish & edycja `F10`, głosowe snippety ze zmiennymi, offline transkrypcja plików audio (WAV/MP3/FLAC/OGG/M4A → TXT/MD/SRT).
           - Wbudowany aktualizator z obowiązkową weryfikacją integralności SHA-256.
           "@

@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![deny(warnings)]
 
 mod ai_polish;
 mod audio;
@@ -6,6 +7,7 @@ mod clipboard;
 mod config;
 mod controller;
 mod hotkeys;
+mod hud;
 mod icons;
 mod logging;
 mod media_transcribe;
@@ -56,6 +58,10 @@ fn run_smoke_test(args: &[String]) -> ExitCode {
     };
     if icon.width != 256 || icon.height != 256 {
         logging::log_error("smoke_test", "Unexpected embedded icon dimensions");
+        return ExitCode::from(4);
+    }
+    if product::EMBEDDED_ICON_ICO.len() < 22 || product::EMBEDDED_ICON_ICO[2] != 1 {
+        logging::log_error("smoke_test", "Embedded ICO resource header invalid");
         return ExitCode::from(4);
     }
 

@@ -279,7 +279,7 @@ impl VoiceTyperApp {
                 let panel_rect = ui.max_rect();
                 ui.painter().line_segment(
                     [panel_rect.left_bottom(), panel_rect.right_bottom()],
-                    Stroke::new(1.0, p.border),
+                    Stroke::new(1.0_f32, p.border),
                 );
 
                 ui.horizontal_centered(|ui| {
@@ -396,7 +396,7 @@ impl VoiceTyperApp {
                 let r = ui.max_rect();
                 ui.painter().line_segment(
                     [r.right_top(), r.right_bottom()],
-                    Stroke::new(1.0, p.border),
+                    Stroke::new(1.0_f32, p.border),
                 );
 
                 for &(page, icon, label, shortcut) in NAV_ITEMS {
@@ -451,7 +451,7 @@ impl VoiceTyperApp {
             .frame(
                 Frame::none()
                     .fill(p.bg_surface)
-                    .stroke(Stroke::new(1.0, p.border_strong))
+                    .stroke(Stroke::new(1.0_f32, p.border_strong))
                     .rounding(Rounding::same(12.0))
                     .inner_margin(Margin::same(22.0)),
             )
@@ -553,10 +553,11 @@ impl eframe::App for VoiceTyperApp {
             self.persist_window_geometry(ctx);
         }
 
-        // 5. Drain background events, tray commands, global hotkeys, and in-app shortcuts
+        // 5. Drain background events, tray commands, global hotkeys, VAD auto-stop & floating HUD
         self.handle_tray_actions(ctx);
         self.handle_hotkey_events();
         self.ctrl.poll_worker_events();
+        self.ctrl.tick_runtime(self.palette.is_dark);
         self.handle_keyboard_shortcuts(ctx);
 
         // 6. Render custom title bar, sidebar, and main content
@@ -584,7 +585,7 @@ impl eframe::App for VoiceTyperApp {
                     };
                     Frame::none()
                         .fill(p.bg_surface)
-                        .stroke(Stroke::new(1.0, accent))
+                        .stroke(Stroke::new(1.0_f32, accent))
                         .rounding(Rounding::same(8.0))
                         .inner_margin(Margin::symmetric(14.0, 10.0))
                         .show(ui, |ui| {
@@ -648,6 +649,7 @@ impl eframe::App for VoiceTyperApp {
 
         // Efficient adaptive repaint rate: smooth 30 fps while recording/downloading/testing mic, ultra-idle 250 ms otherwise.
         let needs_fast_repaint = self.ctrl.state != RecordingState::Idle
+            || self.ctrl.hud_confirm_until.is_some()
             || self.ctrl.mic_test_capture.is_some()
             || self.ctrl.calibrating_mic
             || self.ctrl.downloading_model_id.is_some()

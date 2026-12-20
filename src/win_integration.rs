@@ -14,6 +14,82 @@ pub enum TrayAction {
     Quit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayIconState {
+    Idle,
+    Recording,
+    Processing,
+}
+
+/// Downsample an RGBA source icon to 32x32 BGRA and paint a crisp circular status dot
+/// with a subtle dark halo in the bottom-right corner for Windows tray state feedback.
+pub fn build_tray_badge_bgra32(src_rgba: &[u8], src_w: u32, src_h: u32, dot_rgba: [u8; 4]) -> Vec<u8> {
+    const SIZE: usize = 32;
+    let mut bgra = vec![0u8; SIZE * SIZE * 4];
+    if src_w == 0 || src_h == 0 || src_rgba.len() < (src_w as usize * src_h as usize * 4) {
+        return bgra;
+    }
+
+    for y in 0..SIZE {
+        let y0 = (y as u32 * src_h) / SIZE as u32;
+        let y1 = (((y + 1) as u32 * src_h) / SIZE as u32).max(y0 + 1).min(src_h);
+        for x in 0..SIZE {
+            let x0 = (x as u32 * src_w) / SIZE as u32;
+            let x1 = (((x + 1) as u32 * src_w) / SIZE as u32).max(x0 + 1).min(src_w);
+            let mut r_sum = 0u32;
+            let mut g_sum = 0u32;
+            let mut b_sum = 0u32;
+            let mut a_sum = 0u32;
+            let mut cnt = 0u32;
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let i = ((sy * src_w + sx) * 4) as usize;
+                    r_sum += src_rgba[i] as u32;
+                    g_sum += src_rgba[i + 1] as u32;
+                    b_sum += src_rgba[i + 2] as u32;
+                    a_sum += src_rgba[i + 3] as u32;
+                    cnt += 1;
+                }
+            }
+            let out = (y * SIZE + x) * 4;
+            let div = cnt.max(1);
+            bgra[out] = (b_sum / div) as u8;
+            bgra[out + 1] = (g_sum / div) as u8;
+            bgra[out + 2] = (r_sum / div) as u8;
+            bgra[out + 3] = (a_sum / div) as u8;
+        }
+    }
+
+    // Paint crisp bottom-right status badge with a subtle dark border for contrast on light/dark taskbars.
+    let cx = 24.5_f32;
+    let cy = 24.5_f32;
+    let inner_r = 5.2_f32;
+    let outer_r = 6.8_f32;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= outer_r {
+                let out = (y * SIZE + x) * 4;
+                if dist <= inner_r {
+                    bgra[out] = dot_rgba[2];
+                    bgra[out + 1] = dot_rgba[1];
+                    bgra[out + 2] = dot_rgba[0];
+                    bgra[out + 3] = dot_rgba[3];
+                } else {
+                    bgra[out] = 22;
+                    bgra[out + 1] = 19;
+                    bgra[out + 2] = 17;
+                    bgra[out + 3] = 245;
+                }
+            }
+        }
+    }
+
+    bgra
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct MonitorWorkArea {
     pub left: f32,
@@ -101,7 +177,8 @@ mod win {
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateSolidBrush, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
+        CreateBitmap, CreateDIBSection, CreateSolidBrush, DeleteObject, EnumDisplayMonitors,
+        GetMonitorInfoW, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HMONITOR,
         MONITORINFO,
     };
     use windows_sys::Win32::Security::Cryptography::{
@@ -122,19 +199,20 @@ mod win {
         NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW,
-        GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsZoomed, LoadImageW, PostMessageW, PostQuitMessage,
-        RegisterClassExW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
-        GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT,
-        HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_BROADCAST, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED,
-        MF_SEPARATOR, MF_STRING, SM_CXFRAME, SM_CYFRAME, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN,
-        TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
-        WM_LBUTTONUP, WM_NCCALCSIZE, WM_NCHITTEST, WM_RBUTTONUP, WM_SETICON, WNDCLASSEXW,
-        WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_THICKFRAME,
+        AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+        DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
+        GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsZoomed, LoadImageW, PostMessageW,
+        PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SendMessageW,
+        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
+        TranslateMessage, GWL_STYLE, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+        HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_BROADCAST, ICONINFO,
+        IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_SEPARATOR, MF_STRING, SM_CXFRAME, SM_CYFRAME,
+        SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE,
+        SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
+        WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCCALCSIZE, WM_NCHITTEST,
+        WM_RBUTTONUP, WM_SETICON, WNDCLASSEXW, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        WS_THICKFRAME,
     };
 
     const SUBCLASS_ID: usize = 0x5654_0001;
@@ -465,8 +543,57 @@ mod win {
         DefSubclassProc(hwnd, msg, wparam, lparam)
     }
 
+    unsafe fn create_status_hicon(dot_rgba: [u8; 4]) -> HICON {
+        let Some(icon) = product::load_embedded_icon_data() else {
+            return ptr::null_mut();
+        };
+        let bgra = build_tray_badge_bgra32(&icon.rgba, icon.width, icon.height, dot_rgba);
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = 32;
+        bmi.bmiHeader.biHeight = -32; // top-down DIB
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        let mut bits: *mut std::ffi::c_void = ptr::null_mut();
+        let hbm_color = CreateDIBSection(
+            ptr::null_mut(),
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits,
+            ptr::null_mut(),
+            0,
+        );
+        if hbm_color.is_null() || bits.is_null() {
+            if !hbm_color.is_null() {
+                DeleteObject(hbm_color);
+            }
+            return ptr::null_mut();
+        }
+        ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
+
+        let hbm_mask = CreateBitmap(32, 32, 1, 1, ptr::null());
+        let ii = ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: hbm_mask,
+            hbmColor: hbm_color,
+        };
+        let hicon = CreateIconIndirect(&ii);
+        if !hbm_mask.is_null() {
+            DeleteObject(hbm_mask);
+        }
+        DeleteObject(hbm_color);
+        hicon
+    }
+
     pub struct TrayHandle {
         hwnd: AtomicIsize,
+        icon_idle: AtomicIsize,
+        icon_recording: AtomicIsize,
+        icon_processing: AtomicIsize,
         thread: Option<std::thread::JoinHandle<()>>,
     }
 
@@ -477,7 +604,12 @@ mod win {
                 *guard = Some(sender);
             }
             let hwnd_shared = std::sync::Arc::new(AtomicIsize::new(0));
+            let idle_shared = std::sync::Arc::new(AtomicIsize::new(0));
             let hwnd_bg = hwnd_shared.clone();
+            let idle_bg = idle_shared.clone();
+
+            let icon_rec = unsafe { create_status_hicon([228, 82, 82, 255]) } as isize;
+            let icon_proc = unsafe { create_status_hicon([79, 134, 232, 255]) } as isize;
 
             let handle = std::thread::Builder::new()
                 .name("voicetyper-tray".to_string())
@@ -519,6 +651,7 @@ mod win {
                         0,
                         LR_DEFAULTSIZE | LR_SHARED,
                     );
+                    idle_bg.store(hicon as isize, Ordering::SeqCst);
                     let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
                     nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
                     nid.hWnd = hwnd;
@@ -554,6 +687,9 @@ mod win {
                 if raw != 0 {
                     return Self {
                         hwnd: AtomicIsize::new(raw),
+                        icon_idle: AtomicIsize::new(idle_shared.load(Ordering::SeqCst)),
+                        icon_recording: AtomicIsize::new(icon_rec),
+                        icon_processing: AtomicIsize::new(icon_proc),
                         thread: handle,
                     };
                 }
@@ -561,22 +697,39 @@ mod win {
             }
             Self {
                 hwnd: AtomicIsize::new(hwnd_shared.load(Ordering::SeqCst)),
+                icon_idle: AtomicIsize::new(idle_shared.load(Ordering::SeqCst)),
+                icon_recording: AtomicIsize::new(icon_rec),
+                icon_processing: AtomicIsize::new(icon_proc),
                 thread: handle,
             }
         }
 
-        pub fn set_tooltip(&self, text: &str) {
+        pub fn set_state(&self, state: TrayIconState, tooltip: &str) {
             let raw = self.hwnd.load(Ordering::SeqCst);
             if raw == 0 {
                 return;
             }
+            let desired_icon = match state {
+                TrayIconState::Idle => self.icon_idle.load(Ordering::SeqCst),
+                TrayIconState::Recording => {
+                    let rec = self.icon_recording.load(Ordering::SeqCst);
+                    if rec != 0 { rec } else { self.icon_idle.load(Ordering::SeqCst) }
+                }
+                TrayIconState::Processing => {
+                    let proc = self.icon_processing.load(Ordering::SeqCst);
+                    if proc != 0 { proc } else { self.icon_idle.load(Ordering::SeqCst) }
+                }
+            };
             unsafe {
                 let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
                 nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
                 nid.hWnd = raw as HWND;
                 nid.uID = TRAY_UID;
-                nid.uFlags = NIF_TIP;
-                let wide = to_wide(text);
+                nid.uFlags = if desired_icon != 0 { NIF_TIP | NIF_ICON } else { NIF_TIP };
+                if desired_icon != 0 {
+                    nid.hIcon = desired_icon as HICON;
+                }
+                let wide = to_wide(tooltip);
                 let max_len = nid.szTip.len().saturating_sub(1);
                 for (dst, src) in nid.szTip.iter_mut().take(max_len).zip(wide.iter()) {
                     *dst = *src;
@@ -596,6 +749,18 @@ mod win {
             }
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
+            }
+            let rec = self.icon_recording.swap(0, Ordering::SeqCst);
+            if rec != 0 {
+                unsafe {
+                    let _ = DestroyIcon(rec as HICON);
+                }
+            }
+            let proc = self.icon_processing.swap(0, Ordering::SeqCst);
+            if proc != 0 {
+                unsafe {
+                    let _ = DestroyIcon(proc as HICON);
+                }
             }
         }
     }
@@ -966,7 +1131,7 @@ mod win {
     pub struct TrayHandle;
     impl TrayHandle {
         pub fn start(_sender: Sender<TrayAction>) -> Self { Self }
-        pub fn set_tooltip(&self, _text: &str) {}
+        pub fn set_state(&self, _state: TrayIconState, _tooltip: &str) {}
     }
 
     pub fn system_prefers_dark_mode() -> bool { true }
@@ -1047,5 +1212,15 @@ mod tests {
         assert!(!protected.contains(secret));
         let restored = dpapi_unprotect_string(&protected).expect("unprotect");
         assert_eq!(restored, secret);
+    }
+
+    #[test]
+    fn tray_badge_icon_paints_status_dot() {
+        let src = vec![40u8; 64 * 64 * 4];
+        let bgra = build_tray_badge_bgra32(&src, 64, 64, [228, 82, 82, 255]);
+        assert_eq!(bgra.len(), 32 * 32 * 4);
+        // Bottom-right badge center (24, 24) should contain red dot (BGRA order: B=82, G=82, R=228, A=255)
+        let idx = (24 * 32 + 24) * 4;
+        assert_eq!(&bgra[idx..idx + 4], &[82, 82, 228, 255]);
     }
 }
