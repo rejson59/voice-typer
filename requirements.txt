@@ -1,9 +1,0 @@
-# VoiceTyper — Windows 10/11, Python 3.10–3.12, CPU-only (optional CUDA auto-detect)
-PySide6>=6.7,<7
-faster-whisper>=1.1.0,<2
-onnx-asr[cpu,hub]>=0.9,<1
-sounddevice>=0.4.7,<1
-numpy>=1.26,<2
-pynput>=1.7.7,<2
-pywin32>=306; platform_system == "Windows"
-uiautomation>=2.0.29,<3; platform_system == "Windows"

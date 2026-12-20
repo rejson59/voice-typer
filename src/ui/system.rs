@@ -1,0 +1,452 @@
+use crate::config::ThemeMode;
+use crate::controller::{AppController, BannerKind, UpdateState};
+use crate::hotkeys::supported_hotkey_names;
+use crate::logging;
+use crate::product;
+use crate::theme::Palette;
+use crate::ui::widgets::{
+    card_frame, card_title, danger_button, primary_button, secondary_button, section_heading,
+    setting_row, subtle_divider, toggle_switch,
+};
+use crate::win_integration;
+use egui::{ProgressBar, RichText, TextEdit, Ui};
+
+#[derive(Default)]
+pub struct SystemUiState {
+    pub show_log_preview: bool,
+    pub cached_logs: Vec<String>,
+    pub confirm_reset: bool,
+}
+
+pub fn show(
+    ui: &mut Ui,
+    ctrl: &mut AppController,
+    p: Palette,
+    st: &mut SystemUiState,
+    open_onboarding: &mut bool,
+    theme_changed: &mut bool,
+) {
+    section_heading(
+        ui,
+        p,
+        "System, zasobnik i aktualizacje",
+        "Wygląd, działanie w tle Windows, globalne skróty, weryfikowane aktualizacje SHA-256 i logi diagnostyczne.",
+    );
+
+    let mut changed = false;
+
+    // 1. Appearance & Tray
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_title(ui, p, "Wygląd i zasobnik systemowy Windows");
+
+        setting_row(
+            ui,
+            p,
+            "Motyw kolorystyczny",
+            "Natychmiastowa zmiana dla całego okna i paska tytułu bez restartu.",
+            |ui| {
+                for (mode, label) in [
+                    (ThemeMode::Light, "Jasny"),
+                    (ThemeMode::Dark, "Ciemny"),
+                    (ThemeMode::System, "Systemowy Windows"),
+                ] {
+                    let sel = ctrl.store.data.theme == mode;
+                    if ui.selectable_label(sel, label).clicked() && !sel {
+                        ctrl.store.data.theme = mode;
+                        changed = true;
+                        *theme_changed = true;
+                    }
+                }
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
+            "Zamykanie okna zwija do zasobnika",
+            "Przycisk X ukrywa okno w tle; pełne wyjście jest dostępne z menu zasobnika.",
+            |ui| {
+                if toggle_switch(ui, p, &mut ctrl.store.data.close_to_tray).changed() {
+                    win_integration::set_close_to_tray_flag(ctrl.store.data.close_to_tray);
+                    changed = true;
+                }
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
+            "Minimalizacja zwija do zasobnika",
+            "Ukrywa przycisk aplikacji z paska zadań po zminimalizowaniu.",
+            |ui| {
+                if toggle_switch(ui, p, &mut ctrl.store.data.minimize_to_tray).changed() {
+                    changed = true;
+                }
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
+            "Uruchamiaj zminimalizowany w tle",
+            "Idealne przy automatycznym starcie z systemem Windows.",
+            |ui| {
+                if toggle_switch(ui, p, &mut ctrl.store.data.start_minimized).changed() {
+                    changed = true;
+                }
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
+            "Uruchamiaj razem z Windows",
+            "Rejestruje cichy wpis w HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run.",
+            |ui| {
+                if toggle_switch(ui, p, &mut ctrl.store.data.autostart).changed() {
+                    match win_integration::set_autostart(ctrl.store.data.autostart) {
+                        Ok(()) => changed = true,
+                        Err(err) => {
+                            ctrl.store.data.autostart = !ctrl.store.data.autostart;
+                            ctrl.set_banner(err, BannerKind::Error);
+                        }
+                    }
+                }
+            },
+        );
+    });
+
+    ui.add_space(14.0);
+
+    // 2. Global Hotkeys
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_title(ui, p, "Globalne skróty klawiszowe");
+
+        setting_row(
+            ui,
+            p,
+            "Klawisz dyktowania",
+            "Działa globalnie w dowolnym oknie Windows.",
+            |ui| {
+                egui::ComboBox::from_id_salt("dictate_hotkey_combo")
+                    .selected_text(ctrl.store.data.hotkey.to_uppercase())
+                    .width(130.0)
+                    .show_ui(ui, |ui| {
+                        for k in supported_hotkey_names() {
+                            let sel = ctrl.store.data.hotkey.eq_ignore_ascii_case(k);
+                            if ui.selectable_label(sel, k.to_uppercase()).clicked() && !sel {
+                                ctrl.store.data.hotkey = (*k).to_string();
+                                ctrl.hotkeys
+                                    .set_hotkeys(&ctrl.store.data.hotkey, &ctrl.store.data.ai_edit_hotkey);
+                                changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
+            "Klawisz edycji AI zaznaczenia",
+            "Zaznacz tekst, przytrzymaj klawisz i powiedz polecenie zmiany.",
+            |ui| {
+                egui::ComboBox::from_id_salt("ai_edit_hotkey_combo")
+                    .selected_text(ctrl.store.data.ai_edit_hotkey.to_uppercase())
+                    .width(130.0)
+                    .show_ui(ui, |ui| {
+                        for k in supported_hotkey_names() {
+                            let sel = ctrl.store.data.ai_edit_hotkey.eq_ignore_ascii_case(k);
+                            if ui.selectable_label(sel, k.to_uppercase()).clicked() && !sel {
+                                ctrl.store.data.ai_edit_hotkey = (*k).to_string();
+                                ctrl.hotkeys
+                                    .set_hotkeys(&ctrl.store.data.hotkey, &ctrl.store.data.ai_edit_hotkey);
+                                changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+    });
+
+    ui.add_space(14.0);
+
+    // 3. Updates (Manifest JSON / GitHub Releases + SHA-256 verification)
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            card_title(
+                ui,
+                p,
+                &format!("Aktualizacje (wersja {})", product::PRODUCT_VERSION),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let busy = matches!(
+                    ctrl.update_state,
+                    UpdateState::Checking | UpdateState::Downloading { .. }
+                );
+                if ui
+                    .add_enabled_ui(!busy, |ui| primary_button(ui, p, "Sprawdź aktualizacje"))
+                    .inner
+                    .clicked()
+                {
+                    ctrl.start_update_check();
+                }
+            });
+        });
+
+        setting_row(
+            ui,
+            p,
+            "Sprawdzaj aktualizacje automatycznie przy starcie",
+            "Pobiera wyłącznie lekki manifest JSON bez instalowania czegokolwiek bez zgody.",
+            |ui| {
+                if toggle_switch(ui, p, &mut ctrl.store.data.auto_check_updates).changed() {
+                    changed = true;
+                }
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
+            "Adres źródła aktualizacji (HTTPS JSON / GitHub Releases)",
+            "Manifest musi zawierać sumę kontrolną SHA-256 lub SHA256SUMS.txt.",
+            |ui| {
+                if secondary_button(ui, p, "Domyślny").clicked() {
+                    ctrl.store.data.update_source_url = product::UPDATE_MANIFEST_URL.to_string();
+                    changed = true;
+                }
+                let resp = ui.add(
+                    TextEdit::singleline(&mut ctrl.store.data.update_source_url)
+                        .desired_width(300.0)
+                        .hint_text(product::UPDATE_MANIFEST_URL),
+                );
+                if resp.lost_focus() {
+                    changed = true;
+                }
+            },
+        );
+
+        ui.add_space(10.0);
+
+        // Live updater state box
+        let state_snapshot = ctrl.update_state.clone();
+        match state_snapshot {
+            UpdateState::Idle => {
+                ui.label(
+                    RichText::new("Każdy pobierany instalator jest obowiązkowo weryfikowany kryptograficzną sumą SHA-256 przed uruchomieniem.")
+                        .size(12.0)
+                        .color(p.text_muted),
+                );
+            }
+            UpdateState::Checking => {
+                ui.label(
+                    RichText::new("Sprawdzanie dostępności nowej wersji…")
+                        .size(12.5)
+                        .color(p.accent),
+                );
+            }
+            UpdateState::UpToDate { latest } => {
+                ui.label(
+                    RichText::new(format!("Posiadasz najnowszą wersję ({latest})."))
+                        .size(12.8)
+                        .color(p.success),
+                );
+            }
+            UpdateState::Available(manifest) => {
+                egui::Frame::none()
+                    .fill(p.accent_soft)
+                    .stroke(egui::Stroke::new(1.0, p.accent))
+                    .rounding(egui::Rounding::same(8.0))
+                    .inner_margin(egui::Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("Dostępna wersja {}", manifest.version))
+                                    .strong()
+                                    .color(p.text_primary),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if primary_button(ui, p, "Pobierz i zweryfikuj SHA-256").clicked() {
+                                    ctrl.start_update_download(manifest.clone());
+                                }
+                            });
+                        });
+                        if !manifest.notes.is_empty() {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(&manifest.notes)
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            );
+                        }
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!("SHA-256: {}", manifest.sha256))
+                                .size(11.0)
+                                .monospace()
+                                .color(p.text_muted),
+                        );
+                    });
+            }
+            UpdateState::Downloading {
+                manifest,
+                downloaded,
+                total,
+            } => {
+                let frac = if total > 0 {
+                    (downloaded as f32 / total as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let txt = if total > 0 {
+                    format!(
+                        "Pobieranie {} — {:.1} / {:.1} MB ({:.0}%)",
+                        manifest.version,
+                        downloaded as f64 / 1_048_576.0,
+                        total as f64 / 1_048_576.0,
+                        frac * 100.0
+                    )
+                } else {
+                    format!("Pobieranie {}…", manifest.version)
+                };
+                ui.horizontal(|ui| {
+                    ui.add(ProgressBar::new(frac).text(txt).desired_height(18.0));
+                    if secondary_button(ui, p, "Anuluj").clicked() {
+                        ctrl.cancel_update_download();
+                    }
+                });
+            }
+            UpdateState::ReadyToInstall { manifest, .. } => {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Pobrano i zweryfikowano SHA-256 dla wersji {}.",
+                            manifest.version
+                        ))
+                        .color(p.success)
+                        .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if primary_button(ui, p, "Zainstaluj teraz…").clicked() {
+                            ctrl.confirm_install_modal = true;
+                        }
+                    });
+                });
+            }
+            UpdateState::Error(msg) => {
+                ui.label(RichText::new(msg).size(12.5).color(p.danger));
+            }
+        }
+    });
+
+    ui.add_space(14.0);
+
+    // 4. Logs, Diagnostics & Maintenance
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_title(ui, p, "Logi diagnostyczne i dane w LocalAppData");
+
+        let log_path = product::log_file_path();
+        let logs_dir = product::logs_dir();
+        ui.label(
+            RichText::new(format!("Plik logu: {}", log_path.display()))
+                .size(11.8)
+                .monospace()
+                .color(p.text_muted),
+        );
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if secondary_button(ui, p, "Otwórz plik logu").clicked() {
+                if let Err(err) = win_integration::open_path_in_shell(&log_path) {
+                    ctrl.set_banner(err, BannerKind::Warning);
+                }
+            }
+            if secondary_button(ui, p, "Otwórz folder logów").clicked() {
+                if let Err(err) = win_integration::open_path_in_shell(&logs_dir) {
+                    ctrl.set_banner(err, BannerKind::Warning);
+                }
+            }
+            if secondary_button(
+                ui,
+                p,
+                if st.show_log_preview {
+                    "Ukryj podgląd"
+                } else {
+                    "Pokaż ostatnie wpisy"
+                },
+            )
+            .clicked()
+            {
+                st.show_log_preview = !st.show_log_preview;
+                if st.show_log_preview {
+                    st.cached_logs = logging::read_recent_log_lines(40);
+                }
+            }
+            if secondary_button(ui, p, "Uruchom kreator startowy").clicked() {
+                *open_onboarding = true;
+            }
+            if secondary_button(ui, p, "Strona projektu").clicked() {
+                let _ = win_integration::open_url_in_browser(product::WEBSITE_URL);
+            }
+            if danger_button(ui, p, "Resetuj ustawienia").clicked() {
+                st.confirm_reset = true;
+            }
+        });
+
+        if st.show_log_preview {
+            ui.add_space(8.0);
+            let mut text = if st.cached_logs.is_empty() {
+                "(Brak wpisów w pliku logu)".to_string()
+            } else {
+                st.cached_logs.join("\n")
+            };
+            ui.add(
+                TextEdit::multiline(&mut text)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY)
+                    .interactive(false),
+            );
+        }
+
+        if st.confirm_reset {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Przywrócić domyślne ustawienia (historia pozostanie zachowana)?")
+                        .color(p.warning),
+                );
+                if danger_button(ui, p, "Tak, przywróć").clicked() {
+                    let _ = ctrl.store.reset_preserving_history();
+                    st.confirm_reset = false;
+                    *theme_changed = true;
+                    ctrl.set_banner("Przywrócono domyślne ustawienia.", BannerKind::Info);
+                }
+                if secondary_button(ui, p, "Anuluj").clicked() {
+                    st.confirm_reset = false;
+                }
+            });
+        }
+    });
+
+    if changed {
+        ctrl.save_config();
+    }
+}

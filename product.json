@@ -1,0 +1,23 @@
+{
+  "name": "VoiceTyper",
+  "app_id": "pl.rejson59.VoiceTyper",
+  "installer_guid": "{B7E4A6F1-92D3-4F58-A12C-8E4B7C3D9F01}",
+  "version": "2.0.0",
+  "description": "Lokalne dyktowanie głosem dla Windows 10/11",
+  "publisher": "rejson59",
+  "copyright": "Copyright (c) 2026 rejson59",
+  "exe_name": "VoiceTyper.exe",
+  "installer_base_name": "VoiceTyper-Setup",
+  "shortcut_name": "VoiceTyper",
+  "uninstall_name": "VoiceTyper",
+  "data_dir_name": "VoiceTyper",
+  "mutex_name": "Local\\VoiceTyper.SingleInstance.v2",
+  "window_class_title": "VoiceTyper",
+  "repo_slug": "rejson59/voice-typer",
+  "repo_url": "https://github.com/rejson59/voice-typer",
+  "website_url": "https://rejson59.github.io/voice-typer/",
+  "update_manifest_url": "https://rejson59.github.io/voice-typer/update-manifest.json",
+  "releases_api_url": "https://api.github.com/repos/rejson59/voice-typer/releases/latest",
+  "icon_ico": "assets/voicetyper.ico",
+  "icon_png": "assets/voicetyper.png"
+}
