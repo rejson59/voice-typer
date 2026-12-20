@@ -35,10 +35,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Sync latest update-manifest.json from GitHub Releases if published
+      - name: Sync latest update-manifest.json from GitHub Releases (API — bypasses CDN lag)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL "https://github.com/rejson59/voice-typer/releases/latest/download/update-manifest.json" \
-            -o docs/update-manifest.json || echo "Using repository docs/update-manifest.json fallback"
+          rm -f /tmp/update-manifest.json
+          if gh release download --repo "${{ github.repository }}" --pattern "update-manifest.json" --dir /tmp --clobber; then
+            mv /tmp/update-manifest.json docs/update-manifest.json
+            cat docs/update-manifest.json
+          else
+            echo "Using repository docs/update-manifest.json fallback"
+          fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
