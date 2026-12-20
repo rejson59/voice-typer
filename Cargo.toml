@@ -20,6 +20,7 @@ local-whisper = ["dep:whisper-rs"]
 [dependencies]
 eframe = { version = "0.30", default-features = false, features = ["wgpu", "glow", "default_fonts"] }
 egui = "0.30"
+wgpu = { version = "23", default-features = false, features = ["dx12", "wgsl"] }
 pollster = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
