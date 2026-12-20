@@ -151,6 +151,11 @@ jobs:
           $meta = Get-Content product.json -Raw -Encoding UTF8 | ConvertFrom-Json
           $tag = "v$($meta.version)-build.$($env:GITHUB_RUN_NUMBER)"
           $title = "$($meta.name) v$($meta.version) (build $($env:GITHUB_RUN_NUMBER))"
+
+          # Pin update-manifest.json download_url to the immutable tagged release asset so SHA-256 never drifts
+          $manifestObj = Get-Content dist/update-manifest.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $manifestObj.download_url = "https://github.com/$($meta.repo_slug)/releases/download/$tag/$($meta.installer_base_name).exe"
+          $manifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path dist/update-manifest.json -Encoding UTF8
           $notes = @"
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
