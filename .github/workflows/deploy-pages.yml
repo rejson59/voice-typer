@@ -7,6 +7,10 @@ on:
       - "docs/**"
       - "product.json"
       - ".github/workflows/deploy-pages.yml"
+  workflow_run:
+    workflows: ["Build VoiceTyper (Rust Windows)"]
+    types: [completed]
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -22,6 +26,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

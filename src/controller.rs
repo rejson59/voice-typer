@@ -5,6 +5,7 @@ use crate::audio::{self, CaptureHandle};
 use crate::clipboard;
 use crate::config::{AiProvider, ConfigStore, DictationMode};
 use crate::hotkeys::{GlobalHotkeyListener, HotkeyEvent};
+use crate::hud::{HudHandle, HudMode, HudSnapshot};
 use crate::logging;
 use crate::media_transcribe::{self, TranscriptSegment};
 use crate::postprocess::{postprocess_transcript, PostProcessOptions};
@@ -15,12 +16,12 @@ use crate::updater::{
     self, UpdateCheckOutcome, UpdateManifest,
 };
 use crate::voice_commands::parse_voice_commands;
-use crate::win_integration::{self, TrayAction, TrayHandle};
+use crate::win_integration::{self, TrayAction, TrayHandle, TrayIconState};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordingState {
@@ -121,6 +122,10 @@ pub struct AppController {
     pub microphones: Vec<String>,
     pub mic_test_capture: Option<CaptureHandle>,
     pub active_capture: Option<CaptureHandle>,
+    pub recording_started_at: Option<Instant>,
+    pub hud_confirm_until: Option<(Instant, String)>,
+    last_hud_push: Instant,
+    last_hud_mode: HudMode,
     pub calibrating_mic: bool,
     pub last_dictated_text: String,
     pub last_sentence_len: usize,
@@ -153,6 +158,7 @@ pub struct AppController {
     // Runtime handles
     pub tray_rx: Receiver<TrayAction>,
     pub _tray: TrayHandle,
+    pub hud: HudHandle,
     pub hotkey_rx: Receiver<HotkeyEvent>,
     pub hotkeys: GlobalHotkeyListener,
     pub worker_tx: Sender<WorkerEvent>,
@@ -165,6 +171,7 @@ impl AppController {
     pub fn new(store: ConfigStore) -> Self {
         let (tray_tx, tray_rx) = mpsc::channel();
         let tray = TrayHandle::start(tray_tx);
+        let hud = HudHandle::start();
 
         let (hk_tx, hotkey_rx) = mpsc::channel();
         let hotkeys =
@@ -181,6 +188,10 @@ impl AppController {
             microphones,
             mic_test_capture: None,
             active_capture: None,
+            recording_started_at: None,
+            hud_confirm_until: None,
+            last_hud_push: Instant::now(),
+            last_hud_mode: HudMode::Hidden,
             calibrating_mic: false,
             last_dictated_text: String::new(),
             last_sentence_len: 0,
@@ -203,12 +214,82 @@ impl AppController {
             confirm_install_modal: false,
             tray_rx,
             _tray: tray,
+            hud,
             hotkey_rx,
             hotkeys,
             worker_tx,
             worker_rx,
             #[cfg(feature = "local-whisper")]
             whisper_runtime: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn recording_elapsed_secs(&self) -> u64 {
+        self.recording_started_at
+            .map(|t| t.elapsed().as_secs())
+            .unwrap_or(0)
+    }
+
+    /// Periodic UI-frame tick: enforces VAD silence auto-stop in Toggle mode and updates
+    /// the focus-safe floating HUD pill without blocking the UI thread.
+    pub fn tick_runtime(&mut self, is_dark: bool) {
+        if self.state == RecordingState::Listening
+            && self.store.data.mode == DictationMode::Toggle
+            && self.store.data.auto_stop_silence
+        {
+            let limit_ms = (self.store.data.auto_stop_seconds * 1000.0).round() as u32;
+            let should_stop = self
+                .active_capture
+                .as_ref()
+                .map(|cap| cap.should_auto_stop(limit_ms))
+                .unwrap_or(false);
+            if should_stop {
+                self.stop_dictation();
+            }
+        }
+
+        let desired_mode = if !self.store.data.show_hud {
+            HudMode::Hidden
+        } else {
+            match self.state {
+                RecordingState::Listening => HudMode::Listening {
+                    ai_edit: false,
+                    elapsed_secs: self.recording_elapsed_secs(),
+                    level: self.live_mic_level(),
+                },
+                RecordingState::ListeningAiEdit => HudMode::Listening {
+                    ai_edit: true,
+                    elapsed_secs: self.recording_elapsed_secs(),
+                    level: self.live_mic_level(),
+                },
+                RecordingState::Transcribing => HudMode::Processing,
+                RecordingState::Idle => {
+                    if let Some((until, ref msg)) = self.hud_confirm_until {
+                        if Instant::now() < until {
+                            HudMode::Confirmed {
+                                summary: msg.clone(),
+                            }
+                        } else {
+                            self.hud_confirm_until = None;
+                            HudMode::Hidden
+                        }
+                    } else {
+                        HudMode::Hidden
+                    }
+                }
+            }
+        };
+
+        let is_listening = matches!(desired_mode, HudMode::Listening { .. });
+        let mode_changed = desired_mode != self.last_hud_mode;
+        if mode_changed && (!is_listening || self.last_hud_push.elapsed() >= Duration::from_millis(45))
+        {
+            self.last_hud_mode = desired_mode.clone();
+            self.last_hud_push = Instant::now();
+            self.hud.update(HudSnapshot {
+                mode: desired_mode,
+                is_dark,
+            });
         }
     }
 
@@ -376,13 +457,17 @@ impl AppController {
         ) {
             Ok(cap) => {
                 self.active_capture = Some(cap);
+                self.recording_started_at = Some(Instant::now());
+                self.hud_confirm_until = None;
                 self.state = if ai_edit {
                     RecordingState::ListeningAiEdit
                 } else {
                     RecordingState::Listening
                 };
-                self._tray
-                    .set_tooltip(&format!("{} — Nagrywanie…", product::PRODUCT_NAME));
+                self._tray.set_state(
+                    TrayIconState::Recording,
+                    &format!("{} — Nagrywanie…", product::PRODUCT_NAME),
+                );
             }
             Err(err) => {
                 logging::log_error("dictation_start", &err);
@@ -394,20 +479,30 @@ impl AppController {
     fn stop_dictation(&mut self) {
         let Some(cap) = self.active_capture.take() else {
             self.state = RecordingState::Idle;
+            self.recording_started_at = None;
             return;
         };
+        self.recording_started_at = None;
         let is_ai_edit = self.state == RecordingState::ListeningAiEdit;
         let selection = self.pending_ai_selection.take();
         let app_category = self.pending_app_category.clone();
         self.state = RecordingState::Transcribing;
-        self._tray
-            .set_tooltip(&format!("{} — Przetwarzanie…", product::PRODUCT_NAME));
+        self._tray.set_state(
+            TrayIconState::Processing,
+            &format!("{} — Przetwarzanie…", product::PRODUCT_NAME),
+        );
 
         let samples = cap.stop_and_take_samples();
         if samples.len() < 1600 {
             self.state = RecordingState::Idle;
-            self._tray
-                .set_tooltip(&format!("{} — Gotowy (F9)", product::PRODUCT_NAME));
+            self._tray.set_state(
+                TrayIconState::Idle,
+                &format!(
+                    "{} — Gotowy ({})",
+                    product::PRODUCT_NAME,
+                    self.store.data.hotkey.to_uppercase()
+                ),
+            );
             return;
         }
 
@@ -754,14 +849,27 @@ impl AppController {
                     delete_sentence,
                 } => {
                     self.state = RecordingState::Idle;
-                    self._tray
-                        .set_tooltip(&format!("{} — Gotowy (F9)", product::PRODUCT_NAME));
+                    self._tray.set_state(
+                        TrayIconState::Idle,
+                        &format!(
+                            "{} — Gotowy ({})",
+                            product::PRODUCT_NAME,
+                            self.store.data.hotkey.to_uppercase()
+                        ),
+                    );
 
                     if delete_sentence && self.last_sentence_len > 0 {
                         clipboard::send_backspaces(self.last_sentence_len);
                         self.last_sentence_len = 0;
                     } else if delete_words > 0 {
-                        clipboard::send_backspaces(10);
+                        let chars_to_erase: usize = self
+                            .last_dictated_text
+                            .split_whitespace()
+                            .rev()
+                            .take(delete_words)
+                            .map(|w| w.chars().count() + 1)
+                            .sum();
+                        clipboard::send_backspaces(chars_to_erase.max(1));
                     }
 
                     if !text.is_empty() {
@@ -777,6 +885,11 @@ impl AppController {
                         clipboard::type_text_unicode(&to_type);
                         self.last_sentence_len = to_type.chars().count();
                         self.last_dictated_text = text.clone();
+                        let words = text.split_whitespace().count();
+                        self.hud_confirm_until = Some((
+                            Instant::now() + Duration::from_millis(1600),
+                            format!("Wpisano · {words} sł."),
+                        ));
                         self.store
                             .data
                             .record_dictation(&text, &engine_label, Some(latency_ms));
@@ -792,11 +905,21 @@ impl AppController {
                     latency_ms,
                 } => {
                     self.state = RecordingState::Idle;
-                    self._tray
-                        .set_tooltip(&format!("{} — Gotowy (F9)", product::PRODUCT_NAME));
+                    self._tray.set_state(
+                        TrayIconState::Idle,
+                        &format!(
+                            "{} — Gotowy ({})",
+                            product::PRODUCT_NAME,
+                            self.store.data.hotkey.to_uppercase()
+                        ),
+                    );
                     if !rewritten.is_empty() {
                         clipboard::type_text_unicode(&rewritten);
                         self.last_dictated_text = rewritten.clone();
+                        self.hud_confirm_until = Some((
+                            Instant::now() + Duration::from_millis(1600),
+                            "AI przepisano".to_string(),
+                        ));
                         self.store
                             .data
                             .record_dictation(&rewritten, "ai_edit", Some(latency_ms));
@@ -809,8 +932,15 @@ impl AppController {
                 }
                 WorkerEvent::TranscriptionError(err) => {
                     self.state = RecordingState::Idle;
-                    self._tray
-                        .set_tooltip(&format!("{} — Gotowy (F9)", product::PRODUCT_NAME));
+                    self.hud_confirm_until = None;
+                    self._tray.set_state(
+                        TrayIconState::Idle,
+                        &format!(
+                            "{} — Gotowy ({})",
+                            product::PRODUCT_NAME,
+                            self.store.data.hotkey.to_uppercase()
+                        ),
+                    );
                     self.set_banner(err, BannerKind::Error);
                 }
                 WorkerEvent::MicCalibrated {

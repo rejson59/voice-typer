@@ -553,10 +553,11 @@ impl eframe::App for VoiceTyperApp {
             self.persist_window_geometry(ctx);
         }
 
-        // 5. Drain background events, tray commands, global hotkeys, and in-app shortcuts
+        // 5. Drain background events, tray commands, global hotkeys, VAD auto-stop & floating HUD
         self.handle_tray_actions(ctx);
         self.handle_hotkey_events();
         self.ctrl.poll_worker_events();
+        self.ctrl.tick_runtime(self.palette.is_dark);
         self.handle_keyboard_shortcuts(ctx);
 
         // 6. Render custom title bar, sidebar, and main content
@@ -648,6 +649,7 @@ impl eframe::App for VoiceTyperApp {
 
         // Efficient adaptive repaint rate: smooth 30 fps while recording/downloading/testing mic, ultra-idle 250 ms otherwise.
         let needs_fast_repaint = self.ctrl.state != RecordingState::Idle
+            || self.ctrl.hud_confirm_until.is_some()
             || self.ctrl.mic_test_capture.is_some()
             || self.ctrl.calibrating_mic
             || self.ctrl.downloading_model_id.is_some()

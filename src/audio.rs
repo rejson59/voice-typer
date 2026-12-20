@@ -56,6 +56,7 @@ pub struct AudioConditioner {
     agc_gain: f32,
     hang_frames: usize,
     hang_remaining: usize,
+    last_speech_present: bool,
 }
 
 impl AudioConditioner {
@@ -74,11 +75,17 @@ impl AudioConditioner {
             agc_gain: 1.0,
             hang_frames: 6, // ~180 ms hang-time preserves quiet trailing syllables
             hang_remaining: 0,
+            last_speech_present: false,
         }
+    }
+
+    pub fn last_speech_present(&self) -> bool {
+        self.last_speech_present
     }
 
     pub fn process_frame(&mut self, frame: &mut [f32]) -> f32 {
         if frame.is_empty() {
+            self.last_speech_present = false;
             return 0.0;
         }
         let mut sum_sq = 0.0f32;
@@ -92,7 +99,8 @@ impl AudioConditioner {
         }
         let rms = (sum_sq / frame.len() as f32).sqrt();
 
-        let speech_present = rms >= self.noise_gate;
+        let speech_present = rms >= self.noise_gate.max(0.004);
+        self.last_speech_present = speech_present;
         if speech_present {
             self.hang_remaining = self.hang_frames;
         } else if self.hang_remaining > 0 {
@@ -127,6 +135,8 @@ pub struct CaptureHandle {
     buffer: Arc<Mutex<Vec<f32>>>,
     level_bits: Arc<AtomicU32>,
     active: Arc<AtomicBool>,
+    speech_detected: Arc<AtomicBool>,
+    silence_ms_after_speech: Arc<AtomicU32>,
 }
 
 impl CaptureHandle {
@@ -163,11 +173,17 @@ impl CaptureHandle {
         )));
         let level_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let active = Arc::new(AtomicBool::new(true));
+        let speech_detected = Arc::new(AtomicBool::new(false));
+        let speech_ms = Arc::new(AtomicU32::new(0));
+        let silence_ms_after_speech = Arc::new(AtomicU32::new(0));
         let conditioner = Arc::new(Mutex::new(AudioConditioner::new(noise_gate, gain, auto_gain)));
 
         let buf_c = buffer.clone();
         let lvl_c = level_bits.clone();
         let act_c = active.clone();
+        let sp_det_c = speech_detected.clone();
+        let sp_ms_c = speech_ms.clone();
+        let sil_ms_c = silence_ms_after_speech.clone();
         let cond_c = conditioner.clone();
 
         let err_fn = |err| {
@@ -179,12 +195,23 @@ impl CaptureHandle {
                 return;
             }
             let mut resampled = resample_linear(&mono, src_rate, TARGET_SAMPLE_RATE);
-            let rms = if let Ok(mut cond) = cond_c.lock() {
-                cond.process_frame(&mut resampled)
+            let frame_ms = ((resampled.len() as u64 * 1000) / TARGET_SAMPLE_RATE as u64).max(1) as u32;
+            let (rms, is_speech) = if let Ok(mut cond) = cond_c.lock() {
+                let r = cond.process_frame(&mut resampled);
+                (r, cond.last_speech_present())
             } else {
-                0.0
+                (0.0, false)
             };
             lvl_c.store((rms * 4.5).clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+            if is_speech {
+                let prev = sp_ms_c.fetch_add(frame_ms, Ordering::Relaxed);
+                if prev.saturating_add(frame_ms) >= 240 {
+                    sp_det_c.store(true, Ordering::Relaxed);
+                }
+                sil_ms_c.store(0, Ordering::Relaxed);
+            } else if sp_det_c.load(Ordering::Relaxed) {
+                sil_ms_c.fetch_add(frame_ms, Ordering::Relaxed);
+            }
             if record_buffer {
                 if let Ok(mut guard) = buf_c.lock() {
                     // Cap in-RAM recording buffer at 5 minutes to stay lightweight.
@@ -251,11 +278,18 @@ impl CaptureHandle {
             buffer,
             level_bits,
             active,
+            speech_detected,
+            silence_ms_after_speech,
         })
     }
 
     pub fn current_level(&self) -> f32 {
         f32::from_bits(self.level_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn should_auto_stop(&self, silence_limit_ms: u32) -> bool {
+        self.speech_detected.load(Ordering::Relaxed)
+            && self.silence_ms_after_speech.load(Ordering::Relaxed) >= silence_limit_ms
     }
 
     pub fn stop_and_take_samples(self) -> Vec<f32> {

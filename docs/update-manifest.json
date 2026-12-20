@@ -1,9 +1,9 @@
 {
   "name": "VoiceTyper",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "download_url": "https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe",
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
-  "published_at": "2026-12-20T11:00:00Z",
-  "notes": "Natywne wydanie VoiceTyper 2.0.0 napisane w całości w języku Rust: minimalne zużycie RAM, błyskawiczny start bez Pythona i WebView2, własny pasek tytułu z Windows Aero Snap, zasobnik systemowy, single instance, szyfrowanie DPAPI, lokalny Whisper offline, lokalna Ollama AI, snippety głosowe, transkrypcja plików audio (TXT/MD/SRT) i aktualizacje weryfikowane przez SHA-256."
+  "published_at": "2026-12-20T14:00:00Z",
+  "notes": "VoiceTyper 2.1.0 (natywny Rust dla Windows 10/11): niekradnący fokusu pływający HUD dyktowania, dynamiczna ikona stanu w zasobniku Windows, inteligentny auto-stop po ciszy (VAD), rozszerzony tryb kodu, metryka zaoszczędzonego czasu oraz bezpieczny eksport/import kopii konfiguracji JSON."
 }
