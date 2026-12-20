@@ -170,7 +170,7 @@ fn main() -> ExitCode {
 
         let warp_attempt = try_build_software_wgpu_setup().and_then(|(adapter_name, setup)| {
             let mut wgpu_cfg = eframe::egui_wgpu::WgpuConfiguration::default();
-            wgpu_cfg.wgpu_setup = eframe::egui_wgpu::WgpuSetup::Existing(setup);
+            wgpu_cfg.wgpu_setup = setup;
             let warp_options = eframe::NativeOptions {
                 viewport: build_viewport(),
                 renderer: eframe::Renderer::Wgpu,
@@ -232,7 +232,7 @@ fn main() -> ExitCode {
 /// Build an explicit Wgpu software fallback adapter (e.g. Windows DirectX 12 WARP /
 /// Microsoft Basic Render Driver) so VoiceTyper runs reliably on headless VMs, RDP
 /// sessions, and PCs without a hardware DX12/Vulkan GPU.
-fn try_build_software_wgpu_setup() -> Result<(String, eframe::egui_wgpu::WgpuSetupExisting), String> {
+fn try_build_software_wgpu_setup() -> Result<(String, eframe::egui_wgpu::WgpuSetup), String> {
     let wgpu_instance = eframe::wgpu::Instance::new(eframe::wgpu::InstanceDescriptor {
         backends: eframe::wgpu::Backends::DX12
             | eframe::wgpu::Backends::VULKAN
@@ -260,11 +260,11 @@ fn try_build_software_wgpu_setup() -> Result<(String, eframe::egui_wgpu::WgpuSet
 
     Ok((
         adapter_name,
-        eframe::egui_wgpu::WgpuSetupExisting {
-            instance: wgpu_instance,
-            adapter,
-            device,
-            queue,
+        eframe::egui_wgpu::WgpuSetup::Existing {
+            instance: Arc::new(wgpu_instance),
+            adapter: Arc::new(adapter),
+            device: Arc::new(device),
+            queue: Arc::new(queue),
         },
     ))
 }
