@@ -215,7 +215,7 @@ mod imp {
         if hdc.is_null() {
             return 1.0;
         }
-        let dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+        let dpi = GetDeviceCaps(hdc, LOGPIXELSX as i32);
         ReleaseDC(hwnd, hdc);
         if dpi > 0 {
             (dpi as f32 / 96.0).clamp(1.0, 2.5)
