@@ -1033,7 +1033,7 @@ impl AppController {
                     }
                 }
                 WorkerEvent::UpdateCheckFinished(result) => match result {
-                    Ok(UpdateCheckOutcome::UpToDate { latest, .. }) => {
+                    Ok(UpdateCheckOutcome::UpToDate { latest }) => {
                         self.update_state = UpdateState::UpToDate { latest };
                     }
                     Ok(UpdateCheckOutcome::UpdateAvailable(manifest)) => {
