@@ -51,9 +51,10 @@ jobs:
           }
           Write-Host "Metadata & docs syntax verified (v$($meta.version))"
 
-      - name: Run Rust unit & integration tests
+      - name: Run Rust unit & integration tests (zero warnings enforced)
         shell: pwsh
         run: |
+          $env:RUSTFLAGS = "-D warnings"
           $output = & cargo test --no-fail-fast 2>&1
           $code = $LASTEXITCODE
           $output | ForEach-Object { Write-Host $_ }

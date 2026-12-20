@@ -316,7 +316,7 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mu
 fn stat_chip(ui: &mut Ui, p: Palette, label: &str, value: &str) {
     egui::Frame::none()
         .fill(p.bg_surface_elevated)
-        .stroke(egui::Stroke::new(1.0, p.border))
+        .stroke(egui::Stroke::new(1.0_f32, p.border))
         .rounding(egui::Rounding::same(8.0))
         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {

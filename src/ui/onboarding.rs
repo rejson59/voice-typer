@@ -31,7 +31,7 @@ pub fn show_modal(
         .frame(
             Frame::none()
                 .fill(p.bg_surface)
-                .stroke(Stroke::new(1.0, p.border_strong))
+                .stroke(Stroke::new(1.0_f32, p.border_strong))
                 .rounding(Rounding::same(12.0))
                 .inner_margin(Margin::same(24.0)),
         )

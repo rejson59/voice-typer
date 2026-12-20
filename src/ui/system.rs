@@ -285,7 +285,7 @@ pub fn show(
             UpdateState::Available(manifest) => {
                 egui::Frame::none()
                     .fill(p.accent_soft)
-                    .stroke(egui::Stroke::new(1.0, p.accent))
+                    .stroke(egui::Stroke::new(1.0_f32, p.accent))
                     .rounding(egui::Rounding::same(8.0))
                     .inner_margin(egui::Margin::same(12.0))
                     .show(ui, |ui| {

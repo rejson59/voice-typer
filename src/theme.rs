@@ -99,9 +99,9 @@ pub fn apply_egui_theme(ctx: &egui::Context, p: Palette) {
     visuals.warn_fg_color = p.warning;
     visuals.error_fg_color = p.danger;
     visuals.selection.bg_fill = p.accent_soft;
-    visuals.selection.stroke = Stroke::new(1.0, p.accent);
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
     visuals.window_rounding = Rounding::same(10.0);
-    visuals.window_stroke = Stroke::new(1.0, p.border);
+    visuals.window_stroke = Stroke::new(1.0_f32, p.border);
     visuals.window_shadow = egui::epaint::Shadow::NONE;
     visuals.popup_shadow = egui::epaint::Shadow {
         offset: egui::vec2(0.0, 4.0),
@@ -113,34 +113,34 @@ pub fn apply_egui_theme(ctx: &egui::Context, p: Palette) {
     // Crisp minimalist widget states: noninteractive / inactive / hovered / active
     visuals.widgets.noninteractive.bg_fill = p.bg_surface;
     visuals.widgets.noninteractive.weak_bg_fill = p.bg_surface;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text_secondary);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_secondary);
     visuals.widgets.noninteractive.rounding = Rounding::same(8.0);
 
     visuals.widgets.inactive.bg_fill = p.bg_surface_elevated;
     visuals.widgets.inactive.weak_bg_fill = p.bg_surface_elevated;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, p.border);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text_primary);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.inactive.rounding = Rounding::same(8.0);
 
     visuals.widgets.hovered.bg_fill = p.bg_hover;
     visuals.widgets.hovered.weak_bg_fill = p.bg_hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.border_strong);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, p.text_primary);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.hovered.rounding = Rounding::same(8.0);
     visuals.widgets.hovered.expansion = 0.0;
 
     visuals.widgets.active.bg_fill = p.bg_active;
     visuals.widgets.active.weak_bg_fill = p.bg_active;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, p.text_primary);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.active.rounding = Rounding::same(8.0);
     visuals.widgets.active.expansion = 0.0;
 
     visuals.widgets.open.bg_fill = p.bg_hover;
     visuals.widgets.open.weak_bg_fill = p.bg_hover;
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0, p.accent);
-    visuals.widgets.open.fg_stroke = Stroke::new(1.0, p.text_primary);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.open.rounding = Rounding::same(8.0);
 
     let mut style = Style {

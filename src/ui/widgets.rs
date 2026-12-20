@@ -5,7 +5,7 @@ use egui::{Align, Button, Color32, Frame, Layout, Margin, Rect, Response, RichTe
 pub fn card_frame(p: Palette) -> Frame {
     Frame::none()
         .fill(p.bg_surface)
-        .stroke(Stroke::new(1.0, p.border))
+        .stroke(Stroke::new(1.0_f32, p.border))
         .rounding(Rounding::same(10.0))
         .inner_margin(Margin::same(18.0))
 }
@@ -41,7 +41,7 @@ pub fn card_title(ui: &mut Ui, p: Palette, title: &str) {
 pub fn primary_button(ui: &mut Ui, p: Palette, label: &str) -> Response {
     let btn = Button::new(RichText::new(label).color(Color32::WHITE).size(13.0))
         .fill(p.accent)
-        .stroke(Stroke::new(1.0, p.accent))
+        .stroke(Stroke::new(1.0_f32, p.accent))
         .rounding(Rounding::same(8.0))
         .min_size(Vec2::new(0.0, 32.0));
     ui.add(btn)
@@ -50,7 +50,7 @@ pub fn primary_button(ui: &mut Ui, p: Palette, label: &str) -> Response {
 pub fn secondary_button(ui: &mut Ui, p: Palette, label: &str) -> Response {
     let btn = Button::new(RichText::new(label).color(p.text_primary).size(13.0))
         .fill(p.bg_surface_elevated)
-        .stroke(Stroke::new(1.0, p.border))
+        .stroke(Stroke::new(1.0_f32, p.border))
         .rounding(Rounding::same(8.0))
         .min_size(Vec2::new(0.0, 32.0));
     ui.add(btn)
@@ -59,7 +59,7 @@ pub fn secondary_button(ui: &mut Ui, p: Palette, label: &str) -> Response {
 pub fn danger_button(ui: &mut Ui, p: Palette, label: &str) -> Response {
     let btn = Button::new(RichText::new(label).color(Color32::WHITE).size(13.0))
         .fill(p.danger)
-        .stroke(Stroke::new(1.0, p.danger))
+        .stroke(Stroke::new(1.0_f32, p.danger))
         .rounding(Rounding::same(8.0))
         .min_size(Vec2::new(0.0, 32.0));
     ui.add(btn)
@@ -84,7 +84,7 @@ pub fn toggle_switch(ui: &mut Ui, p: Palette, on: &mut bool) -> Response {
         };
         let border = if *on { p.accent } else { p.border_strong };
         let radius = rect.height() * 0.5;
-        ui.painter().rect(rect, Rounding::same(radius), bg, Stroke::new(1.0, border));
+        ui.painter().rect(rect, Rounding::same(radius), bg, Stroke::new(1.0_f32, border));
         let knob_r = radius - 3.0;
         let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
         let knob_color = if *on { Color32::WHITE } else { p.text_secondary };
@@ -145,7 +145,7 @@ pub fn level_meter(ui: &mut Ui, p: Palette, level: f32, gate: f32) {
         let gate_x = rect.left() + rect.width() * (gate * 4.5).clamp(0.02, 0.95);
         painter.line_segment(
             [egui::pos2(gate_x, rect.top() - 1.0), egui::pos2(gate_x, rect.bottom() + 1.0)],
-            Stroke::new(1.5, p.text_secondary),
+            Stroke::new(1.5_f32, p.text_secondary),
         );
     }
 }
