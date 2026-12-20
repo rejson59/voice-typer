@@ -165,31 +165,106 @@ fn main() -> ExitCode {
     if let Err(wgpu_err) = run_result {
         logging::log_warn(
             "gui",
-            &format!("Wgpu backend unavailable ({wgpu_err}); falling back to Glow"),
+            &format!("Hardware Wgpu backend unavailable ({wgpu_err}); trying software Wgpu adapter (WARP/CPU)"),
         );
-        let glow_options = eframe::NativeOptions {
-            viewport: build_viewport(),
-            renderer: eframe::Renderer::Glow,
-            hardware_acceleration: eframe::HardwareAcceleration::Preferred,
-            centered,
-            ..Default::default()
-        };
-        if let Err(glow_err) = eframe::run_native(
-            product::WINDOW_TITLE,
-            glow_options,
-            Box::new(move |cc| {
-                let ctrl = AppController::new(ConfigStore::load_default());
-                logging::log_info("gui", "VoiceTyperApp initialized on Glow");
-                Ok(Box::new(ui::VoiceTyperApp::new(cc, ctrl, start_minimized)))
-            }),
-        ) {
-            logging::log_error(
+
+        let warp_attempt = try_build_software_wgpu_setup().and_then(|(adapter_name, setup)| {
+            let mut wgpu_cfg = eframe::egui_wgpu::WgpuConfiguration::default();
+            wgpu_cfg.wgpu_setup = eframe::egui_wgpu::WgpuSetup::Existing(setup);
+            let warp_options = eframe::NativeOptions {
+                viewport: build_viewport(),
+                renderer: eframe::Renderer::Wgpu,
+                hardware_acceleration: eframe::HardwareAcceleration::Preferred,
+                wgpu_options: wgpu_cfg,
+                centered,
+                ..Default::default()
+            };
+            eframe::run_native(
+                product::WINDOW_TITLE,
+                warp_options,
+                Box::new(move |cc| {
+                    let ctrl = AppController::new(ConfigStore::load_default());
+                    logging::log_info(
+                        "gui",
+                        &format!("VoiceTyperApp initialized on Wgpu software fallback ({adapter_name})"),
+                    );
+                    Ok(Box::new(ui::VoiceTyperApp::new(cc, ctrl, start_minimized)))
+                }),
+            )
+            .map_err(|e| e.to_string())
+        });
+
+        if let Err(warp_err) = warp_attempt {
+            logging::log_warn(
                 "gui",
-                &format!("All GPU/software GUI backends failed — Wgpu: {wgpu_err} | Glow: {glow_err}"),
+                &format!("Software Wgpu adapter unavailable ({warp_err}); falling back to Glow"),
             );
-            return ExitCode::from(1);
+            let glow_options = eframe::NativeOptions {
+                viewport: build_viewport(),
+                renderer: eframe::Renderer::Glow,
+                hardware_acceleration: eframe::HardwareAcceleration::Preferred,
+                centered,
+                ..Default::default()
+            };
+            if let Err(glow_err) = eframe::run_native(
+                product::WINDOW_TITLE,
+                glow_options,
+                Box::new(move |cc| {
+                    let ctrl = AppController::new(ConfigStore::load_default());
+                    logging::log_info("gui", "VoiceTyperApp initialized on Glow");
+                    Ok(Box::new(ui::VoiceTyperApp::new(cc, ctrl, start_minimized)))
+                }),
+            ) {
+                logging::log_error(
+                    "gui",
+                    &format!(
+                        "All GUI backends failed — Wgpu: {wgpu_err} | Wgpu-WARP: {warp_err} | Glow: {glow_err}"
+                    ),
+                );
+                return ExitCode::from(1);
+            }
         }
     }
 
     ExitCode::SUCCESS
+}
+
+/// Build an explicit Wgpu software fallback adapter (e.g. Windows DirectX 12 WARP /
+/// Microsoft Basic Render Driver) so VoiceTyper runs reliably on headless VMs, RDP
+/// sessions, and PCs without a hardware DX12/Vulkan GPU.
+fn try_build_software_wgpu_setup() -> Result<(String, eframe::egui_wgpu::WgpuSetupExisting), String> {
+    let wgpu_instance = eframe::wgpu::Instance::new(eframe::wgpu::InstanceDescriptor {
+        backends: eframe::wgpu::Backends::DX12
+            | eframe::wgpu::Backends::VULKAN
+            | eframe::wgpu::Backends::GL,
+        ..Default::default()
+    });
+    let adapter = pollster::block_on(wgpu_instance.request_adapter(
+        &eframe::wgpu::RequestAdapterOptions {
+            power_preference: eframe::wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: true,
+        },
+    ))
+    .ok_or_else(|| "No software/WARP Wgpu fallback adapter found".to_string())?;
+
+    let adapter_name = adapter.get_info().name;
+    let desc = eframe::wgpu::DeviceDescriptor {
+        label: Some("VoiceTyper software fallback"),
+        required_limits: eframe::wgpu::Limits::downlevel_webgl2_defaults()
+            .using_resolution(adapter.limits()),
+        ..Default::default()
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&desc, None))
+        .map_err(|e| format!("request_device failed on fallback adapter: {e}"))?;
+
+    Ok((
+        adapter_name,
+        eframe::egui_wgpu::WgpuSetupExisting {
+            instance: wgpu_instance,
+            adapter,
+            device,
+            queue,
+        },
+    ))
 }
