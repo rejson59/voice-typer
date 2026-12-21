@@ -3,7 +3,7 @@ use crate::ai_polish::{
 };
 use crate::audio::{self, CaptureHandle};
 use crate::clipboard;
-use crate::config::{AiProvider, ConfigStore, DictationMode};
+use crate::config::{AiProvider, AppConfig, ConfigStore, DictationMode};
 use crate::hotkeys::{GlobalHotkeyListener, HotkeyEvent};
 use crate::hud::{HudHandle, HudMode, HudSnapshot};
 use crate::logging;
@@ -77,6 +77,18 @@ pub enum WorkerEvent {
         latency_ms: u64,
     },
     TranscriptionError(String),
+    LiveDictationProgress {
+        session_id: u64,
+        words: u32,
+    },
+    LiveDictationFinished {
+        session_id: u64,
+        inserted_text: String,
+        words: u32,
+        chunks: u32,
+        latency_ms: u64,
+        error: Option<String>,
+    },
     MicCalibrated {
         ok: bool,
         floor_rms: f32,
@@ -131,6 +143,12 @@ pub struct AppController {
     pub last_sentence_len: usize,
     pub pending_ai_selection: Option<String>,
     pub pending_app_category: String,
+
+    // Live (incremental) dictation state
+    pub live_words: u32,
+    live_session_id: u64,
+    live_stop: Option<Arc<AtomicBool>>,
+    transcribe_watchdog: Option<Instant>,
 
     // Model download state
     pub downloading_model_id: Option<String>,
@@ -197,6 +215,10 @@ impl AppController {
             last_sentence_len: 0,
             pending_ai_selection: None,
             pending_app_category: "default".to_string(),
+            live_words: 0,
+            live_session_id: 0,
+            live_stop: None,
+            transcribe_watchdog: None,
             downloading_model_id: None,
             model_dl_bytes: 0,
             model_dl_total: 0,
@@ -233,6 +255,30 @@ impl AppController {
     /// Periodic UI-frame tick: enforces VAD silence auto-stop in Toggle mode and updates
     /// the focus-safe floating HUD pill without blocking the UI thread.
     pub fn tick_runtime(&mut self, is_dark: bool) {
+        // Safety watchdog: never leave the app stuck in "Transcribing" if a worker thread dies.
+        if let Some(deadline) = self.transcribe_watchdog {
+            if self.state != RecordingState::Transcribing {
+                self.transcribe_watchdog = None;
+            } else if Instant::now() >= deadline {
+                self.transcribe_watchdog = None;
+                self.live_stop = None;
+                self.state = RecordingState::Idle;
+                self.recording_started_at = None;
+                self._tray.set_state(
+                    TrayIconState::Idle,
+                    &format!(
+                        "{} — Gotowy ({})",
+                        product::PRODUCT_NAME,
+                        self.store.data.hotkey.to_uppercase()
+                    ),
+                );
+                self.set_banner(
+                    "Przetwarzanie trwało zbyt długo i zostało przerwane.",
+                    BannerKind::Warning,
+                );
+            }
+        }
+
         if self.state == RecordingState::Listening
             && self.store.data.mode == DictationMode::Toggle
             && self.store.data.auto_stop_silence
@@ -256,11 +302,13 @@ impl AppController {
                     ai_edit: false,
                     elapsed_secs: self.recording_elapsed_secs(),
                     level: self.live_mic_level(),
+                    live_words: self.live_words,
                 },
                 RecordingState::ListeningAiEdit => HudMode::Listening {
                     ai_edit: true,
                     elapsed_secs: self.recording_elapsed_secs(),
                     level: self.live_mic_level(),
+                    live_words: 0,
                 },
                 RecordingState::Transcribing => HudMode::Processing,
                 RecordingState::Idle => {
@@ -456,9 +504,14 @@ impl AppController {
             true,
         ) {
             Ok(cap) => {
-                self.active_capture = Some(cap);
                 self.recording_started_at = Some(Instant::now());
                 self.hud_confirm_until = None;
+                self.live_words = 0;
+                self.live_stop = None;
+                self.transcribe_watchdog = None;
+                let live_started =
+                    !ai_edit && self.store.data.live_dictation && self.spawn_live_worker(&cap);
+                self.active_capture = Some(cap);
                 self.state = if ai_edit {
                     RecordingState::ListeningAiEdit
                 } else {
@@ -466,7 +519,11 @@ impl AppController {
                 };
                 self._tray.set_state(
                     TrayIconState::Recording,
-                    &format!("{} — Nagrywanie…", product::PRODUCT_NAME),
+                    &if live_started {
+                        format!("{} — Dyktowanie na żywo…", product::PRODUCT_NAME)
+                    } else {
+                        format!("{} — Nagrywanie…", product::PRODUCT_NAME)
+                    },
                 );
             }
             Err(err) => {
@@ -484,9 +541,27 @@ impl AppController {
         };
         self.recording_started_at = None;
         let is_ai_edit = self.state == RecordingState::ListeningAiEdit;
+
+        // Live session: stop the microphone, then let the already-running worker finish the tail
+        // (strictly after every previously inserted chunk) and report completion.
+        if !is_ai_edit {
+            if let Some(flag) = self.live_stop.take() {
+                cap.stop_capture();
+                flag.store(true, Ordering::SeqCst);
+                self.state = RecordingState::Transcribing;
+                self.transcribe_watchdog = Some(Instant::now() + Duration::from_secs(180));
+                self._tray.set_state(
+                    TrayIconState::Processing,
+                    &format!("{} — Dokańczam transkrypcję…", product::PRODUCT_NAME),
+                );
+                return;
+            }
+        }
+
         let selection = self.pending_ai_selection.take();
         let app_category = self.pending_app_category.clone();
         self.state = RecordingState::Transcribing;
+        self.transcribe_watchdog = Some(Instant::now() + Duration::from_secs(600));
         self._tray.set_state(
             TrayIconState::Processing,
             &format!("{} — Przetwarzanie…", product::PRODUCT_NAME),
@@ -494,6 +569,7 @@ impl AppController {
 
         let samples = cap.stop_and_take_samples();
         if samples.len() < 1600 {
+            self.transcribe_watchdog = None;
             self.state = RecordingState::Idle;
             self._tray.set_state(
                 TrayIconState::Idle,
@@ -633,6 +709,55 @@ impl AppController {
                 }
             })
             .ok();
+    }
+
+    /// Spawn the background worker that streams finished phrases to the focused window while the
+    /// user is still speaking. Returns `false` when the thread could not be started so the caller
+    /// falls back to the classic single-shot transcription.
+    fn spawn_live_worker(&mut self, cap: &CaptureHandle) -> bool {
+        let source = cap.live_source();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_worker = stop.clone();
+        let session_id = self.live_session_id + 1;
+        let cfg = self.store.data.clone();
+        let app_category = self.pending_app_category.clone();
+        let tx = self.worker_tx.clone();
+        #[cfg(feature = "local-whisper")]
+        let runtime_arc = self.whisper_runtime.clone();
+
+        let spawned = std::thread::Builder::new()
+            .name("voicetyper-live".to_string())
+            .spawn(move || {
+                #[cfg(feature = "local-whisper")]
+                {
+                    run_live_dictation_worker(
+                        source,
+                        stop_worker,
+                        cfg,
+                        app_category,
+                        tx,
+                        session_id,
+                        runtime_arc,
+                    );
+                }
+                #[cfg(not(feature = "local-whisper"))]
+                {
+                    run_live_dictation_worker(
+                        source,
+                        stop_worker,
+                        cfg,
+                        app_category,
+                        tx,
+                        session_id,
+                    );
+                }
+            })
+            .is_ok();
+        if spawned {
+            self.live_session_id = session_id;
+            self.live_stop = Some(stop);
+        }
+        spawned
     }
 
     pub fn start_model_download(&mut self, model_id: &str) {
@@ -848,6 +973,7 @@ impl AppController {
                     delete_words,
                     delete_sentence,
                 } => {
+                    self.transcribe_watchdog = None;
                     self.state = RecordingState::Idle;
                     self._tray.set_state(
                         TrayIconState::Idle,
@@ -904,6 +1030,7 @@ impl AppController {
                     rewritten,
                     latency_ms,
                 } => {
+                    self.transcribe_watchdog = None;
                     self.state = RecordingState::Idle;
                     self._tray.set_state(
                         TrayIconState::Idle,
@@ -930,7 +1057,66 @@ impl AppController {
                         );
                     }
                 }
+                WorkerEvent::LiveDictationProgress { session_id, words } => {
+                    if session_id == self.live_session_id {
+                        self.live_words = words;
+                    }
+                }
+                WorkerEvent::LiveDictationFinished {
+                    session_id,
+                    inserted_text,
+                    words,
+                    chunks,
+                    latency_ms,
+                    error,
+                } => {
+                    if session_id != self.live_session_id || self.state != RecordingState::Transcribing
+                    {
+                        continue;
+                    }
+                    self.transcribe_watchdog = None;
+                    self.live_stop = None;
+                    self.live_words = 0;
+                    self.state = RecordingState::Idle;
+                    self._tray.set_state(
+                        TrayIconState::Idle,
+                        &format!(
+                            "{} — Gotowy ({})",
+                            product::PRODUCT_NAME,
+                            self.store.data.hotkey.to_uppercase()
+                        ),
+                    );
+
+                    if !inserted_text.is_empty() {
+                        self.last_sentence_len = inserted_text.chars().count();
+                        self.last_dictated_text = inserted_text.clone();
+                        self.hud_confirm_until = Some((
+                            Instant::now() + Duration::from_millis(1600),
+                            format!("Wpisano na żywo · {words} sł."),
+                        ));
+                        let engine_label = if self.store.data.stt_engine == "local_whisper" {
+                            format!("whisper:{} (live)", self.store.data.local_model)
+                        } else {
+                            format!("{} (live)", self.store.data.stt_engine)
+                        };
+                        self.store
+                            .data
+                            .record_dictation(&inserted_text, &engine_label, Some(latency_ms));
+                        self.save_config();
+                        logging::log_info(
+                            "live_dictation",
+                            &format!("Inserted {words} words from {chunks} live chunks in {latency_ms} ms"),
+                        );
+                    }
+                    if let Some(err) = error {
+                        self.set_banner(
+                            format!("Dyktowanie na żywo: część fragmentów pominięta — {err}"),
+                            BannerKind::Warning,
+                        );
+                    }
+                }
                 WorkerEvent::TranscriptionError(err) => {
+                    self.transcribe_watchdog = None;
                     self.state = RecordingState::Idle;
                     self.hud_confirm_until = None;
                     self._tray.set_state(
@@ -1073,5 +1259,259 @@ impl AppController {
                 },
             }
         }
+    }
+}
+
+/// Maximum speech span handed to one transcription call during live dictation. Keeps every
+/// request inside Whisper's optimal context window and bounds cloud STT latency.
+const LIVE_MAX_CHUNK_MS: u32 = 9_000;
+/// Below this many samples (~0.2 s) a segment is a click/noise blip, not speech.
+const LIVE_MIN_CHUNK_SAMPLES: usize = 3_200;
+
+fn live_join_prefix(inserted: &str, next: &str) -> &'static str {
+    let Some(prev) = inserted.chars().last() else {
+        return "";
+    };
+    let Some(nxt) = next.chars().next() else {
+        return "";
+    };
+    if prev.is_whitespace() || nxt.is_whitespace() {
+        return "";
+    }
+    if ".,!?;:%)]}\"'»”".contains(nxt) || "[({/„«".contains(prev) {
+        return "";
+    }
+    " "
+}
+
+/// Erase the last `words` words from the live accumulator, returning
+/// `(characters_to_backspace, shortened_text)`.
+fn erase_trailing_words(accumulated: &str, words: usize) -> (usize, String) {
+    if words == 0 || accumulated.is_empty() {
+        return (0, accumulated.to_string());
+    }
+    let mut chars: Vec<char> = accumulated.chars().collect();
+    let mut removed = 0usize;
+    while matches!(chars.last(), Some(c) if c.is_whitespace()) {
+        chars.pop();
+        removed += 1;
+    }
+    let mut done = 0usize;
+    while done < words && !chars.is_empty() {
+        while matches!(chars.last(), Some(c) if !c.is_whitespace()) {
+            chars.pop();
+            removed += 1;
+        }
+        done += 1;
+        if done < words {
+            while matches!(chars.last(), Some(c) if c.is_whitespace()) {
+                chars.pop();
+                removed += 1;
+            }
+        }
+    }
+    (removed, chars.into_iter().collect())
+}
+
+/// Sequential live dictation worker: waits for a finished phrase, transcribes it, types it into
+/// the focused window, and repeats — so text always appears in the order it was spoken.
+fn run_live_dictation_worker(
+    source: audio::LiveChunkSource,
+    stop: Arc<AtomicBool>,
+    cfg: AppConfig,
+    app_category: String,
+    tx: Sender<WorkerEvent>,
+    session_id: u64,
+    #[cfg(feature = "local-whisper")] runtime_arc: Arc<
+        Mutex<Option<stt::LocalWhisperRuntime>>,
+    >,
+) {
+    let terms: Vec<String> = cfg.replacements.values().cloned().collect();
+    let pause_ms = (cfg.live_pause_seconds * 1000.0).round().clamp(350.0, 2500.0) as u32;
+    let started = Instant::now();
+    let mut inserted = String::new();
+    let mut chunk_count = 0u32;
+    let mut reported_words = 0u32;
+    let mut first_error: Option<String> = None;
+
+    loop {
+        let stopping = stop.load(Ordering::Relaxed);
+        let chunk = match source.take_ready(pause_ms, LIVE_MAX_CHUNK_MS) {
+            Some(c) => Some(c),
+            None if stopping => source.take_remaining(),
+            None => None,
+        };
+        let Some(samples) = chunk else {
+            if stopping {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            continue;
+        };
+        if samples.len() < LIVE_MIN_CHUNK_SAMPLES {
+            if stopping {
+                break;
+            }
+            continue;
+        }
+
+        let is_last_chunk = stopping && source.pending_samples() < LIVE_MIN_CHUNK_SAMPLES;
+        let transcript = {
+            #[cfg(feature = "local-whisper")]
+            {
+                let mut guard = runtime_arc.lock().unwrap_or_else(|e| e.into_inner());
+                transcribe_samples(&samples, &cfg, &mut guard, &terms)
+            }
+            #[cfg(not(feature = "local-whisper"))]
+            {
+                transcribe_samples(&samples, &cfg, &terms)
+            }
+        };
+        match transcript {
+            Err(err) => {
+                logging::log_error("live_stt", &err);
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
+            Ok(raw_text) => {
+                let raw_trimmed = raw_text.trim();
+                if !raw_trimmed.is_empty() {
+                    // Only a single-chunk utterance gets sentence-level punctuation & AI polish;
+                    // a fragment of a longer monologue must never be capitalized/terminated.
+                    let single_chunk = chunk_count == 0 && is_last_chunk;
+                    let inserted_chars = insert_live_phrase(
+                        raw_trimmed,
+                        single_chunk,
+                        &cfg,
+                        &app_category,
+                        &terms,
+                        &mut inserted,
+                    );
+                    if inserted_chars > 0 {
+                        chunk_count += 1;
+                        let words = inserted.split_whitespace().count() as u32;
+                        if words != reported_words {
+                            reported_words = words;
+                            let _ = tx.send(WorkerEvent::LiveDictationProgress {
+                                session_id,
+                                words,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if is_last_chunk {
+            break;
+        }
+    }
+
+    let total_words = inserted.split_whitespace().count() as u32;
+    let _ = tx.send(WorkerEvent::LiveDictationFinished {
+        session_id,
+        inserted_text: inserted.trim().to_string(),
+        words: total_words,
+        chunks: chunk_count,
+        latency_ms: started.elapsed().as_millis() as u64,
+        error: first_error,
+    });
+}
+
+/// Post-process one live phrase, handle deletions/Enter, and type it. Returns the number of
+/// characters sent to the target window (0 if nothing was typed).
+fn insert_live_phrase(
+    raw_text: &str,
+    single_chunk: bool,
+    cfg: &AppConfig,
+    app_category: &str,
+    terms: &[String],
+    inserted: &mut String,
+) -> usize {
+    let cmd = parse_voice_commands(raw_text, cfg.voice_commands, cfg.voice_send_command);
+    let (snippet_text, matched_snippet) = apply_voice_snippets(
+        &cmd.text,
+        &cfg.snippets,
+        clipboard::read_clipboard_text,
+    );
+
+    let mut text = if matched_snippet {
+        snippet_text
+    } else {
+        let opts = PostProcessOptions {
+            remove_fillers: cfg.remove_fillers,
+            smart_chat_punctuation: cfg.smart_chat_punctuation && single_chunk,
+            format_mode: cfg.format_mode,
+            app_category,
+            replacements: &cfg.replacements,
+        };
+        postprocess_transcript(&cmd.text, &opts)
+    };
+
+    if single_chunk
+        && cfg.ai_polish
+        && !matched_snippet
+        && !text.is_empty()
+        && is_ai_provider_configured(cfg)
+    {
+        match ai_polish::polish_transcript(&text, cfg, app_category, terms) {
+            Ok(polished) if !polished.is_empty() => text = polished,
+            Ok(_) => {}
+            Err(err) => logging::log_warn("ai_polish", &err),
+        }
+    }
+
+    if cmd.delete_sentence {
+        let to_erase = inserted.chars().count();
+        if to_erase > 0 {
+            clipboard::send_backspaces(to_erase);
+            inserted.clear();
+        }
+    } else if cmd.delete_words > 0 {
+        let (to_erase, shortened) = erase_trailing_words(inserted, cmd.delete_words);
+        if to_erase > 0 {
+            clipboard::send_backspaces(to_erase);
+            *inserted = shortened;
+        }
+    }
+
+    let mut typed = 0usize;
+    if !text.is_empty() {
+        let prefix = live_join_prefix(inserted, &text);
+        let to_type = format!("{prefix}{text}");
+        clipboard::type_text_unicode(&to_type);
+        typed = to_type.chars().count();
+        inserted.push_str(&to_type);
+    }
+    if cmd.press_enter {
+        clipboard::press_enter();
+        inserted.push('\n');
+    }
+    typed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_join_prefix_separates_phrases_but_not_punctuation() {
+        assert_eq!(live_join_prefix("", "Ala ma kota"), "");
+        assert_eq!(live_join_prefix("Ala ma", "kota"), " ");
+        assert_eq!(live_join_prefix("Ala ma ", "kota"), "");
+        assert_eq!(live_join_prefix("Ala ma kota", ", a kot ma Ale"), "");
+        assert_eq!(live_join_prefix("Ala ma kota.", "Kot ma Ale"), " ");
+    }
+
+    #[test]
+    fn erase_trailing_words_removes_exact_characters() {
+        let (count, text) = erase_trailing_words("Ala ma kota", 1);
+        assert_eq!(text, "Ala ma ");
+        assert_eq!(count, 4);
+        let (count, text) = erase_trailing_words("Ala ma kota ", 2);
+        assert_eq!(text, "Ala ");
+        assert_eq!(count, 8);
+        assert_eq!(erase_trailing_words("", 3).0, 0);
     }
 }

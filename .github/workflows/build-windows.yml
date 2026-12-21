@@ -161,7 +161,9 @@ jobs:
 
           ### Najważniejsze cechy
           - Błyskawiczny start (~6 MB instalator), niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).
-          - Niekradnący fokusu pływający pasek stanu podczas dyktowania (HUD), dynamiczna ikona stanu w zasobniku Windows i automatyczne zatrzymywanie po ciszy (VAD).
+          - Dyktowanie na żywo: gotowe zdania są rozpoznawane i wpisywane w aktywnym oknie przy naturalnych pauzach, w ścisłej kolejności, bez czekania na koniec wypowiedzi.
+          - Niezawodne długie wypowiedzi: dzielenie nagrania na okna ciszy (Whisper bez kontekstu i bez gubienia pierwszych zdań) oraz wklejanie przez schowek z natychmiastowym przywróceniem jego zawartości.
+          - Niekradnący fokusu pływający pasek stanu podczas dyktowania (HUD) z licznikiem słów wpisanych na żywo, dynamiczna ikona stanu w zasobniku Windows i automatyczne zatrzymywanie po ciszy (VAD).
           - Minimalistyczny interfejs (Ciemny / Jasny / Systemowy Windows) bez białego rozbłysku przy starcie + własny pasek tytułu z natywnym Aero Snap.
           - Blokada wielu instancji (single instance mutex), atomowy zapis konfiguracji, bezpieczny eksport/import kopii JSON i rotowane logi w `%LOCALAPPDATA%\VoiceTyper`.
           - Lokalny offline Whisper GGML, lokalna Ollama / OpenAI-compatible / Groq AI Polish & edycja `F10`, głosowe snippety ze zmiennymi, offline transkrypcja plików audio (WAV/MP3/FLAC/OGG/M4A → TXT/MD/SRT).

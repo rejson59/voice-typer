@@ -200,6 +200,32 @@ impl LocalWhisperRuntime {
         if samples.len() < 1600 {
             return Ok(String::new());
         }
+
+        // Whisper operates natively on <= 30 s windows; splitting long utterances at quiet
+        // RMS valleys around 20 s prevents timestamp drift and dropped early sentences.
+        let windows = crate::audio::split_samples_at_quiet_valleys(samples, 20, 24);
+        let mut combined = String::new();
+        for window in windows {
+            if window.len() < 1600 {
+                continue;
+            }
+            let piece = self.transcribe_window(window, language, context_terms)?;
+            if !piece.is_empty() {
+                if !combined.is_empty() {
+                    combined.push(' ');
+                }
+                combined.push_str(&piece);
+            }
+        }
+        Ok(combined.trim().to_string())
+    }
+
+    fn transcribe_window(
+        &self,
+        samples: &[f32],
+        language: &str,
+        context_terms: &[String],
+    ) -> Result<String, String> {
         let mut state = self
             .ctx
             .create_state()
@@ -213,6 +239,9 @@ impl LocalWhisperRuntime {
             .unwrap_or(4);
         params.set_n_threads(threads);
         params.set_translate(false);
+        params.set_no_context(true);
+        params.set_single_segment(false);
+        params.set_suppress_blank(true);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -318,7 +347,7 @@ pub fn transcribe_groq_cloud(
     let (content_type, body) = build_multipart_wav(&wav, "whisper-large-v3-turbo", language, &prompt);
 
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(45))
         .build();
     let resp = agent
         .post("https://api.groq.com/openai/v1/audio/transcriptions")
@@ -359,7 +388,7 @@ pub fn transcribe_deepgram_cloud(
     };
 
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(45))
         .build();
     let resp = agent
         .post(url)
@@ -402,7 +431,7 @@ pub fn transcribe_openai_compat_stt(
     let (content_type, body) = build_multipart_wav(&wav, "whisper-1", language, &prompt);
 
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(60))
         .build();
     let mut req = agent
         .post(&url)
@@ -436,15 +465,40 @@ pub fn transcribe_samples(
     context_terms: &[String],
 ) -> Result<String, String> {
     match cfg.stt_engine.as_str() {
-        "groq_cloud" => transcribe_groq_cloud(samples, &cfg.groq_api_key, &cfg.language, context_terms),
-        "deepgram" => transcribe_deepgram_cloud(samples, &cfg.deepgram_api_key, &cfg.language),
-        "openai_stt" => transcribe_openai_compat_stt(
-            samples,
-            &cfg.stt_server_url,
-            &cfg.ai_api_key,
-            &cfg.language,
-            context_terms,
-        ),
+        "groq_cloud" | "deepgram" | "openai_stt" => {
+            let windows = crate::audio::split_samples_at_quiet_valleys(samples, 40, 48);
+            let mut combined = String::new();
+            for window in windows {
+                if window.len() < 1600 {
+                    continue;
+                }
+                let piece = match cfg.stt_engine.as_str() {
+                    "groq_cloud" => transcribe_groq_cloud(
+                        window,
+                        &cfg.groq_api_key,
+                        &cfg.language,
+                        context_terms,
+                    )?,
+                    "deepgram" => {
+                        transcribe_deepgram_cloud(window, &cfg.deepgram_api_key, &cfg.language)?
+                    }
+                    _ => transcribe_openai_compat_stt(
+                        window,
+                        &cfg.stt_server_url,
+                        &cfg.ai_api_key,
+                        &cfg.language,
+                        context_terms,
+                    )?,
+                };
+                if !piece.is_empty() {
+                    if !combined.is_empty() {
+                        combined.push(' ');
+                    }
+                    combined.push_str(&piece);
+                }
+            }
+            Ok(combined.trim().to_string())
+        }
         _ => {
             #[cfg(feature = "local-whisper")]
             {

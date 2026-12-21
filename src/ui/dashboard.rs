@@ -23,13 +23,17 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mu
         ui.horizontal(|ui| {
             let (status_label, status_color) = match ctrl.state {
                 RecordingState::Idle => ("Gotowy do dyktowania".to_string(), p.success),
-                RecordingState::Listening => (
-                    format!(
-                        "Nagrywanie głosu…  {}",
-                        hud::format_elapsed_mmss(ctrl.recording_elapsed_secs())
-                    ),
-                    p.danger,
-                ),
+                RecordingState::Listening => {
+                    let elapsed = hud::format_elapsed_mmss(ctrl.recording_elapsed_secs());
+                    let label = if ctrl.live_words > 0 {
+                        format!("Nagrywanie głosu…  {elapsed} · {} sł. wpisane na żywo", ctrl.live_words)
+                    } else if ctrl.store.data.live_dictation {
+                        format!("Nagrywanie głosu…  {elapsed} · tryb na żywo aktywny")
+                    } else {
+                        format!("Nagrywanie głosu…  {elapsed}")
+                    };
+                    (label, p.danger)
+                }
                 RecordingState::ListeningAiEdit => (
                     format!(
                         "Nagrywanie edycji AI…  {}",
@@ -156,6 +160,30 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mu
                 },
             );
         }
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
+            "Wklejanie na żywo (Live)",
+            "Rozpoznaje i wpisuje gotowe zdania w trakcie mówienia (przy naturalnych pauzach) bez przerywania nagrania.",
+            |ui| {
+                if ctrl.store.data.live_dictation {
+                    let resp = ui.add(
+                        Slider::new(&mut ctrl.store.data.live_pause_seconds, 0.4..=2.0)
+                            .step_by(0.1)
+                            .suffix(" s"),
+                    );
+                    if resp.changed() {
+                        changed = true;
+                    }
+                }
+                if toggle_switch(ui, p, &mut ctrl.store.data.live_dictation).changed() {
+                    changed = true;
+                }
+            },
+        );
 
         subtle_divider(ui, p);
 

@@ -1,6 +1,9 @@
 #[cfg(windows)]
 mod platform {
+    use crate::win_integration;
     use std::ptr;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Mutex, OnceLock};
     use std::thread;
     use std::time::Duration;
     use windows_sys::Win32::System::DataExchange::{
@@ -15,6 +18,9 @@ mod platform {
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
         VK_BACK, VK_CONTROL, VK_RETURN,
     };
+
+    static PASTE_RESTORE_GEN: AtomicU64 = AtomicU64::new(0);
+    static PENDING_RESTORE_SNAP: OnceLock<Mutex<Option<ClipboardSnapshot>>> = OnceLock::new();
 
     struct SavedClipboardFormat {
         format: u32,
@@ -176,9 +182,9 @@ mod platform {
         }
     }
 
-    /// Type arbitrary UTF-8 text (including Polish diacritics & newlines) directly via Win32 SendInput
-    /// without touching the user's clipboard.
-    pub fn type_text_unicode(text: &str) {
+    /// Send Unicode characters in small paced batches so Windows' input queue never drops
+    /// characters even on long texts or slow web/Electron text editors.
+    fn type_text_chunked_unicode(text: &str) {
         if text.is_empty() {
             return;
         }
@@ -220,15 +226,121 @@ mod platform {
                 });
             }
         }
-        if !inputs.is_empty() {
+        // Max 16 characters (32 INPUT structs) per SendInput call prevents message-queue truncation.
+        const BATCH_EVENTS: usize = 32;
+        for (idx, chunk) in inputs.chunks(BATCH_EVENTS).enumerate() {
+            if idx > 0 {
+                thread::sleep(Duration::from_millis(3));
+            }
             unsafe {
                 SendInput(
-                    inputs.len() as u32,
-                    inputs.as_ptr(),
+                    chunk.len() as u32,
+                    chunk.as_ptr(),
                     std::mem::size_of::<INPUT>() as i32,
                 );
             }
         }
+    }
+
+    fn is_legacy_console_foreground() -> bool {
+        let (proc_name, _) = win_integration::active_foreground_app();
+        let lower = proc_name.to_ascii_lowercase();
+        lower == "cmd.exe" || lower == "conhost.exe"
+    }
+
+    /// Atomically paste arbitrarily long or multi-line text via Ctrl+V while preserving and
+    /// safely restoring the user's previous clipboard contents after the target app reads it.
+    fn paste_text_preserving_clipboard(text: &str) -> bool {
+        let lock = PENDING_RESTORE_SNAP.get_or_init(|| Mutex::new(None));
+        // Invalidate any pending restore from a previous chunk *before* touching the clipboard, so
+        // an older restore timer can never overwrite the text we are about to paste.
+        let my_gen = PASTE_RESTORE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+
+        let mut captured_fresh = false;
+        let mut snapshot_ok = true;
+        if let Ok(mut guard) = lock.lock() {
+            if guard.is_none() {
+                match snapshot_clipboard() {
+                    Some(snap) => {
+                        *guard = Some(snap);
+                        captured_fresh = true;
+                    }
+                    // Without a snapshot we could not restore the user's clipboard, so fall back
+                    // to direct Unicode typing instead of hijacking the clipboard.
+                    None => snapshot_ok = false,
+                }
+            }
+        }
+        if !snapshot_ok {
+            return false;
+        }
+
+        // Normalize bare LF to CRLF for maximum compatibility with Windows RichEdit/Notepad.
+        let normalized = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        if copy_text_to_clipboard(&normalized).is_err() {
+            if captured_fresh {
+                if let Ok(mut guard) = lock.lock() {
+                    *guard = None;
+                }
+            }
+            return false;
+        }
+
+        let seq_after_copy = unsafe { GetClipboardSequenceNumber() };
+        if let Ok(mut guard) = lock.lock() {
+            if let Some(ref mut snap) = *guard {
+                snap.seq_after_modify = seq_after_copy;
+            }
+        }
+
+        let inputs = [
+            vk_input(VK_CONTROL, false),
+            vk_input(b'V' as u16, false),
+            vk_input(b'V' as u16, true),
+            vk_input(VK_CONTROL, true),
+        ];
+        unsafe {
+            SendInput(4, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+        }
+
+        // Wait briefly so the foreground app consumes WM_PASTE before any subsequent live chunk
+        // can overwrite the clipboard.
+        thread::sleep(Duration::from_millis(85));
+
+        let _ = thread::Builder::new()
+            .name("voicetyper-clip-restore".to_string())
+            .spawn(move || {
+                // Give browsers / Electron / Office apps ample time to process WM_PASTE.
+                thread::sleep(Duration::from_millis(260));
+                if PASTE_RESTORE_GEN.load(Ordering::SeqCst) != my_gen {
+                    return;
+                }
+                let snap_opt = PENDING_RESTORE_SNAP
+                    .get()
+                    .and_then(|m| m.lock().ok())
+                    .and_then(|mut g| g.take());
+                if let Some(snap) = snap_opt {
+                    restore_clipboard(snap);
+                }
+            });
+
+        true
+    }
+
+    /// Insert arbitrary UTF-8 text (including Polish diacritics & newlines) reliably into any
+    /// active Windows field: uses fast clipboard Ctrl+V (with automatic snapshot/restore) for
+    /// sentences & multi-line text so no characters are ever dropped, and paced Unicode SendInput
+    /// for short snippets or legacy consoles.
+    pub fn type_text_unicode(text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let char_count = text.chars().count();
+        let needs_paste = (char_count > 24 || text.contains('\n')) && !is_legacy_console_foreground();
+        if needs_paste && paste_text_preserving_clipboard(text) {
+            return;
+        }
+        type_text_chunked_unicode(text);
     }
 
     pub fn send_backspaces(count: usize) {
@@ -240,12 +352,17 @@ mod platform {
             inputs.push(vk_input(VK_BACK, false));
             inputs.push(vk_input(VK_BACK, true));
         }
-        unsafe {
-            SendInput(
-                inputs.len() as u32,
-                inputs.as_ptr(),
-                std::mem::size_of::<INPUT>() as i32,
-            );
+        for (idx, chunk) in inputs.chunks(32).enumerate() {
+            if idx > 0 {
+                thread::sleep(Duration::from_millis(2));
+            }
+            unsafe {
+                SendInput(
+                    chunk.len() as u32,
+                    chunk.as_ptr(),
+                    std::mem::size_of::<INPUT>() as i32,
+                );
+            }
         }
     }
 
