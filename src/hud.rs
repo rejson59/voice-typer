@@ -10,6 +10,8 @@ pub enum HudMode {
         ai_edit: bool,
         elapsed_secs: u64,
         level: f32,
+        /// Words already typed live during this dictation (0 hides the counter).
+        live_words: u32,
     },
     Processing,
     Confirmed {
@@ -88,7 +90,7 @@ mod imp {
     }
 
     const WM_HUD_UPDATE: u32 = WM_APP + 55;
-    const BASE_WIDTH: f32 = 248.0;
+    const BASE_WIDTH: f32 = 268.0;
     const BASE_HEIGHT: f32 = 42.0;
 
     static HUD_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -318,6 +320,7 @@ mod imp {
                 ai_edit,
                 elapsed_secs,
                 level,
+                live_words,
             } => {
                 let col = if *ai_edit {
                     if snap.is_dark {
@@ -329,7 +332,15 @@ mod imp {
                     rgb_to_colorref(220, 82, 82)
                 };
                 let prefix = if *ai_edit { "Edycja AI" } else { "Nagrywanie" };
-                let text = format!("{prefix}  {}", format_elapsed_mmss(*elapsed_secs));
+                let text = if *live_words > 0 {
+                    format!(
+                        "{prefix}  {} · {} sł.",
+                        format_elapsed_mmss(*elapsed_secs),
+                        live_words
+                    )
+                } else {
+                    format!("{prefix}  {}", format_elapsed_mmss(*elapsed_secs))
+                };
                 (col, text, Some(*level))
             }
             HudMode::Processing => {

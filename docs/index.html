@@ -280,6 +280,18 @@
           <article class="feature-card">
             <div class="feature-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 11h3a2 2 0 0 1 2 2v3"></path>
+                <path d="M12 3v18"></path>
+                <path d="M18 11h-3a2 2 0 0 0-2 2v3"></path>
+              </svg>
+            </div>
+            <h3 data-i18n="feat.liveTitle">Dyktowanie na żywo — zdania pojawiają się, gdy mówisz</h3>
+            <p data-i18n="feat.liveDesc">Gotowe zdania są rozpoznawane i wpisywane w aktywnym oknie przy naturalnych pauzach (czułość 0,4–2,0 s), w ścisłej kolejności i bez czekania na koniec wypowiedzi. Długie monologi są dzielone na okna ciszy, więc Whisper nigdy nie gubi początku, a wklejanie przez schowek natychmiast przywraca jego wcześniejszą zawartość.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 20h9"></path>
                 <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
               </svg>
@@ -320,8 +332,8 @@
                 <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
               </svg>
             </div>
-            <h3>Ergonomia zasobnika i aktualizacje w 2 sekundy</h3>
-            <p>VoiceTyper oferuje niekradnący fokusu pływający HUD ze wskaźnikiem poziomu głosu, dynamiczną ikonę stanu w zasobniku Windows, auto-stop po ciszy (VAD), statystyki zaoszczędzonego czasu, bezpieczny eksport/import kopii konfiguracji JSON oraz weryfikowany aktualizator SHA-256.</p>
+            <h3>Dyktowanie na żywo, ergonomia zasobnika i aktualizacje w 2 sekundy</h3>
+            <p>VoiceTyper wpisuje gotowe zdania w trakcie mówienia (z licznikiem słów w pigułce HUD), nigdy nie gubi początku długiej wypowiedzi i wkleja tekst przez schowek z natychmiastowym przywróceniem jego zawartości. Do tego niekradnący fokusu pływający HUD ze wskaźnikiem poziomu głosu, dynamiczna ikona stanu w zasobniku Windows, auto-stop po ciszy (VAD), statystyki zaoszczędzonego czasu, bezpieczny eksport/import kopii konfiguracji JSON oraz weryfikowany aktualizator SHA-256.</p>
             <div class="feature-tags">
               <span>Audio Ducking</span>
               <span>Boczne przyciski myszy</span>
@@ -531,6 +543,14 @@
         </div>
 
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
+          <article class="changelog-card">
+            <div class="changelog-card-head">
+              <strong>v2.2.0 · Rust</strong>
+              <span>Dyktowanie na żywo</span>
+            </div>
+            <h3>Wpisywanie zdań w trakcie mówienia</h3>
+            <p>VoiceTyper rozpoznaje i wkleja gotowe zdania przy naturalnych pauzach, w ścisłej kolejności, bez czekania na koniec wypowiedzi. Długie monologi nie gubią już pierwszych zdań, a wklejanie przez schowek natychmiast przywraca jego wcześniejszą zawartość.</p>
+          </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
               <strong>v2.1.0 · Rust</strong>

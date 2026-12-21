@@ -1,9 +1,9 @@
 {
   "name": "VoiceTyper",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "download_url": "https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe",
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
   "published_at": "2026-12-20T14:00:00Z",
-  "notes": "VoiceTyper 2.1.0 (natywny Rust dla Windows 10/11): niekradnący fokusu pływający HUD dyktowania, dynamiczna ikona stanu w zasobniku Windows, inteligentny auto-stop po ciszy (VAD), rozszerzony tryb kodu, metryka zaoszczędzonego czasu oraz bezpieczny eksport/import kopii konfiguracji JSON."
+  "notes": "VoiceTyper 2.2.0 (natywny Rust dla Windows 10/11): dyktowanie na żywo (wpisywanie zdań w trakcie mówienia przy naturalnych pauzach), niezawodne wklejanie długich wypowiedzi przez schowek z zachowaniem jego zawartości, dzielenie długich nagrań na okna ciszy dla Whisper bez gubienia pierwszych zdań oraz limit czasu chmury 45 s."
 }

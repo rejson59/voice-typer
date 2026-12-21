@@ -145,6 +145,8 @@ pub struct AppConfig {
     pub auto_gain: bool,
     pub auto_stop_silence: bool,
     pub auto_stop_seconds: f32,
+    pub live_dictation: bool,
+    pub live_pause_seconds: f32,
 
     // Postprocessing & AI
     pub remove_fillers: bool,
@@ -213,6 +215,8 @@ impl Default for AppConfig {
             auto_gain: true,
             auto_stop_silence: false,
             auto_stop_seconds: 1.8,
+            live_dictation: true,
+            live_pause_seconds: 0.7,
             remove_fillers: true,
             smart_chat_punctuation: true,
             smart_spacing: true,
@@ -272,6 +276,7 @@ impl AppConfig {
         self.noise_gate = self.noise_gate.clamp(0.0, 0.08);
         self.gain = self.gain.clamp(0.2, 4.0);
         self.auto_stop_seconds = self.auto_stop_seconds.clamp(0.6, 6.0);
+        self.live_pause_seconds = self.live_pause_seconds.clamp(0.35, 2.5);
         if !matches!(self.release_channel.as_str(), "stable" | "preview") {
             self.release_channel = "stable".to_string();
         }

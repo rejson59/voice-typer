@@ -130,6 +130,73 @@ impl AudioConditioner {
     }
 }
 
+/// Shared, thread-safe view over a live recording buffer.
+///
+/// CPAL streams are `!Send`, so live dictation workers never touch [`CaptureHandle`]; they only
+/// drain this handle, which stays valid until the very last sample is consumed.
+#[derive(Clone)]
+pub struct LiveChunkSource {
+    buffer: Arc<Mutex<Vec<f32>>>,
+    chunk_speech_ms: Arc<AtomicU32>,
+    chunk_trailing_silence_ms: Arc<AtomicU32>,
+}
+
+impl LiveChunkSource {
+    /// Slice off a completed speech segment as soon as it is available.
+    ///
+    /// Cuts either on a natural breathing pause (`pause_ms` of trailing silence after at least
+    /// 550 ms of speech) OR at the quietest RMS valley near `max_chunk_ms` during continuous
+    /// non-stop speech so Whisper never exceeds its optimal context window.
+    pub fn take_ready(&self, pause_ms: u32, max_chunk_ms: u32) -> Option<Vec<f32>> {
+        let speech_ms = self.chunk_speech_ms.load(Ordering::Relaxed);
+        let trailing_sil = self.chunk_trailing_silence_ms.load(Ordering::Relaxed);
+        let max_samples = ((max_chunk_ms as usize) * TARGET_SAMPLE_RATE as usize) / 1000;
+        let min_pause_samples = (TARGET_SAMPLE_RATE as usize * 8) / 10; // >= 0.8 s
+
+        let mut guard = self.buffer.lock().ok()?;
+
+        // Case A: Natural pause between sentences/clauses.
+        if speech_ms >= 550 && trailing_sil >= pause_ms && guard.len() >= min_pause_samples {
+            let chunk = std::mem::take(&mut *guard);
+            self.chunk_speech_ms.store(0, Ordering::Relaxed);
+            self.chunk_trailing_silence_ms.store(0, Ordering::Relaxed);
+            return Some(chunk);
+        }
+
+        // Case B: Continuous monologue without pauses — split at the quietest valley near the cap.
+        if guard.len() >= max_samples && max_samples >= TARGET_SAMPLE_RATE as usize * 4 {
+            let search_start = max_samples.saturating_sub(TARGET_SAMPLE_RATE as usize * 3);
+            let split_idx = find_quiet_valley_split(&guard, search_start, guard.len());
+            if split_idx >= TARGET_SAMPLE_RATE as usize * 2 {
+                let tail = guard.split_off(split_idx);
+                let chunk = std::mem::replace(&mut *guard, tail);
+                let tail_ms = ((guard.len() as u64 * 1000) / TARGET_SAMPLE_RATE as u64) as u32;
+                self.chunk_speech_ms.store(tail_ms.min(600), Ordering::Relaxed);
+                self.chunk_trailing_silence_ms.store(0, Ordering::Relaxed);
+                return Some(chunk);
+            }
+        }
+
+        None
+    }
+
+    /// Drain everything captured so far (used once recording has been stopped).
+    pub fn take_remaining(&self) -> Option<Vec<f32>> {
+        let mut guard = self.buffer.lock().ok()?;
+        if guard.is_empty() {
+            return None;
+        }
+        let chunk = std::mem::take(&mut *guard);
+        self.chunk_speech_ms.store(0, Ordering::Relaxed);
+        self.chunk_trailing_silence_ms.store(0, Ordering::Relaxed);
+        Some(chunk)
+    }
+
+    pub fn pending_samples(&self) -> usize {
+        self.buffer.lock().map(|g| g.len()).unwrap_or(0)
+    }
+}
+
 pub struct CaptureHandle {
     _stream: Stream,
     buffer: Arc<Mutex<Vec<f32>>>,
@@ -137,6 +204,8 @@ pub struct CaptureHandle {
     active: Arc<AtomicBool>,
     speech_detected: Arc<AtomicBool>,
     silence_ms_after_speech: Arc<AtomicU32>,
+    chunk_speech_ms: Arc<AtomicU32>,
+    chunk_trailing_silence_ms: Arc<AtomicU32>,
 }
 
 impl CaptureHandle {
@@ -176,6 +245,8 @@ impl CaptureHandle {
         let speech_detected = Arc::new(AtomicBool::new(false));
         let speech_ms = Arc::new(AtomicU32::new(0));
         let silence_ms_after_speech = Arc::new(AtomicU32::new(0));
+        let chunk_speech_ms = Arc::new(AtomicU32::new(0));
+        let chunk_trailing_silence_ms = Arc::new(AtomicU32::new(0));
         let conditioner = Arc::new(Mutex::new(AudioConditioner::new(noise_gate, gain, auto_gain)));
 
         let buf_c = buffer.clone();
@@ -184,6 +255,8 @@ impl CaptureHandle {
         let sp_det_c = speech_detected.clone();
         let sp_ms_c = speech_ms.clone();
         let sil_ms_c = silence_ms_after_speech.clone();
+        let ch_sp_c = chunk_speech_ms.clone();
+        let ch_sil_c = chunk_trailing_silence_ms.clone();
         let cond_c = conditioner.clone();
 
         let err_fn = |err| {
@@ -209,13 +282,20 @@ impl CaptureHandle {
                     sp_det_c.store(true, Ordering::Relaxed);
                 }
                 sil_ms_c.store(0, Ordering::Relaxed);
-            } else if sp_det_c.load(Ordering::Relaxed) {
-                sil_ms_c.fetch_add(frame_ms, Ordering::Relaxed);
+                ch_sp_c.fetch_add(frame_ms, Ordering::Relaxed);
+                ch_sil_c.store(0, Ordering::Relaxed);
+            } else {
+                if sp_det_c.load(Ordering::Relaxed) {
+                    sil_ms_c.fetch_add(frame_ms, Ordering::Relaxed);
+                }
+                if ch_sp_c.load(Ordering::Relaxed) > 0 {
+                    ch_sil_c.fetch_add(frame_ms, Ordering::Relaxed);
+                }
             }
             if record_buffer {
                 if let Ok(mut guard) = buf_c.lock() {
-                    // Cap in-RAM recording buffer at 5 minutes to stay lightweight.
-                    const MAX_SAMPLES: usize = TARGET_SAMPLE_RATE as usize * 300;
+                    // Cap single un-drained buffer at 15 minutes (in live mode it drains every few seconds).
+                    const MAX_SAMPLES: usize = TARGET_SAMPLE_RATE as usize * 900;
                     if guard.len() + resampled.len() <= MAX_SAMPLES {
                         guard.extend_from_slice(&resampled);
                     }
@@ -280,6 +360,8 @@ impl CaptureHandle {
             active,
             speech_detected,
             silence_ms_after_speech,
+            chunk_speech_ms,
+            chunk_trailing_silence_ms,
         })
     }
 
@@ -290,6 +372,23 @@ impl CaptureHandle {
     pub fn should_auto_stop(&self, silence_limit_ms: u32) -> bool {
         self.speech_detected.load(Ordering::Relaxed)
             && self.silence_ms_after_speech.load(Ordering::Relaxed) >= silence_limit_ms
+    }
+
+    /// Cloneable `Send + Sync` handle over the recording buffer so a background worker can
+    /// stream chunks while the UI thread keeps owning the CPAL stream.
+    pub fn live_source(&self) -> LiveChunkSource {
+        LiveChunkSource {
+            buffer: self.buffer.clone(),
+            chunk_speech_ms: self.chunk_speech_ms.clone(),
+            chunk_trailing_silence_ms: self.chunk_trailing_silence_ms.clone(),
+        }
+    }
+
+    /// Stop capturing audio immediately but keep the recorded buffer available through
+    /// [`CaptureHandle::live_source`] so a live worker can finish the tail.
+    pub fn stop_capture(self) {
+        self.active.store(false, Ordering::SeqCst);
+        drop(self._stream);
     }
 
     pub fn stop_and_take_samples(self) -> Vec<f32> {
@@ -367,6 +466,69 @@ pub fn encode_wav_pcm16(samples: &[f32]) -> Result<Vec<u8>, String> {
     Ok(cursor.into_inner())
 }
 
+/// Locate the quietest 40 ms RMS energy valley inside `[search_start, search_end]`
+/// so long monologues are split between words rather than mid-syllable.
+pub fn find_quiet_valley_split(samples: &[f32], search_start: usize, search_end: usize) -> usize {
+    let end = search_end.min(samples.len());
+    let start = search_start.min(end);
+    const WIN: usize = 640; // 40 ms at 16 kHz
+    const STEP: usize = 160; // 10 ms stride
+    if end.saturating_sub(start) <= WIN {
+        return end;
+    }
+    let mut best_pos = end;
+    let mut best_energy = f32::MAX;
+    let mut pos = start;
+    while pos + WIN <= end {
+        let energy: f32 = samples[pos..pos + WIN].iter().map(|s| s * s).sum();
+        if energy < best_energy {
+            best_energy = energy;
+            best_pos = pos + WIN / 2;
+        }
+        pos += STEP;
+    }
+    best_pos
+}
+
+/// Partition an arbitrarily long 16 kHz mono recording into sequential slices no longer than
+/// `max_chunk_secs`, cutting at quiet RMS valleys around `target_chunk_secs` so Whisper never
+/// truncates or drops early sentences on long utterances.
+pub fn split_samples_at_quiet_valleys(
+    samples: &[f32],
+    target_chunk_secs: usize,
+    max_chunk_secs: usize,
+) -> Vec<&[f32]> {
+    let sr = TARGET_SAMPLE_RATE as usize;
+    let max_len = max_chunk_secs.max(5) * sr;
+    if samples.len() <= max_len {
+        return if samples.is_empty() {
+            Vec::new()
+        } else {
+            vec![samples]
+        };
+    }
+
+    let target_len = target_chunk_secs.clamp(4, max_chunk_secs) * sr;
+    let mut chunks = Vec::new();
+    let mut offset = 0usize;
+    while offset < samples.len() {
+        let remaining = samples.len() - offset;
+        if remaining <= max_len {
+            chunks.push(&samples[offset..]);
+            break;
+        }
+        let search_start = (offset + target_len.saturating_sub(3 * sr)).min(samples.len());
+        let search_end = (offset + max_len).min(samples.len());
+        let mut split = find_quiet_valley_split(samples, search_start, search_end);
+        if split <= offset + sr {
+            split = (offset + target_len).min(samples.len());
+        }
+        chunks.push(&samples[offset..split]);
+        offset = split;
+    }
+    chunks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,5 +559,54 @@ mod tests {
         let mut silence = vec![0.0005f32; 320];
         let rms = cond.process_frame(&mut silence);
         assert!(rms < 0.001);
+    }
+
+    #[test]
+    fn live_chunk_source_releases_one_pause_delimited_segment_at_a_time() {
+        let buffer = Arc::new(Mutex::new(vec![0.2f32; 16000]));
+        let source = LiveChunkSource {
+            buffer: buffer.clone(),
+            chunk_speech_ms: Arc::new(AtomicU32::new(1200)),
+            chunk_trailing_silence_ms: Arc::new(AtomicU32::new(800)),
+        };
+        let chunk = source.take_ready(700, 9000).expect("ready pause chunk");
+        assert_eq!(chunk.len(), 16000);
+        assert!(buffer.lock().unwrap().is_empty());
+        assert!(source.take_ready(700, 9000).is_none());
+        assert_eq!(source.pending_samples(), 0);
+    }
+
+    #[test]
+    fn live_chunk_source_keeps_tail_until_recording_stops() {
+        let buffer = Arc::new(Mutex::new(vec![0.2f32; 5000]));
+        let source = LiveChunkSource {
+            buffer: buffer.clone(),
+            chunk_speech_ms: Arc::new(AtomicU32::new(310)),
+            chunk_trailing_silence_ms: Arc::new(AtomicU32::new(0)),
+        };
+        assert!(source.take_ready(700, 9000).is_none());
+        assert_eq!(source.pending_samples(), 5000);
+        let tail = source.take_remaining().expect("tail");
+        assert_eq!(tail.len(), 5000);
+        assert!(source.take_remaining().is_none());
+    }
+
+    #[test]
+    fn quiet_valley_splitter_cuts_long_audio_in_silence_without_dropping_samples() {
+        let sr = TARGET_SAMPLE_RATE as usize;
+        // 50 seconds of speech with a quiet pause around 20s and 40s
+        let mut samples = vec![0.25f32; 50 * sr];
+        for s in &mut samples[19 * sr..21 * sr] {
+            *s = 0.0001;
+        }
+        for s in &mut samples[39 * sr..41 * sr] {
+            *s = 0.0001;
+        }
+        let chunks = split_samples_at_quiet_valleys(&samples, 20, 24);
+        assert_eq!(chunks.len(), 3);
+        let total: usize = chunks.iter().map(|c| c.len()).sum();
+        assert_eq!(total, samples.len());
+        // First split should land inside the 19s..21s quiet pause
+        assert!(chunks[0].len() >= 19 * sr && chunks[0].len() <= 21 * sr);
     }
 }
