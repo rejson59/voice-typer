@@ -433,9 +433,11 @@ pub fn transcript_plausible(text: &str, language: &str) -> bool {
     if words.len() <= 2 {
         return true;
     }
+    // Some short words collide between the two languages ("go", "to", "i"), so compare counts
+    // instead of requiring a zero Polish score: an English sentence must dominate clearly.
     let pl_hits = polish_language_score(trimmed);
     let en_hits = english_language_score(trimmed);
-    !(pl_hits == 0 && en_hits >= 2)
+    !(en_hits >= 2 && en_hits >= pl_hits + 2)
 }
 
 // ---------------------------------------------------------------------------------------------
