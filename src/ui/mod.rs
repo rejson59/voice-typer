@@ -47,6 +47,7 @@ pub struct VoiceTyperApp {
     icon_texture: Option<TextureHandle>,
     chrome_installed: bool,
     revealed_window: bool,
+    window_focused: bool,
     start_minimized: bool,
     quitting: bool,
     last_theme_poll: Instant,
@@ -91,6 +92,7 @@ impl VoiceTyperApp {
             icon_texture,
             chrome_installed: false,
             revealed_window: false,
+            window_focused: false,
             start_minimized,
             quitting: false,
             last_theme_poll: Instant::now(),
@@ -413,7 +415,7 @@ impl VoiceTyperApp {
                 // Bottom version & privacy indicator
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                     ui.label(
-                        RichText::new(format!("v{}  •  Rust", product::PRODUCT_VERSION))
+                        RichText::new(format!("v{}  •  Rust", product::version_label()))
                             .size(11.2)
                             .color(p.text_muted),
                     );
@@ -520,6 +522,14 @@ impl eframe::App for VoiceTyperApp {
                 self.chrome_installed = true;
             }
         }
+        // The tray app may run for days: refresh the update status whenever the user brings the
+        // window forward, so "no update" is never a stale answer.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        if focused && !self.window_focused {
+            self.ctrl.check_updates_on_window_open();
+        }
+        self.window_focused = focused;
+
         if !self.revealed_window {
             self.revealed_window = true;
             if self.start_minimized {

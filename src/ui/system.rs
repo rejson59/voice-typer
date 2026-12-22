@@ -204,7 +204,7 @@ pub fn show(
             card_title(
                 ui,
                 p,
-                &format!("Aktualizacje (wersja {})", product::PRODUCT_VERSION),
+                &format!("Aktualizacje (wersja {})", product::version_label()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let busy = matches!(
@@ -231,6 +231,30 @@ pub fn show(
                     changed = true;
                 }
             },
+        );
+
+        ui.label(
+            RichText::new(match ctrl.last_update_check {
+                Some(at) => {
+                    let secs = at.elapsed().as_secs();
+                    if secs < 60 {
+                        "Ostatnie sprawdzenie: przed chwilą. Aplikacja sprawdza aktualizacje także w tle co 30 minut.".to_string()
+                    } else if secs < 3600 {
+                        format!(
+                            "Ostatnie sprawdzenie: {} min temu. Aplikacja sprawdza aktualizacje także w tle co 30 minut.",
+                            secs / 60
+                        )
+                    } else {
+                        format!(
+                            "Ostatnie sprawdzenie: {} godz. temu. Aplikacja sprawdza aktualizacje także w tle co 30 minut.",
+                            secs / 3600
+                        )
+                    }
+                }
+                None => "Sprawdzanie jeszcze się nie odbyło — uruchom je przyciskiem powyżej.".to_string(),
+            })
+            .size(12.0)
+            .color(p.text_muted),
         );
 
         subtle_divider(ui, p);
@@ -277,9 +301,13 @@ pub fn show(
             }
             UpdateState::UpToDate { latest } => {
                 ui.label(
-                    RichText::new(format!("Posiadasz najnowszą wersję ({latest})."))
-                        .size(12.8)
-                        .color(p.success),
+                    RichText::new(format!(
+                        "Brak nowszej wersji — najnowsza w kanale: {} · Twoja kompilacja: {}.",
+                        latest,
+                        product::version_label()
+                    ))
+                    .size(12.8)
+                    .color(p.success),
                 );
             }
             UpdateState::Available(manifest) => {
@@ -292,7 +320,7 @@ pub fn show(
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!("Dostępna wersja {}", manifest.version))
+                                RichText::new(format!("Dostępna wersja {}", manifest.version_label()))
                                     .strong()
                                     .color(p.text_primary),
                             );

@@ -13,7 +13,15 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
 $Meta = Get-Content (Join-Path $Root "product.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-Write-Host "==> Building $($Meta.name) v$($Meta.version) (Rust Release)" -ForegroundColor Cyan
+
+# CI publishes one release per build ("v2.3.1-build.112"). The run number is embedded into the
+# binary and the manifest so the updater can offer a rebuild of the same semantic version.
+$BuildNumber = 0
+if ($env:GITHUB_RUN_NUMBER -and ($env:GITHUB_RUN_NUMBER -match '^\d+$')) {
+    $BuildNumber = [int]$env:GITHUB_RUN_NUMBER
+}
+$env:VOICETYPER_BUILD = "$BuildNumber"
+Write-Host "==> Building $($Meta.name) v$($Meta.version) build $BuildNumber (Rust Release)" -ForegroundColor Cyan
 
 # Ensure LLVM/libclang is discoverable for whisper-rs bindgen on Windows
 if (-not $env:LIBCLANG_PATH) {
@@ -165,11 +173,12 @@ if (-not $SkipInstaller) {
     $ManifestObj = [ordered]@{
         name         = $Meta.name
         version      = $Meta.version
+        build        = $BuildNumber
         download_url = "https://github.com/$($Meta.repo_slug)/releases/latest/download/$($Meta.installer_base_name).exe"
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) w Rust dla Windows x64: dyktowanie zawsze po polsku (polski kontekst startowy, blokada jezyka, pomijanie fragmentow w obcym jezyku), korekta AI z budzetem 9 s i odrzucaniem tlumaczen oraz streszczen, model AI wczytywany raz i trzymany w pamieci, szybsze rozpoznawanie mowy (wycinanie ciszy, watki rdzeni fizycznych), autokorekta pisania, dyktowanie na zywo, HUD z licznikiem slow, lokalny Whisper offline i weryfikowane aktualizacje SHA-256."
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: aktualizacje wykrywane takze w tle (kontrola co 30 minut i przy otwarciu okna), numer kompilacji w wersji, manifest bez cache CDN, powiadomienie HUD o nowej wersji, dyktowanie zawsze po polsku, korekta AI z budzetem 9 s bez tlumaczen, szybsze rozpoznawanie mowy, autokorekta pisania, HUD, lokalny Whisper offline i weryfikacja SHA-256."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 

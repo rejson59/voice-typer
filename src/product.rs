@@ -6,6 +6,16 @@ use std::path::{Path, PathBuf};
 
 include!(concat!(env!("OUT_DIR"), "/product_meta.rs"));
 
+/// Human readable version, e.g. `2.3.1 (build 113)`. Local developer builds have build `0` and
+/// therefore show the bare semantic version.
+pub fn version_label() -> String {
+    if PRODUCT_BUILD > 0 {
+        format!("{PRODUCT_VERSION} (build {PRODUCT_BUILD})")
+    } else {
+        PRODUCT_VERSION.to_string()
+    }
+}
+
 /// Embedded 256x256 PNG icon bytes so UI and window icons work regardless of CWD.
 pub const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../assets/voicetyper.png");
 

@@ -49,6 +49,7 @@ fn parse_ico_sizes(bytes: &[u8]) -> Vec<u16> {
 
 fn main() {
     println!("cargo:rerun-if-changed=product.json");
+    println!("cargo:rerun-if-env-changed=VOICETYPER_BUILD");
     println!("cargo:rerun-if-changed=assets/voicetyper.ico");
     println!("cargo:rerun-if-changed=assets/voicetyper.png");
     println!("cargo:rerun-if-changed=assets/VoiceTyper.exe.manifest");
@@ -85,6 +86,14 @@ fn main() {
         meta.icon_png
     );
 
+    // CI publishes one release per build ("v2.3.1-build.112"); the build number must be inside
+    // the binary so the updater can tell two builds of the same semantic version apart.
+    let build_number: u64 = env::var("VOICETYPER_BUILD")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR not set");
     let generated_path = Path::new(&out_dir).join("product_meta.rs");
     let code = format!(
@@ -93,6 +102,7 @@ pub const PRODUCT_NAME: &str = {name:?};
 pub const APP_ID: &str = {app_id:?};
 pub const INSTALLER_GUID: &str = {installer_guid:?};
 pub const PRODUCT_VERSION: &str = {version:?};
+pub const PRODUCT_BUILD: u64 = {build_number};
 pub const PRODUCT_DESCRIPTION: &str = {description:?};
 pub const PUBLISHER: &str = {publisher:?};
 pub const COPYRIGHT: &str = {copyright:?};
@@ -113,6 +123,7 @@ pub const RELEASES_API_URL: &str = {releases_api_url:?};
         app_id = meta.app_id,
         installer_guid = meta.installer_guid,
         version = meta.version,
+        build_number = build_number,
         description = meta.description,
         publisher = meta.publisher,
         copyright = meta.copyright,
