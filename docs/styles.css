@@ -1112,6 +1112,13 @@ a:hover {
   margin-bottom: 16px;
 }
 
+.download-autoupdate {
+  margin: 0 0 14px;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
 .download-links {
   display: flex;
   flex-wrap: wrap;
