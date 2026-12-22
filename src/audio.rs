@@ -466,6 +466,78 @@ pub fn encode_wav_pcm16(samples: &[f32]) -> Result<Vec<u8>, String> {
     Ok(cursor.into_inner())
 }
 
+/// RMS of a 20 ms window at 16 kHz, used by the silence helpers below.
+fn frame_rms_20ms(samples: &[f32], frame_index: usize) -> f32 {
+    const FRAME: usize = 320; // 20 ms @ 16 kHz
+    let start = frame_index * FRAME;
+    let end = (start + FRAME).min(samples.len());
+    if end <= start {
+        return 0.0;
+    }
+    let slice = &samples[start..end];
+    (slice.iter().map(|s| s * s).sum::<f32>() / slice.len() as f32).sqrt()
+}
+
+/// `true` when the recording contains no speech at all (microphone muted, wrong device or a
+/// silent room). Transcribing such audio wastes seconds of CPU and makes Whisper invent words,
+/// so callers skip it entirely.
+pub fn is_probably_silence(samples: &[f32]) -> bool {
+    const FRAME: usize = 320;
+    if samples.len() < FRAME {
+        return true;
+    }
+    let mut peak = 0.0f32;
+    let mut frames = 0usize;
+    let mut i = 0usize;
+    while i * FRAME + FRAME <= samples.len() {
+        peak = peak.max(frame_rms_20ms(samples, i));
+        frames += 1;
+        i += 1;
+    }
+    if frames == 0 {
+        return true;
+    }
+    // ~ -54 dBFS: quieter than any usable speech, above pure digital silence.
+    peak < 0.002
+}
+
+/// Trim leading and trailing near-silence (keeping a 120 ms margin) so Whisper never spends
+/// compute on dead air — the single cheapest speed-up for hand-held dictation — and so it has
+/// less opportunity to hallucinate on silence at the start of a recording.
+pub fn trim_silence(samples: &[f32]) -> &[f32] {
+    const FRAME: usize = 320; // 20 ms
+    const MARGIN: usize = 1920; // 120 ms
+    if samples.len() < FRAME * 8 || is_probably_silence(samples) {
+        return samples;
+    }
+    let total_frames = samples.len() / FRAME;
+    let mut loudest = 0.0f32;
+    for i in 0..total_frames {
+        loudest = loudest.max(frame_rms_20ms(samples, i));
+    }
+    // Relative gate: 6% of the loudest frame (adaptive to mic gain), with an absolute floor.
+    let gate = (loudest * 0.06).max(0.0015);
+
+    let mut first = 0usize;
+    while first < total_frames && frame_rms_20ms(samples, first) <= gate {
+        first += 1;
+    }
+    if first >= total_frames {
+        return samples;
+    }
+    let mut last = total_frames;
+    while last > first && frame_rms_20ms(samples, last - 1) <= gate {
+        last -= 1;
+    }
+    let start = (first * FRAME).saturating_sub(MARGIN);
+    let end = (last * FRAME + MARGIN).min(samples.len());
+    if end <= start {
+        samples
+    } else {
+        &samples[start..end]
+    }
+}
+
 /// Locate the quietest 40 ms RMS energy valley inside `[search_start, search_end]`
 /// so long monologues are split between words rather than mid-syllable.
 pub fn find_quiet_valley_split(samples: &[f32], search_start: usize, search_end: usize) -> usize {
@@ -589,6 +661,28 @@ mod tests {
         let tail = source.take_remaining().expect("tail");
         assert_eq!(tail.len(), 5000);
         assert!(source.take_remaining().is_none());
+    }
+
+    #[test]
+    fn trim_silence_removes_dead_air_but_keeps_speech() {
+        let sr = TARGET_SAMPLE_RATE as usize;
+        let mut samples = vec![0.0f32; 3 * sr]; // 3 s silence
+        for (i, s) in samples[1 * sr..2 * sr].iter_mut().enumerate() {
+            *s = 0.3 * ((i as f32) * 0.05).sin();
+        }
+        let trimmed = trim_silence(&samples);
+        assert!(trimmed.len() < 2 * sr, "trims dead air: {}", trimmed.len());
+        assert!(trimmed.len() > sr, "keeps the speech: {}", trimmed.len());
+    }
+
+    #[test]
+    fn detects_silent_and_live_audio() {
+        let sr = TARGET_SAMPLE_RATE as usize;
+        assert!(is_probably_silence(&vec![0.0f32; sr]));
+        assert!(is_probably_silence(&vec![0.0002f32; sr]));
+        let tone: Vec<f32> = (0..sr).map(|i| 0.2 * (i as f32 * 0.07).sin()).collect();
+        assert!(!is_probably_silence(&tone));
+        assert_eq!(trim_silence(&tone).len(), tone.len());
     }
 
     #[test]

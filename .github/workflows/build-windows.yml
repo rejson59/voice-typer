@@ -161,6 +161,9 @@ jobs:
 
           ### Najważniejsze cechy
           - Błyskawiczny start (~6 MB instalator), niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).
+          - Dyktowanie zawsze w wybranym języku: polski kontekst startowy dla Whispera (koniec z duńskimi i angielskimi zdaniami z szumu), blokada fragmentów w obcym języku, wycinanie ciszy i pomijanie pustych okien.
+          - Korekta AI z budżetem 9 s: odpowiedź przetłumaczona, streszczająca lub odmowna jest odrzucana, a lokalny model jest wczytywany raz po starcie i trzymany w pamięci (keep_alive 30 min).
+          - Szybsze rozpoznawanie mowy: liczba wątków dobierana do rdzeni fizycznych, brak transkrypcji ciszy, ostrzeżenie, gdy model nie nadąża za mową.
           - Autokorekta pisania w każdej aplikacji Windows: brakujące polskie znaki („slowo” → „słowo”, „dzien” → „dzień”), przestawione litery („neiodpowiedniej” → „nieodpowiedniej”) oraz opcjonalne literówki — z listą słów ignorowanych i pomijaniem pól haseł, terminali i menedżerów haseł.
           - Dyktowanie na żywo: gotowe zdania są rozpoznawane i wpisywane w aktywnym oknie przy naturalnych pauzach, w ścisłej kolejności, bez czekania na koniec wypowiedzi.
           - Niezawodne długie wypowiedzi: dzielenie nagrania na okna ciszy (Whisper bez kontekstu i bez gubienia pierwszych zdań) oraz wklejanie przez schowek z natychmiastowym przywróceniem jego zawartości.

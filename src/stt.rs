@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy)]
@@ -200,21 +200,29 @@ impl LocalWhisperRuntime {
         if samples.len() < 1600 {
             return Ok(String::new());
         }
+        // Dead air at the edges costs CPU and invites hallucinations: trim it first.
+        let samples = crate::audio::trim_silence(samples);
+        if crate::audio::is_probably_silence(samples) {
+            crate::logging::log_info("stt", "Pominięto ciszę (brak mowy w nagraniu)");
+            return Ok(String::new());
+        }
 
         // Whisper operates natively on <= 30 s windows; splitting long utterances at quiet
         // RMS valleys around 20 s prevents timestamp drift and dropped early sentences.
         let windows = crate::audio::split_samples_at_quiet_valleys(samples, 20, 24);
         let mut combined = String::new();
+        let mut dropped = 0u32;
         for window in windows {
-            if window.len() < 1600 {
+            if window.len() < 1600 || crate::audio::is_probably_silence(window) {
                 continue;
             }
             let piece = self.transcribe_window(window, language, context_terms)?;
-            if !piece.is_empty() {
+            let kept = accept_window(&piece, language, &mut dropped);
+            if !kept.is_empty() {
                 if !combined.is_empty() {
                     combined.push(' ');
                 }
-                combined.push_str(&piece);
+                combined.push_str(&kept);
             }
         }
         Ok(combined.trim().to_string())
@@ -234,14 +242,21 @@ impl LocalWhisperRuntime {
         let mut params = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy {
             best_of: 1,
         });
-        let threads = std::thread::available_parallelism()
-            .map(|n| n.get().clamp(1, 8) as i32)
+        // whisper.cpp scales with *physical* cores; oversubscribing SMT siblings measurably slows
+        // CPU inference down, so use half of the logical count on hyper-threaded machines.
+        let logical = std::thread::available_parallelism()
+            .map(|n| n.get())
             .unwrap_or(4);
+        let threads = if logical > 4 { logical / 2 } else { logical }.clamp(1, 8) as i32;
         params.set_n_threads(threads);
         params.set_translate(false);
         params.set_no_context(true);
         params.set_single_segment(false);
         params.set_suppress_blank(true);
+        // Never emit "[MUSIC]", "♪" or other non-speech tokens: they are the visible tip of the
+        // hallucination iceberg on noisy or silent windows.
+        params.set_suppress_non_speech_tokens(true);
+        params.set_temperature(0.0);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -254,7 +269,7 @@ impl LocalWhisperRuntime {
         };
         params.set_language(lang_opt);
 
-        let prompt = build_initial_prompt(context_terms);
+        let prompt = build_initial_prompt(context_terms, language);
         if !prompt.is_empty() {
             params.set_initial_prompt(&prompt);
         }
@@ -282,18 +297,206 @@ impl LocalWhisperRuntime {
     }
 }
 
-fn build_initial_prompt(terms: &[String]) -> String {
-    let mut kept = Vec::new();
+/// Seed text prepended to every Whisper window.
+///
+/// A short native-language sentence locks the decoder onto the configured language: without it a
+/// very short or noisy window can drift into another language (Whisper happily answers a Danish
+/// or English phrase when it hears mostly noise). Dictionary terms are appended so proper nouns
+/// and project names survive.
+fn build_initial_prompt(terms: &[String], language: &str) -> String {
+    let seed = match language {
+        "pl" => "Polskie dyktowanie. Poniżej transkrypcja wypowiedzi po polsku:",
+        "en" => "English dictation. Here is the transcript:",
+        _ => "",
+    };
+    let mut kept: Vec<String> = Vec::new();
+    if !seed.is_empty() {
+        kept.push(seed.to_string());
+    }
     for t in terms {
         let c = t.trim();
-        if !c.is_empty() && !kept.iter().any(|x: &String| x.eq_ignore_ascii_case(c)) {
+        if !c.is_empty() && !kept.iter().any(|x| x.eq_ignore_ascii_case(c)) {
             kept.push(c.to_string());
         }
         if kept.len() >= 16 {
             break;
         }
     }
-    kept.join(", ")
+    kept.join(" ")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Transcript plausibility guard
+//
+// Whisper occasionally answers silence, background noise or a clipped syllable with a fluent
+// sentence in a completely different language (the classic "Stå fandt to spolsan..." case) or
+// with a subtitles hallucination. Such fragments are worse than nothing: they cost the user time
+// and must be edited away by hand, so they are dropped before they reach the caret.
+// ---------------------------------------------------------------------------------------------
+
+/// Letters that never occur in Polish words; one of them is already a strong foreign signal.
+const NEVER_POLISH_LETTERS: &[char] = &['å', 'ø', 'æ', 'ß', 'ð', 'þ', 'œ', 'õ', 'ñ', 'ç'];
+/// Letters that are rare outside loanwords and names; several of them mean "not Polish".
+const RARE_POLISH_LETTERS: &[char] = &[
+    'ö', 'ü', 'ä', 'é', 'è', 'à', 'â', 'ê', 'î', 'ô', 'û', 'ë', 'ï', 'á', 'í',
+];
+const POLISH_STOPWORDS: &[&str] = &[
+    "się", "nie", "jest", "są", "to", "że", "jak", "tak", "ale", "czy", "już", "bardzo", "który",
+    "która", "które", "był", "była", "było", "będzie", "będą", "mam", "masz", "mamy", "mają",
+    "może", "tylko", "jeszcze", "przez", "dla", "oraz", "tego", "tej", "ten", "ta", "te", "mnie",
+    "ciebie", "jego", "jej", "ich", "nas", "was", "wszystko", "tutaj", "teraz", "mi", "ci", "mu",
+    "go", "je", "im", "na", "do", "w", "we", "z", "ze", "od", "po", "za", "przy", "pod", "nad",
+    "bez", "lub", "albo", "więc", "bo", "gdy", "kiedy", "gdzie", "co", "kto", "właśnie", "chyba",
+    "trzeba", "można", "chcę", "chcesz", "proszę", "dzień", "dobry", "dobrze", "okej", "także",
+];
+const ENGLISH_STOPWORDS: &[&str] = &[
+    "the", "and", "you", "is", "are", "was", "were", "of", "to", "in", "it", "that", "this", "for",
+    "with", "have", "has", "had", "not", "but", "on", "at", "as", "be", "or", "we", "they", "he",
+    "she", "my", "your", "from", "about", "would", "could", "should", "there", "what", "when",
+    "how", "just", "dont", "can", "will", "all", "out", "up", "so", "if", "by", "an", "me",
+];
+const HALLUCINATION_MARKERS: &[&str] = &[
+    "dziękuję za obejrzenie",
+    "dziękuję za uwagę",
+    "napisy stworzone przez",
+    "napisy wykonał",
+    "proszę o subskrypcję",
+    "zasubskrybuj kanał",
+    "subtitles by",
+    "subtitled by",
+    "thanks for watching",
+    "thank you for watching",
+    "amara.org",
+    "transcribed by",
+];
+
+/// How strongly a fragment reads as Polish: function words plus Polish-only diacritics.
+pub fn polish_language_score(text: &str) -> usize {
+    let words = word_tokens(text);
+    let stop = words
+        .iter()
+        .filter(|w| POLISH_STOPWORDS.contains(&w.as_str()))
+        .count();
+    let diacritics = text
+        .chars()
+        .filter(|c| matches!(c, 'ą' | 'ć' | 'ę' | 'ł' | 'ń' | 'ś' | 'ź' | 'ż'))
+        .count();
+    stop + diacritics
+}
+
+/// How strongly a fragment reads as English (function words only — diacritics never appear).
+pub fn english_language_score(text: &str) -> usize {
+    word_tokens(text)
+        .iter()
+        .filter(|w| ENGLISH_STOPWORDS.contains(&w.as_str()))
+        .count()
+}
+
+fn word_tokens(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_lowercase())
+        .collect()
+}
+
+/// `true` when a recognised fragment is worth typing out.
+pub fn transcript_plausible(text: &str, language: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    if HALLUCINATION_MARKERS.iter().any(|m| lower.contains(m)) {
+        return false;
+    }
+    let words = word_tokens(trimmed);
+    if words.is_empty() {
+        return false;
+    }
+    if language != "pl" {
+        return true;
+    }
+
+    let never = trimmed.chars().filter(|c| NEVER_POLISH_LETTERS.contains(c)).count();
+    if never >= 1 {
+        return false;
+    }
+    let rare = trimmed
+        .chars()
+        .filter(|c| RARE_POLISH_LETTERS.contains(c))
+        .count();
+    if rare >= 2 {
+        return false;
+    }
+
+    // Too short to judge ("tak", "okej", "Kraków Główny") — always keep.
+    if words.len() <= 2 {
+        return true;
+    }
+    // Some short words collide between the two languages ("go", "to", "i"), so compare counts
+    // instead of requiring a zero Polish score: an English sentence must dominate clearly.
+    let pl_hits = polish_language_score(trimmed);
+    let en_hits = english_language_score(trimmed);
+    !(en_hits >= 2 && en_hits >= pl_hits + 2)
+}
+
+// ---------------------------------------------------------------------------------------------
+// User-visible notices (rendered by the controller in the HUD/banner area)
+// ---------------------------------------------------------------------------------------------
+
+static NOTICE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn notice_slot() -> &'static Mutex<Option<String>> {
+    NOTICE.get_or_init(|| Mutex::new(None))
+}
+
+/// Take the pending notice, if any (called from the UI thread every frame).
+pub fn take_notice() -> Option<String> {
+    notice_slot().lock().ok().and_then(|mut g| g.take())
+}
+
+fn push_notice(msg: &str) {
+    if let Ok(mut g) = notice_slot().lock() {
+        if g.is_none() {
+            *g = Some(msg.to_string());
+        }
+    }
+}
+
+/// Warn once per process that the selected model cannot keep up with live speech.
+pub fn report_slow_model(real_time_factor: f32) {
+    static HINTED: AtomicBool = AtomicBool::new(false);
+    if HINTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    crate::logging::log_warn(
+        "stt_perf",
+        &format!("Model mowy działa z prędkością {real_time_factor:.1}× czasu rzeczywistego."),
+    );
+    push_notice(&format!(
+        "Model mowy jest wolniejszy od mowy ({real_time_factor:.1}× czasu rzeczywistego) — wybierz Whisper Small lub Groq Cloud w zakładce Mowa i AI."
+    ));
+}
+
+/// Filter one recognised window. Returns the text to keep (possibly empty).
+fn accept_window(piece: &str, language: &str, dropped: &mut u32) -> String {
+    let trimmed = piece.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if transcript_plausible(trimmed, language) {
+        return trimmed.to_string();
+    }
+    *dropped += 1;
+    crate::logging::log_warn(
+        "stt_language",
+        &format!(
+            "Pominięto fragment niezgodny z językiem „{language}”: {}",
+            trimmed.chars().take(80).collect::<String>()
+        ),
+    );
+    push_notice("Nie zrozumiałem fragmentu (zły język lub szum) — pominięto go.");
+    String::new()
 }
 
 fn build_multipart_wav(
@@ -343,7 +546,7 @@ pub fn transcribe_groq_cloud(
         return Err("Brak klucza Groq API. Uzupełnij klucz w zakładce Mowa i AI.".to_string());
     }
     let wav = encode_wav_pcm16(samples)?;
-    let prompt = build_initial_prompt(context_terms);
+    let prompt = build_initial_prompt(context_terms, language);
     let (content_type, body) = build_multipart_wav(&wav, "whisper-large-v3-turbo", language, &prompt);
 
     let agent = ureq::AgentBuilder::new()
@@ -427,7 +630,7 @@ pub fn transcribe_openai_compat_stt(
 ) -> Result<String, String> {
     let url = validate_ai_base_url(server_url)?;
     let wav = encode_wav_pcm16(samples)?;
-    let prompt = build_initial_prompt(context_terms);
+    let prompt = build_initial_prompt(context_terms, language);
     let (content_type, body) = build_multipart_wav(&wav, "whisper-1", language, &prompt);
 
     let agent = ureq::AgentBuilder::new()
@@ -466,10 +669,16 @@ pub fn transcribe_samples(
 ) -> Result<String, String> {
     match cfg.stt_engine.as_str() {
         "groq_cloud" | "deepgram" | "openai_stt" => {
+            let samples = crate::audio::trim_silence(samples);
+            if crate::audio::is_probably_silence(samples) {
+                crate::logging::log_info("stt", "Pominięto ciszę (brak mowy w nagraniu)");
+                return Ok(String::new());
+            }
             let windows = crate::audio::split_samples_at_quiet_valleys(samples, 40, 48);
             let mut combined = String::new();
+            let mut dropped = 0u32;
             for window in windows {
-                if window.len() < 1600 {
+                if window.len() < 1600 || crate::audio::is_probably_silence(window) {
                     continue;
                 }
                 let piece = match cfg.stt_engine.as_str() {
@@ -490,11 +699,12 @@ pub fn transcribe_samples(
                         context_terms,
                     )?,
                 };
-                if !piece.is_empty() {
+                let kept = accept_window(&piece, &cfg.language, &mut dropped);
+                if !kept.is_empty() {
                     if !combined.is_empty() {
                         combined.push(' ');
                     }
-                    combined.push_str(&piece);
+                    combined.push_str(&kept);
                 }
             }
             Ok(combined.trim().to_string())
@@ -533,6 +743,45 @@ mod tests {
         assert!(ct.starts_with("multipart/form-data; boundary="));
         assert!(body.windows(4).any(|w| w == b"RIFF"));
         assert!(body.windows(10).any(|w| w == b"VoiceTyper"));
+    }
+
+    #[test]
+    fn drops_foreign_and_hallucinated_transcripts() {
+        // The real-world failure reported by the user: noise decoded as a Scandinavian sentence.
+        assert!(!transcript_plausible(
+            "Stå fandt to spolsan i fandt staff msstaffs.",
+            "pl"
+        ));
+        // English sentences must not be typed into a Polish dictation.
+        assert!(!transcript_plausible(
+            "I think that we should go there",
+            "pl"
+        ));
+        // Classic Whisper subtitles hallucination on silence.
+        assert!(!transcript_plausible("Dziękuję za obejrzenie", "pl"));
+        assert!(!transcript_plausible("♪ ♪ ♪", "pl"));
+    }
+
+    #[test]
+    fn keeps_real_polish_and_short_answers() {
+        assert!(transcript_plausible("To jest test dyktowania po polsku.", "pl"));
+        assert!(transcript_plausible("Włącz mi światło w kuchni", "pl"));
+        assert!(transcript_plausible("Dzien dobry", "pl"));
+        assert!(transcript_plausible("Kraków Główny", "pl"));
+        assert!(transcript_plausible("tak", "pl"));
+        // English dictation keeps English text.
+        assert!(transcript_plausible("I think that we should go there", "en"));
+        assert!(!transcript_plausible("   ", "pl"));
+    }
+
+    #[test]
+    fn initial_prompt_locks_the_language_and_keeps_terms() {
+        let terms = vec!["VoiceTyper".to_string(), "F9".to_string()];
+        let pl = build_initial_prompt(&terms, "pl");
+        assert!(pl.contains("polsku"));
+        assert!(pl.contains("VoiceTyper"));
+        let en = build_initial_prompt(&terms, "en");
+        assert!(en.starts_with("English dictation"));
     }
 
     #[test]

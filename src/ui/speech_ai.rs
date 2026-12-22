@@ -131,6 +131,16 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                 .size(12.0)
                 .color(p.text_muted),
         );
+        ui.label(
+            RichText::new(
+                "Szybkość na CPU: Large v3 Turbo Q5 jest najdokładniejszy, ale na typowym laptopie \
+                 działa blisko 1× czasu rzeczywistego — 20 s wypowiedzi to ~20 s czekania. \
+                 Whisper Small jest około 3× szybszy i nadal bardzo dobrze rozpoznaje polski, \
+                 a Groq Whisper Cloud odpowiada w ~1 s.",
+            )
+            .size(12.0)
+            .color(p.text_muted),
+        );
         ui.add_space(8.0);
 
         for spec in LOCAL_MODELS {
@@ -245,6 +255,18 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
         card_title(ui, p, "Korekta AI (AI Polish) i edycja zaznaczenia F10");
+
+        ui.label(
+            RichText::new(
+                "Korekta ma budżet 9 s: jeśli model nie odpowie w tym czasie, wpisywany jest tekst \
+                 z rozpoznawania mowy (bez czekania). Odpowiedź, która tłumaczy tekst na inny język, \
+                 streszcza go lub jest odmową, jest odrzucana. Model lokalny jest wczytywany raz po \
+                 starcie i trzymany w pamięci (keep_alive 30 min), więc nie ładuje się przy każdym dyktowaniu.",
+            )
+            .size(12.0)
+            .color(p.text_muted),
+        );
+        ui.add_space(8.0);
 
         setting_row(
             ui,

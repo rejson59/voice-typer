@@ -1,9 +1,9 @@
 {
   "name": "VoiceTyper",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "download_url": "https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe",
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
   "published_at": "2026-12-20T14:00:00Z",
-  "notes": "VoiceTyper 2.3.0 (natywny Rust dla Windows 10/11): autokorekta pisania w kazdej aplikacji — brakujace polskie znaki (slowo -> slowo ze znakiem), przestawione litery i literowki, z mozliwoscia wylaczenia lub listą slow ignorowanych; pola hasel, terminale i menedzery hasel sa zawsze pomijane."
+  "notes": "VoiceTyper 2.3.1: dyktowanie zawsze po polsku (polski kontekst startowy dla Whispera, blokada i pomijanie fragmentow w obcym jezyku, wycinanie ciszy), korekta AI z budzetem 9 s odrzucajaca tlumaczenia i streszczenia, lokalny model AI wczytywany raz i trzymany w pamieci, szybsze rozpoznawanie mowy (watki rdzeni fizycznych), autokorekta pisania w kazdej aplikacji, HUD, offline Whisper i weryfikowane aktualizacje SHA-256."
 }

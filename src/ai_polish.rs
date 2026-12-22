@@ -1,7 +1,8 @@
 use crate::config::{AiProvider, AppConfig};
 use crate::product;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const GROQ_CHAT_URL: &str = "https://api.groq.com/openai/v1/chat/completions";
 pub const GROQ_DEFAULT_MODEL: &str = "llama-3.1-8b-instant";
@@ -12,6 +13,17 @@ pub const GROQ_POLISH_MODELS: &[&str] = &[
 ];
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 pub const DEFAULT_OPENAI_COMPAT_URL: &str = "http://127.0.0.1:1234/v1";
+
+/// Hard budget for one AI polish call. Anything slower than this would delay the caret for
+/// longer than the user is willing to wait, so the raw transcript is typed instead.
+pub const POLISH_TIMEOUT_SECS: u64 = 9;
+/// Dictations shorter than this are not worth an extra model round-trip ("tak", "okej").
+const POLISH_MIN_CHARS: usize = 12;
+/// Local models are unloaded by Ollama after 5 idle minutes by default, which is exactly what
+/// makes the *next* dictation feel slow: keep them resident for half an hour instead.
+const OLLAMA_KEEP_ALIVE: &str = "30m";
+/// F10 selection rewriting gets a slightly larger budget: the user waits for it explicitly.
+const REWRITE_TIMEOUT_SECS: u64 = 25;
 
 pub fn is_local_host(host: &str) -> bool {
     let lower = host.trim().to_ascii_lowercase();
@@ -160,6 +172,25 @@ fn user_agent() -> String {
     format!("{}/{}", product::PRODUCT_NAME, product::PRODUCT_VERSION)
 }
 
+fn style_guidance_pl(category: &str) -> &'static str {
+    match category {
+        "chat" => "Kontekst: wiadomość na czacie — naturalnie i zwięźle.",
+        "email" => "Kontekst: e-mail — pełne zdania i poprawna interpunkcja.",
+        "code" => "Kontekst: edytor kodu lub terminal — zachowaj identyfikatory i wielkość liter.",
+        "document" => "Kontekst: dokument lub notatka — czysta proza.",
+        _ => "Kontekst: zwykłe pole tekstowe — naturalne sformułowania.",
+    }
+}
+
+fn terms_guidance_pl(terms: &[String]) -> String {
+    let joined = joined_terms(terms);
+    if joined.is_empty() {
+        String::new()
+    } else {
+        format!(" Zachowaj dokładną pisownię: {joined}.")
+    }
+}
+
 fn style_guidance(category: &str) -> &'static str {
     match category {
         "chat" => "Context: casual chat message. Keep it natural and concise.",
@@ -170,7 +201,7 @@ fn style_guidance(category: &str) -> &'static str {
     }
 }
 
-fn terms_guidance(terms: &[String]) -> String {
+fn joined_terms(terms: &[String]) -> String {
     let mut unique = Vec::new();
     for t in terms {
         let cleaned = t.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -181,11 +212,95 @@ fn terms_guidance(terms: &[String]) -> String {
             break;
         }
     }
-    if unique.is_empty() {
+    unique.join(", ")
+}
+
+fn terms_guidance(terms: &[String]) -> String {
+    let joined = joined_terms(terms);
+    if joined.is_empty() {
         String::new()
     } else {
-        format!(" Preserve exact spelling of: {}.", unique.join(", "))
+        format!(" Preserve exact spelling of: {joined}.")
     }
+}
+
+/// Phrases a model uses when it refuses or wraps the answer instead of editing the text.
+const REFUSAL_MARKERS: &[&str] = &[
+    "nie mogę",
+    "nie jestem w stanie",
+    "as an ai",
+    "i cannot",
+    "i can't",
+    "i'm sorry",
+    "przepraszam, ale",
+];
+
+/// Remove code fences, "Oto poprawiony tekst:" preambles and surrounding quotes.
+fn strip_model_wrappers(content: &str) -> String {
+    let mut text = content.trim();
+    if text.starts_with("```") {
+        text = text.trim_start_matches("```");
+        if let Some(idx) = text.find("```") {
+            text = &text[..idx];
+        }
+        text = text.trim();
+        if let Some(rest) = text.strip_prefix("text") {
+            text = rest.trim();
+        }
+    }
+    let mut lines: Vec<&str> = text.lines().collect();
+    while let Some(first) = lines.first() {
+        let lower = first.trim().to_lowercase();
+        let is_preamble = first.trim().ends_with(':')
+            && (lower.starts_with("oto ")
+                || lower.starts_with("here is")
+                || lower.starts_with("here's")
+                || lower.starts_with("poprawiony tekst")
+                || lower.starts_with("cleaned")
+                || lower.starts_with("corrected"));
+        if is_preamble {
+            lines.remove(0);
+        } else {
+            break;
+        }
+    }
+    clean_model_output(&lines.join("\n"))
+}
+
+/// Accept a model rewrite only when it is a faithful cleanup of the transcript.
+///
+/// Returns `None` when the answer must be discarded (translation, refusal, summary or runaway
+/// invention). This is what keeps a small local model from silently answering a Polish
+/// dictation in English — the single most damaging failure mode of AI polish.
+pub fn sanitize_polished_text(input: &str, output: &str, language: &str) -> Option<String> {
+    let cleaned = strip_model_wrappers(output);
+    let candidate = cleaned.trim();
+    if candidate.is_empty() {
+        return None;
+    }
+    let lower = candidate.to_lowercase();
+    if REFUSAL_MARKERS.iter().any(|m| lower.contains(m)) {
+        return None;
+    }
+    let input_chars = input.chars().count().max(1);
+    let out_chars = candidate.chars().count();
+    // Dropped more than 60% of the content (summary/truncation) …
+    if out_chars * 10 < input_chars * 4 {
+        return None;
+    }
+    // … or invented a lot of new text.
+    if out_chars > input_chars * 2 + 40 {
+        return None;
+    }
+    if language == "pl" {
+        let input_pl = crate::stt::polish_language_score(input);
+        let out_pl = crate::stt::polish_language_score(candidate);
+        let out_en = crate::stt::english_language_score(candidate);
+        if input_pl > 0 && out_pl == 0 && out_en >= 2 {
+            return None;
+        }
+    }
+    Some(candidate.to_string())
 }
 
 fn clean_model_output(content: &str) -> String {
@@ -312,7 +427,14 @@ fn call_chat(
             let body = json!({
                 "model": model,
                 "stream": false,
-                "options": {"temperature": 0.0},
+                // Keeps the model in RAM between dictations: without it Ollama unloads it after
+                // five idle minutes and the next dictation pays the multi-second load again.
+                "keep_alive": OLLAMA_KEEP_ALIVE,
+                "options": {
+                    "temperature": 0.0,
+                    "num_predict": 512,
+                    "repeat_penalty": 1.05
+                },
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
@@ -382,6 +504,49 @@ fn extract_openai_content(payload: &Value) -> Result<String, String> {
     Ok(clean_model_output(text))
 }
 
+/// Pre-load a local model in the background so the first dictation after launch is not the one
+/// that pays for the cold start. Only local providers are warmed (cloud APIs have no cold start),
+/// and each provider/model/base-url combination is warmed once per process.
+pub fn warm_up_async(cfg: &AppConfig) {
+    if !cfg.ai_polish || !is_ai_provider_configured(cfg) {
+        return;
+    }
+    if cfg.ai_provider == AiProvider::Groq {
+        return;
+    }
+    let key = format!(
+        "{:?}|{}|{}",
+        cfg.ai_provider, cfg.ai_base_url, cfg.ai_custom_model
+    );
+    static WARMED: OnceLock<Mutex<String>> = OnceLock::new();
+    let slot = WARMED.get_or_init(|| Mutex::new(String::new()));
+    match slot.lock() {
+        Ok(mut current) => {
+            if *current == key {
+                return;
+            }
+            *current = key;
+        }
+        Err(_) => return,
+    }
+    let cfg = cfg.clone();
+    let spawned = std::thread::Builder::new()
+        .name("voicetyper-ai-warmup".to_string())
+        .spawn(move || {
+            let started = Instant::now();
+            match call_chat(&cfg, "Odpowiedz jednym słowem: ok", "ok", 60) {
+                Ok(_) => crate::logging::log_info(
+                    "ai_warmup",
+                    &format!("Model AI wczytany w {} ms", started.elapsed().as_millis()),
+                ),
+                Err(err) => crate::logging::log_warn("ai_warmup", &err),
+            }
+        });
+    if spawned.is_err() {
+        crate::logging::log_warn("ai_warmup", "Nie udało się uruchomić wątku wczytywania modelu AI.");
+    }
+}
+
 fn map_ureq_error(label: &str, err: ureq::Error) -> String {
     match err {
         ureq::Error::Status(401, _) => format!("{label}: odrzucono klucz API (HTTP 401)."),
@@ -389,6 +554,40 @@ fn map_ureq_error(label: &str, err: ureq::Error) -> String {
         ureq::Error::Status(429, _) => format!("{label}: przekroczono limit zapytań (HTTP 429)."),
         ureq::Error::Status(code, _) => format!("{label}: błąd serwera HTTP {code}."),
         ureq::Error::Transport(t) => format!("{label}: brak połączenia ({t})."),
+    }
+}
+
+/// Build the editor instruction in the language the user dictates in: small local models follow
+/// a short prompt in their own language far more reliably than a long English one (which they
+/// also tend to answer *in English*).
+fn polish_system_prompt(cfg: &AppConfig, app_category: &str, context_terms: &[String]) -> String {
+    if cfg.language == "pl" {
+        format!(
+            "Jesteś redaktorem polskiego dyktowania. Popraw TYLKO interpunkcję, wielkie litery, \
+             zacinanie się i powtórzenia mówcy.\n\
+             ZASADY:\n\
+             - Pisz WYŁĄCZNIE po polsku; nigdy nie tłumacz na inny język.\n\
+             - Nie streszczaj, nie dodawaj komentarzy, nie zmieniaj sensu ani kolejności zdań.\n\
+             - Usuń tylko „yyy”, „eee”, powtórzenia i samokorekty mówcy.\n\
+             - Zwróć wyłącznie poprawiony tekst — bez cudzysłowów i bez wstępu. {} {}\n",
+            style_guidance_pl(app_category),
+            terms_guidance_pl(context_terms),
+        )
+    } else {
+        let lang_note = match cfg.language.as_str() {
+            "en" => "Keep the exact language of the input (English).",
+            _ => "Preserve the input language.",
+        };
+        format!(
+            "You are a precision dictation editor. Clean up the transcript ONLY:\n\
+             1. Remove verbal fillers and stutters.\n\
+             2. Apply speaker self-corrections.\n\
+             3. Fix punctuation and capitalization.\n\
+             4. Do NOT translate, summarize, add commentary, or wrap in quotes.\n\
+             {lang_note} {}{}\nOutput ONLY the cleaned text.",
+            style_guidance(app_category),
+            terms_guidance(context_terms),
+        )
     }
 }
 
@@ -402,23 +601,32 @@ pub fn polish_transcript(
     if cleaned.is_empty() {
         return Ok(String::new());
     }
-    let lang_note = match cfg.language.as_str() {
-        "pl" => "Keep the exact language of the input (Polish).",
-        "en" => "Keep the exact language of the input (English).",
-        _ => "Preserve the input language.",
-    };
-    let system = format!(
-        "You are a precision dictation editor. Clean up the transcript ONLY:\n\
-         1. Remove verbal fillers and stutters.\n\
-         2. Apply speaker self-corrections.\n\
-         3. Fix punctuation and capitalization.\n\
-         4. Do NOT translate, summarize, add commentary, or wrap in quotes.\n\
-         {lang_note} {}{}\nOutput ONLY the cleaned text.",
-        style_guidance(app_category),
-        terms_guidance(context_terms),
-    );
-    let out = call_chat(cfg, &system, cleaned, 15)?;
-    Ok(if out.is_empty() { cleaned.to_string() } else { out })
+    // A two-word answer gains nothing from a model round-trip but would cost seconds of latency.
+    if cleaned.chars().count() < POLISH_MIN_CHARS {
+        return Ok(cleaned.to_string());
+    }
+    let system = polish_system_prompt(cfg, app_category, context_terms);
+    let started = Instant::now();
+    let out = call_chat(cfg, &system, cleaned, POLISH_TIMEOUT_SECS)?;
+    if out.is_empty() {
+        return Ok(cleaned.to_string());
+    }
+    match sanitize_polished_text(cleaned, &out, &cfg.language) {
+        Some(polished) => {
+            crate::logging::log_info(
+                "ai_polish",
+                &format!("Korekta AI: {} ms, {} znaków", started.elapsed().as_millis(), cleaned.chars().count()),
+            );
+            Ok(polished)
+        }
+        None => {
+            crate::logging::log_warn(
+                "ai_polish",
+                "Odrzucono odpowiedź modelu (tłumaczenie, odmowa lub skrócenie) — wpisano tekst z rozpoznawania mowy.",
+            );
+            Ok(cleaned.to_string())
+        }
+    }
 }
 
 pub fn rewrite_selection(
@@ -439,7 +647,7 @@ pub fn rewrite_selection(
         terms_guidance(context_terms),
     );
     let user = format!("Instruction: {cmd}\n\nSelected text:\n{source}");
-    let out = call_chat(cfg, &system, &user, 25)?;
+    let out = call_chat(cfg, &system, &user, REWRITE_TIMEOUT_SECS)?;
     Ok(if out.is_empty() { source.to_string() } else { out })
 }
 
@@ -463,6 +671,49 @@ mod tests {
         );
         assert!(validate_ai_base_url("http://evil.example.com:11434").is_err());
         assert!(validate_ai_base_url("ftp://127.0.0.1:11434").is_err());
+    }
+
+    #[test]
+    fn polish_prompt_is_language_locked() {
+        let mut cfg = AppConfig::default();
+        cfg.language = "pl".to_string();
+        let prompt = polish_system_prompt(&cfg, "chat", &["VoiceTyper".to_string()]);
+        assert!(prompt.contains("nigdy nie tłumacz"));
+        assert!(prompt.contains("VoiceTyper"));
+        assert!(prompt.contains("czacie"));
+    }
+
+    #[test]
+    fn rejects_translated_refused_or_summarised_rewrites() {
+        let input = "To jest test dyktowania po polsku i powinien zostać po polsku.";
+        // Faithful cleanup is accepted.
+        assert_eq!(
+            sanitize_polished_text(input, "To jest test dyktowania po polsku i powinien zostać po polsku.", "pl").as_deref(),
+            Some("To jest test dyktowania po polsku i powinien zostać po polsku.")
+        );
+        // The model answered in English although the user dictated in Polish.
+        assert!(sanitize_polished_text(
+            input,
+            "This is a dictation test in Polish and it should stay in Polish.",
+            "pl"
+        )
+        .is_none());
+        // Refusal.
+        assert!(sanitize_polished_text(input, "Przepraszam, ale nie mogę tego zrobić.", "pl").is_none());
+        // Summary that dropped most of the content.
+        assert!(sanitize_polished_text(input, "Test dyktowania.", "pl").is_none());
+        // Wrapers and preambles are stripped instead of rejected.
+        assert_eq!(
+            sanitize_polished_text(input, "Oto poprawiony tekst:\nTo jest test dyktowania po polsku i powinien zostać po polsku.", "pl").as_deref(),
+            Some("To jest test dyktowania po polsku i powinien zostać po polsku.")
+        );
+    }
+
+    #[test]
+    fn short_dictations_skip_the_model() {
+        let cfg = AppConfig::default();
+        // "tak" has no polishable content and must not cost a model round-trip.
+        assert_eq!(polish_transcript("tak", &cfg, "chat", &[]).unwrap(), "tak");
     }
 
     #[test]

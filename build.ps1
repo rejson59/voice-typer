@@ -169,7 +169,7 @@ if (-not $SkipInstaller) {
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) w Rust dla Windows x64: autokorekta pisania w kazdej aplikacji (polskie znaki, przestawione litery, literowki), dyktowanie na zywo, niezawodne dlugie wypowiedzi, plynacy HUD z licznikiem slow, zasobnik systemowy, single instance, DPAPI, lokalny Whisper offline, lokalna Ollama AI i weryfikowane aktualizacje SHA-256."
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) w Rust dla Windows x64: dyktowanie zawsze po polsku (polski kontekst startowy, blokada jezyka, pomijanie fragmentow w obcym jezyku), korekta AI z budzetem 9 s i odrzucaniem tlumaczen oraz streszczen, model AI wczytywany raz i trzymany w pamieci, szybsze rozpoznawanie mowy (wycinanie ciszy, watki rdzeni fizycznych), autokorekta pisania, dyktowanie na zywo, HUD z licznikiem slow, lokalny Whisper offline i weryfikowane aktualizacje SHA-256."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 
