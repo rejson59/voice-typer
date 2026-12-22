@@ -2,7 +2,7 @@
   "name": "VoiceTyper",
   "app_id": "pl.rejson59.VoiceTyper",
   "installer_guid": "{B7E4A6F1-92D3-4F58-A12C-8E4B7C3D9F01}",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "Lokalne dyktowanie głosem dla Windows 10/11",
   "publisher": "rejson59",
   "copyright": "Copyright (c) 2026 rejson59",

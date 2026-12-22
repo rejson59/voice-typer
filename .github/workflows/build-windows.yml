@@ -154,12 +154,14 @@ jobs:
 
           # Pin update-manifest.json download_url to the immutable tagged release asset so SHA-256 never drifts
           $manifestObj = Get-Content dist/update-manifest.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $manifestObj | Add-Member -NotePropertyName build -NotePropertyValue ([int]$env:GITHUB_RUN_NUMBER) -Force
           $manifestObj.download_url = "https://github.com/$($meta.repo_slug)/releases/download/$tag/$($meta.installer_base_name).exe"
           $manifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path dist/update-manifest.json -Encoding UTF8
           $notes = @"
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - Aktualizacje wykrywane w tle: kontrola co 30 minut i przy każdym otwarciu okna (nie tylko raz przy starcie), numer kompilacji w wersji i porównywanie przebudowań tej samej wersji, manifest pobierany z pominięciem cache CDN, powiadomienie HUD/baner o nowej wersji.
           - Błyskawiczny start (~6 MB instalator), niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).
           - Dyktowanie zawsze w wybranym języku: polski kontekst startowy dla Whispera (koniec z duńskimi i angielskimi zdaniami z szumu), blokada fragmentów w obcym języku, wycinanie ciszy i pomijanie pustych okien.
           - Korekta AI z budżetem 9 s: odpowiedź przetłumaczona, streszczająca lub odmowna jest odrzucana, a lokalny model jest wczytywany raz po starcie i trzymany w pamięci (keep_alive 30 min).

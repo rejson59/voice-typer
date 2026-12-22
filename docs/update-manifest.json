@@ -1,9 +1,10 @@
 {
   "name": "VoiceTyper",
-  "version": "2.3.1",
+  "version": "2.3.2",
+  "build": 0,
   "download_url": "https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe",
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
   "published_at": "2026-12-20T14:00:00Z",
-  "notes": "VoiceTyper 2.3.1: dyktowanie zawsze po polsku (polski kontekst startowy dla Whispera, blokada i pomijanie fragmentow w obcym jezyku, wycinanie ciszy), korekta AI z budzetem 9 s odrzucajaca tlumaczenia i streszczenia, lokalny model AI wczytywany raz i trzymany w pamieci, szybsze rozpoznawanie mowy (watki rdzeni fizycznych), autokorekta pisania w kazdej aplikacji, HUD, offline Whisper i weryfikowane aktualizacje SHA-256."
+  "notes": "VoiceTyper 2.3.2: aktualizacje wykrywane takze w tle (kontrola co 30 minut i przy otwarciu okna), numer kompilacji w wersji (np. 2.3.2 build 118) i porownywanie kompilacji tej samej wersji, manifest pobierany z pominieciem cache CDN, powiadomienie HUD o nowej wersji. Wczesniej: dyktowanie zawsze po polsku, korekta AI bez tlumaczen, szybsze rozpoznawanie mowy, autokorekta pisania."
 }

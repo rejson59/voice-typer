@@ -14,6 +14,10 @@ use std::time::Duration;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateManifest {
     pub version: String,
+    /// CI build number (`v2.3.1-build.112` → 112). Lets two builds of the *same* semantic
+    /// version be distinguished, which is exactly how this project publishes rebuilds.
+    #[serde(default)]
+    pub build: u64,
     pub download_url: String,
     pub sha256: String,
     #[serde(default)]
@@ -22,6 +26,17 @@ pub struct UpdateManifest {
     pub published_at: String,
     #[serde(default)]
     pub size_bytes: u64,
+}
+
+impl UpdateManifest {
+    /// `2.3.1 (build 112)` — used in banners, tooltips and the sidebar.
+    pub fn version_label(&self) -> String {
+        if self.build > 0 {
+            format!("{} (build {})", self.version, self.build)
+        } else {
+            self.version.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +65,40 @@ pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
 pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     match (parse_semver(current), parse_semver(candidate)) {
         (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+/// Extract the `build.N` counter from a release tag such as `v2.3.1-build.112`.
+pub fn parse_build_number(raw: &str) -> u64 {
+    let lower = raw.to_ascii_lowercase();
+    for marker in ["build.", "build-", "build_", "build "] {
+        if let Some(idx) = lower.find(marker) {
+            let digits: String = lower[idx + marker.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(n) = digits.parse::<u64>() {
+                return n;
+            }
+        }
+    }
+    0
+}
+
+/// Should the user be offered `manifest`?
+///
+/// True when the semantic version is newer, or — for the same version — when CI published a newer
+/// build. Builds are only compared when both sides know their number (a local developer build has
+/// build `0`), so an unknown counter never triggers a phantom update.
+pub fn is_update_available(current_version: &str, current_build: u64, manifest: &UpdateManifest) -> bool {
+    if is_newer_version(current_version, &manifest.version) {
+        return true;
+    }
+    match (parse_semver(current_version), parse_semver(&manifest.version)) {
+        (Some(cur), Some(cand)) if cur == cand => {
+            manifest.build > 0 && current_build > 0 && manifest.build > current_build
+        }
         _ => false,
     }
 }
@@ -84,20 +133,36 @@ pub fn is_valid_sha256_hex(s: &str) -> bool {
 }
 
 /// Check for updates using either a configured JSON manifest URL or GitHub Releases API.
-pub fn check_for_updates(source_url: &str, current_version: &str) -> Result<UpdateCheckOutcome, String> {
+pub fn check_for_updates(
+    source_url: &str,
+    current_version: &str,
+    current_build: u64,
+) -> Result<UpdateCheckOutcome, String> {
     let effective_url = if source_url.trim().is_empty() {
         product::UPDATE_MANIFEST_URL
     } else {
         source_url.trim()
     };
     let validated = validate_https_url(effective_url)?;
+    // GitHub Pages serves static files with a 10-minute CDN cache; a release published seconds
+    // ago would stay invisible. A unique query string makes every check a cache miss, so a new
+    // build shows up immediately instead of "you already have the newest version".
+    let request_url = if validated.contains('?') {
+        validated.clone()
+    } else {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("{validated}?vy={stamp}")
+    };
 
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(12))
         .build();
 
     let resp = agent
-        .get(&validated)
+        .get(&request_url)
         .set("Accept", "application/json, application/vnd.github+json")
         .set(
             "User-Agent",
@@ -118,7 +183,15 @@ pub fn check_for_updates(source_url: &str, current_version: &str) -> Result<Upda
         return Err("Źródło aktualizacji nie zawiera rozpoznawalnego manifestu JSON ani wydania GitHub.".to_string());
     };
 
-    if is_newer_version(current_version, &manifest.version) {
+    logging::log_info(
+        "updater",
+        &format!(
+            "Sprawdzono aktualizacje: obecna {} (build {}), dostępna {} (build {})",
+            current_version, current_build, manifest.version, manifest.build
+        ),
+    );
+
+    if is_update_available(current_version, current_build, &manifest) {
         Ok(UpdateCheckOutcome::UpdateAvailable(manifest))
     } else {
         Ok(UpdateCheckOutcome::UpToDate {
@@ -208,6 +281,7 @@ fn parse_github_release(payload: &Value, agent: &ureq::Agent) -> Result<UpdateMa
 
     Ok(UpdateManifest {
         version,
+        build: parse_build_number(tag),
         download_url,
         sha256,
         notes: payload
@@ -405,6 +479,36 @@ mod tests {
         assert!(is_newer_version("1.9.9", "2.0.0"));
         assert!(!is_newer_version("2.0.0", "2.0.0"));
         assert!(!is_newer_version("2.1.0", "2.0.9"));
+    }
+
+    #[test]
+    fn parses_build_numbers_from_tags() {
+        assert_eq!(parse_build_number("v2.3.1-build.112"), 112);
+        assert_eq!(parse_build_number("VoiceTyper v2.3.1 (build 112)"), 112);
+        assert_eq!(parse_build_number("v2.3.1"), 0);
+    }
+
+    #[test]
+    fn offers_newer_builds_of_the_same_version() {
+        let mut manifest = UpdateManifest {
+            version: "2.3.1".to_string(),
+            build: 112,
+            download_url: "https://github.com/rejson59/voice-typer/releases/download/v2.3.1-build.112/VoiceTyper-Setup.exe".to_string(),
+            sha256: "a".repeat(64),
+            notes: String::new(),
+            published_at: String::new(),
+            size_bytes: 1,
+        };
+        // Same version, newer build → update (this project publishes one release per merge).
+        assert!(is_update_available("2.3.1", 105, &manifest));
+        assert!(!is_update_available("2.3.1", 112, &manifest));
+        // Unknown local build numbers never trigger a phantom update.
+        assert!(!is_update_available("2.3.1", 0, &manifest));
+        // Newer semantic version always wins.
+        manifest.version = "2.3.2".to_string();
+        manifest.build = 120;
+        assert!(is_update_available("2.3.1", 112, &manifest));
+        assert!(!is_update_available("2.3.3", 1, &manifest));
     }
 
     #[test]

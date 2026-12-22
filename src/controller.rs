@@ -171,6 +171,10 @@ pub struct AppController {
 
     // Update state
     pub update_state: UpdateState,
+    /// When the last update check started (shown in the System tab).
+    pub last_update_check: Option<Instant>,
+    /// When the next periodic check is due.
+    update_next_check: Option<Instant>,
     pub update_dl_cancel: Arc<AtomicBool>,
     pub confirm_install_modal: bool,
 
@@ -243,6 +247,8 @@ impl AppController {
             file_transcribe_segments: Vec::new(),
             file_transcribe_cancel: Arc::new(AtomicBool::new(false)),
             update_state: UpdateState::Idle,
+            last_update_check: None,
+            update_next_check: None,
             update_dl_cancel: Arc::new(AtomicBool::new(false)),
             confirm_install_modal: false,
             tray_rx,
@@ -266,6 +272,7 @@ impl AppController {
     /// Periodic UI-frame tick: enforces VAD silence auto-stop in Toggle mode and updates
     /// the focus-safe floating HUD pill without blocking the UI thread.
     pub fn tick_runtime(&mut self, is_dark: bool) {
+        self.maybe_check_updates_periodically();
         // Typing autocorrect feedback ("slowo" -> "słowo") in the focus-free HUD pill.
         if self.state == RecordingState::Idle {
             if let Some(msg) = autocorrect::take_notice() {
@@ -968,15 +975,59 @@ impl AppController {
             return;
         }
         self.update_state = UpdateState::Checking;
+        self.last_update_check = Some(Instant::now());
+        self.update_next_check = Some(Instant::now() + UPDATE_CHECK_INTERVAL);
         let url = self.store.data.update_source_url.clone();
         let tx = self.worker_tx.clone();
         std::thread::Builder::new()
             .name("voicetyper-update-check".to_string())
             .spawn(move || {
-                let res = updater::check_for_updates(&url, product::PRODUCT_VERSION);
+                let res = updater::check_for_updates(
+                    &url,
+                    product::PRODUCT_VERSION,
+                    product::PRODUCT_BUILD,
+                );
                 let _ = tx.send(WorkerEvent::UpdateCheckFinished(res));
             })
             .ok();
+    }
+
+    /// Long-running tray sessions must still notice new releases: re-check periodically (and
+    /// shortly after a failed check) instead of only once at application start.
+    pub fn maybe_check_updates_periodically(&mut self) {
+        if !self.store.data.auto_check_updates {
+            return;
+        }
+        if matches!(
+            self.update_state,
+            UpdateState::Checking
+                | UpdateState::Downloading { .. }
+                | UpdateState::ReadyToInstall { .. }
+        ) {
+            return;
+        }
+        let due = self
+            .update_next_check
+            .map(|deadline| Instant::now() >= deadline)
+            .unwrap_or(true);
+        if due {
+            self.start_update_check();
+        }
+    }
+
+    /// Force a check when the window is brought to the foreground, unless a recent one is fresh
+    /// enough (the user opening the app expects a current answer, not a 30-minute-old one).
+    pub fn check_updates_on_window_open(&mut self) {
+        if !self.store.data.auto_check_updates {
+            return;
+        }
+        let stale = self
+            .last_update_check
+            .map(|t| t.elapsed() >= Duration::from_secs(300))
+            .unwrap_or(true);
+        if stale {
+            self.start_update_check();
+        }
     }
 
     pub fn start_update_download(&mut self, manifest: UpdateManifest) {
@@ -1270,17 +1321,28 @@ impl AppController {
                 }
                 WorkerEvent::UpdateCheckFinished(result) => match result {
                     Ok(UpdateCheckOutcome::UpToDate { latest }) => {
+                        self.update_next_check = Some(Instant::now() + UPDATE_CHECK_INTERVAL);
                         self.update_state = UpdateState::UpToDate { latest };
                     }
                     Ok(UpdateCheckOutcome::UpdateAvailable(manifest)) => {
+                        self.update_next_check = Some(Instant::now() + UPDATE_CHECK_INTERVAL);
                         self.set_banner(
-                            format!("Dostępna nowa wersja VoiceTyper {}!", manifest.version),
+                            format!(
+                                "Dostępna nowa wersja VoiceTyper {}! Otwórz zakładkę System, aby pobrać.",
+                                manifest.version_label()
+                            ),
                             BannerKind::Info,
                         );
+                        self.hud_confirm_until = Some((
+                            Instant::now() + Duration::from_millis(6000),
+                            format!("Nowa wersja {} — otwórz VoiceTyper", manifest.version_label()),
+                        ));
                         self.update_state = UpdateState::Available(manifest);
                     }
                     Err(err) => {
                         logging::log_warn("updater", &err);
+                        // Retry sooner after a network hiccup, but never in a tight loop.
+                        self.update_next_check = Some(Instant::now() + UPDATE_RETRY_INTERVAL);
                         self.update_state = UpdateState::Error(err);
                     }
                 },
@@ -1311,6 +1373,11 @@ impl AppController {
         }
     }
 }
+
+/// How often a long-running tray session re-checks for updates.
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
+/// Retry delay after a failed check (offline, HTTP error, CDN hiccup).
+const UPDATE_RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// Maximum speech span handed to one transcription call during live dictation. Keeps every
 /// request inside Whisper's optimal context window and bounds cloud STT latency.
