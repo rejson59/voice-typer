@@ -161,6 +161,7 @@ jobs:
 
           ### Najważniejsze cechy
           - Błyskawiczny start (~6 MB instalator), niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).
+          - Autokorekta pisania w każdej aplikacji Windows: brakujące polskie znaki („slowo” → „słowo”, „dzien” → „dzień”), przestawione litery („neiodpowiedniej” → „nieodpowiedniej”) oraz opcjonalne literówki — z listą słów ignorowanych i pomijaniem pól haseł, terminali i menedżerów haseł.
           - Dyktowanie na żywo: gotowe zdania są rozpoznawane i wpisywane w aktywnym oknie przy naturalnych pauzach, w ścisłej kolejności, bez czekania na koniec wypowiedzi.
           - Niezawodne długie wypowiedzi: dzielenie nagrania na okna ciszy (Whisper bez kontekstu i bez gubienia pierwszych zdań) oraz wklejanie przez schowek z natychmiastowym przywróceniem jego zawartości.
           - Niekradnący fokusu pływający pasek stanu podczas dyktowania (HUD) z licznikiem słów wpisanych na żywo, dynamiczna ikona stanu w zasobniku Windows i automatyczne zatrzymywanie po ciszy (VAD).

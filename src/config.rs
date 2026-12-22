@@ -1,4 +1,5 @@
 use crate::ai_polish::{validate_ai_base_url, DEFAULT_OLLAMA_URL};
+use crate::autocorrect::sanitize_ignore_words;
 use crate::logging;
 use crate::product;
 use crate::snippets::sanitize_snippets;
@@ -48,6 +49,46 @@ pub enum FormatMode {
 impl Default for FormatMode {
     fn default() -> Self {
         Self::Plain
+    }
+}
+
+/// How aggressively VoiceTyper fixes typos typed in any Windows app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutocorrectMode {
+    /// Autocorrect is disabled.
+    Off,
+    /// Only restore missing Polish diacritics (ą ć ę ł ń ó ś ź ż).
+    Diacritics,
+    /// Diacritics + swapped adjacent letters ("neiodpowiedniej" -> "nieodpowiedniej").
+    Standard,
+    /// Standard + single missing/extra/wrong letters (experimental, more aggressive).
+    Smart,
+}
+
+impl Default for AutocorrectMode {
+    fn default() -> Self {
+        Self::Standard
+    }
+}
+
+impl AutocorrectMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Wyłączona",
+            Self::Diacritics => "Polskie znaki",
+            Self::Standard => "Standardowa",
+            Self::Smart => "Inteligentna",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Off => "Autokorekta w ogóle nie ingeruje w pisanie.",
+            Self::Diacritics => "Dodaje brakujące ogonki i kreski, np. „slowo” → „słowo”.",
+            Self::Standard => "Polskie znaki oraz przestawione litery, np. „neiodpowiedniej” → „nieodpowiedniej”.",
+            Self::Smart => "Standardowa oraz pojedyncze brakujące lub zbędne litery (więcej poprawek i większe ryzyko).",
+        }
     }
 }
 
@@ -148,6 +189,11 @@ pub struct AppConfig {
     pub live_dictation: bool,
     pub live_pause_seconds: f32,
 
+    // System-wide typing autocorrect
+    pub autocorrect_mode: AutocorrectMode,
+    #[serde(default)]
+    pub autocorrect_ignore: Vec<String>,
+
     // Postprocessing & AI
     pub remove_fillers: bool,
     pub smart_chat_punctuation: bool,
@@ -217,6 +263,8 @@ impl Default for AppConfig {
             auto_stop_seconds: 1.8,
             live_dictation: true,
             live_pause_seconds: 0.7,
+            autocorrect_mode: AutocorrectMode::Standard,
+            autocorrect_ignore: Vec::new(),
             remove_fillers: true,
             smart_chat_punctuation: true,
             smart_spacing: true,
@@ -277,6 +325,7 @@ impl AppConfig {
         self.gain = self.gain.clamp(0.2, 4.0);
         self.auto_stop_seconds = self.auto_stop_seconds.clamp(0.6, 6.0);
         self.live_pause_seconds = self.live_pause_seconds.clamp(0.35, 2.5);
+        self.autocorrect_ignore = sanitize_ignore_words(&self.autocorrect_ignore);
         if !matches!(self.release_channel.as_str(), "stable" | "preview") {
             self.release_channel = "stable".to_string();
         }

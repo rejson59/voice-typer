@@ -2,6 +2,7 @@ use crate::ai_polish::{
     self, ai_missing_hint, detect_app_category, is_ai_provider_configured,
 };
 use crate::audio::{self, CaptureHandle};
+use crate::autocorrect;
 use crate::clipboard;
 use crate::config::{AiProvider, AppConfig, ConfigStore, DictationMode};
 use crate::hotkeys::{GlobalHotkeyListener, HotkeyEvent};
@@ -199,6 +200,13 @@ impl AppController {
         let microphones = audio::list_input_devices();
         win_integration::set_close_to_tray_flag(store.data.close_to_tray);
 
+        // Arm system-wide typing autocorrect and warm its dictionaries off the UI thread.
+        autocorrect::update_settings(store.data.autocorrect_mode, &store.data.autocorrect_ignore);
+        std::thread::Builder::new()
+            .name("voicetyper-autocorrect-warmup".to_string())
+            .spawn(autocorrect::preload)
+            .ok();
+
         Self {
             store,
             state: RecordingState::Idle,
@@ -255,6 +263,16 @@ impl AppController {
     /// Periodic UI-frame tick: enforces VAD silence auto-stop in Toggle mode and updates
     /// the focus-safe floating HUD pill without blocking the UI thread.
     pub fn tick_runtime(&mut self, is_dark: bool) {
+        // Typing autocorrect feedback ("slowo" -> "słowo") in the focus-free HUD pill.
+        if self.state == RecordingState::Idle {
+            if let Some(msg) = autocorrect::take_notice() {
+                self.hud_confirm_until = Some((
+                    Instant::now() + Duration::from_millis(1900),
+                    msg,
+                ));
+            }
+        }
+
         // Safety watchdog: never leave the app stuck in "Transcribing" if a worker thread dies.
         if let Some(deadline) = self.transcribe_watchdog {
             if self.state != RecordingState::Transcribing {
@@ -342,6 +360,10 @@ impl AppController {
     }
 
     pub fn save_config(&mut self) {
+        autocorrect::update_settings(
+            self.store.data.autocorrect_mode,
+            &self.store.data.autocorrect_ignore,
+        );
         if let Err(err) = self.store.save() {
             logging::log_error("config", &err);
             self.set_banner(err, BannerKind::Error);

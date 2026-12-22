@@ -3,6 +3,7 @@
 
 mod ai_polish;
 mod audio;
+mod autocorrect;
 mod clipboard;
 mod config;
 mod controller;
