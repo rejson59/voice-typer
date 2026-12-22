@@ -354,13 +354,13 @@ pub fn find_correction(
         return None;
     }
     if let Some(typed_rank) = known_rank(&lower) {
-        return diacritic_rescue(word, &lower, typed_rank);
+        return diacritic_rescue(word, &lower, typed_rank, ignored);
     }
 
     let mut best: Option<(String, u32, CorrectionKind)> = None;
 
     let mut consider = |candidate: String, kind: CorrectionKind, limit: u32| {
-        if candidate == lower {
+        if candidate == lower || is_ignored(&candidate, ignored) {
             return;
         }
         let Some(rank) = known_rank(&candidate) else {
@@ -448,6 +448,9 @@ pub fn find_correction(
         return None;
     }
 
+    if is_ignored(&fixed_lower, ignored) {
+        return None;
+    }
     let fixed = restore_case(word, &fixed_lower);
     if fixed == word {
         return None;
@@ -464,13 +467,21 @@ pub fn find_correction(
 ///
 /// The accented spelling must be much more frequent, so genuine words such as „mama” (330) are
 /// never turned into „mamą” (1550) just because the corpus also lists them.
-fn diacritic_rescue(word: &str, lower: &str, typed_rank: u32) -> Option<Correction> {
+fn diacritic_rescue(
+    word: &str,
+    lower: &str,
+    typed_rank: u32,
+    ignored: &HashSet<String>,
+) -> Option<Correction> {
     let limit = typed_rank / RESCUE_FACTOR;
     if limit == 0 {
         return None;
     }
     let mut best: Option<(String, u32)> = None;
     for variant in diacritic_variants(lower) {
+        if is_ignored(&variant, ignored) {
+            continue;
+        }
         let Some(rank) = known_rank(&variant) else {
             continue;
         };
@@ -1032,8 +1043,16 @@ mod tests {
 
     #[test]
     fn respects_ignore_list() {
+        // Ignoring the replacement suppresses the fix…
         let ignored: HashSet<String> = ["nieodpowiedniej".to_string()].into_iter().collect();
         assert!(find_correction("neiodpowiedniej", AutocorrectMode::Standard, &ignored).is_none());
+        // …and so does ignoring the word the user actually typed.
+        let ignored: HashSet<String> = ["neiodpowiedniej".to_string()].into_iter().collect();
+        assert!(find_correction("neiodpowiedniej", AutocorrectMode::Standard, &ignored).is_none());
+        // Diacritic rescue obeys the list as well.
+        let ignored: HashSet<String> = ["dzień".to_string()].into_iter().collect();
+        assert!(find_correction("dzien", AutocorrectMode::Diacritics, &ignored).is_none());
+        assert!(find_correction("dzien", AutocorrectMode::Diacritics, &no_ignored()).is_some());
     }
 
     #[test]
