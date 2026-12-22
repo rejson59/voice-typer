@@ -555,6 +555,14 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
+              <strong>v2.3.1 · Rust</strong>
+              <span>Język i szybkość</span>
+            </div>
+            <h3>Polski zostaje polskim — i szybciej</h3>
+            <p>Rozpoznawanie mowy dostaje polski kontekst startowy i blokadę języka, więc szum nie zamienia dyktowania w duńskie czy angielskie zdania, a takie fragmenty są pomijane zamiast wpisywane. Korekta AI ma budżet 9 s, odrzuca odpowiedzi przetłumaczone, streszczające lub odmowne, a lokalny model jest wczytywany raz po starcie i trzymany w pamięci (keep_alive 30 min). Cisza jest wycinana przed transkrypcją, wątki dobierane do rdzeni fizycznych, a przy zbyt wolnym modelu aplikacja sama to zgłasza.</p>
+          </article>
+          <article class="changelog-card">
+            <div class="changelog-card-head">
               <strong>v2.3.0 · Rust</strong>
               <span>Autokorekta pisania</span>
             </div>

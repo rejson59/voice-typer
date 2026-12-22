@@ -207,6 +207,9 @@ impl AppController {
             .spawn(autocorrect::preload)
             .ok();
 
+        // Load the local AI model now rather than during the user's first dictation.
+        ai_polish::warm_up_async(&store.data);
+
         Self {
             store,
             state: RecordingState::Idle,
@@ -270,6 +273,10 @@ impl AppController {
                     Instant::now() + Duration::from_millis(1900),
                     msg,
                 ));
+            }
+            // Speech recognition feedback: fragments dropped because they were not Polish.
+            if let Some(msg) = stt::take_notice() {
+                self.set_banner(msg, BannerKind::Warning);
             }
         }
 
@@ -364,6 +371,7 @@ impl AppController {
             self.store.data.autocorrect_mode,
             &self.store.data.autocorrect_ignore,
         );
+        ai_polish::warm_up_async(&self.store.data);
         if let Err(err) = self.store.save() {
             logging::log_error("config", &err);
             self.set_banner(err, BannerKind::Error);
@@ -613,6 +621,8 @@ impl AppController {
             .name("voicetyper-transcribe".to_string())
             .spawn(move || {
                 let started = Instant::now();
+                let stt_finished;
+                let mut ai_ms = 0u128;
                 let terms: Vec<String> = cfg.replacements.values().cloned().collect();
                 let raw_result = {
                     #[cfg(feature = "local-whisper")]
@@ -626,6 +636,12 @@ impl AppController {
                     }
                 };
 
+                stt_finished = Instant::now();
+                let audio_ms = (samples.len() as u128 * 1000) / audio::TARGET_SAMPLE_RATE as u128;
+                let stt_ms = stt_finished.elapsed().as_millis();
+                if audio_ms >= 1500 && stt_ms > audio_ms {
+                    stt::report_slow_model(stt_ms as f32 / audio_ms as f32);
+                }
                 match raw_result {
                     Err(err) => {
                         logging::log_error("stt", &err);
@@ -699,6 +715,7 @@ impl AppController {
                             && !final_text.is_empty()
                             && is_ai_provider_configured(&cfg)
                         {
+                            let ai_started = Instant::now();
                             match ai_polish::polish_transcript(
                                 &final_text,
                                 &cfg,
@@ -711,7 +728,18 @@ impl AppController {
                                     logging::log_warn("ai_polish", &err);
                                 }
                             }
+                            ai_ms = ai_started.elapsed().as_millis();
                         }
+
+                        logging::log_info(
+                            "timing",
+                            &format!(
+                                "stt={} ms, ai={} ms, razem={} ms",
+                                stt_finished.elapsed().as_millis(),
+                                ai_ms,
+                                started.elapsed().as_millis()
+                            ),
+                        );
 
                         let engine_label = if cfg.stt_engine == "local_whisper" {
                             format!("whisper:{}", cfg.local_model)
@@ -1354,6 +1382,7 @@ fn run_live_dictation_worker(
     let mut inserted = String::new();
     let mut chunk_count = 0u32;
     let mut reported_words = 0u32;
+    let mut slow_chunks = 0u32;
     let mut first_error: Option<String> = None;
 
     loop {
@@ -1378,6 +1407,8 @@ fn run_live_dictation_worker(
         }
 
         let is_last_chunk = stopping && source.pending_samples() < LIVE_MIN_CHUNK_SAMPLES;
+        let chunk_started = Instant::now();
+        let chunk_audio_ms = (samples.len() as u128 * 1000) / audio::TARGET_SAMPLE_RATE as u128;
         let transcript = {
             #[cfg(feature = "local-whisper")]
             {
@@ -1389,6 +1420,19 @@ fn run_live_dictation_worker(
                 transcribe_samples(&samples, &cfg, &terms)
             }
         };
+        // Tell the user when the model simply cannot keep up with live speech, instead of
+        // leaving them wondering why the text trails a minute behind.
+        if chunk_audio_ms >= 800 {
+            let compute_ms = chunk_started.elapsed().as_millis();
+            if compute_ms > chunk_audio_ms + chunk_audio_ms / 2 {
+                slow_chunks += 1;
+                if slow_chunks >= 2 {
+                    stt::report_slow_model(compute_ms as f32 / chunk_audio_ms as f32);
+                }
+            } else {
+                slow_chunks = 0;
+            }
+        }
         match transcript {
             Err(err) => {
                 logging::log_error("live_stt", &err);
