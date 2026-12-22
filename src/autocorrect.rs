@@ -621,8 +621,6 @@ mod hook {
         GUITHREADINFO, GWL_STYLE,
     };
 
-    /// `KBDLLHOOKSTRUCT.flags` bit set for every event injected with `SendInput`.
-    const LLKHF_INJECTED_FLAG: u32 = 0x0000_0010;
     /// `ES_PASSWORD` edit-control style (the autocorrect must stay away from password fields).
     const ES_PASSWORD_STYLE: i32 = 0x0000_0020;
 
