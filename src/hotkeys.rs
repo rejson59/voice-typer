@@ -55,6 +55,9 @@ mod platform {
         WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
+    /// `KBDLLHOOKSTRUCT.flags` bit set for every synthesized (SendInput) event.
+    const LLKHF_INJECTED_FLAG: u32 = 0x0000_0010;
+
     static DICTATE_VK: AtomicU32 = AtomicU32::new(0x78); // F9
     static AI_EDIT_VK: AtomicU32 = AtomicU32::new(0x79); // F10
     static DICTATE_DOWN: AtomicBool = AtomicBool::new(false);
@@ -155,6 +158,12 @@ mod platform {
             let msg = wparam as u32;
             let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+            // Typing autocorrect: consumes word-boundary keys only when it replaced a typo.
+            let injected = kb.flags & LLKHF_INJECTED_FLAG != 0;
+            if crate::autocorrect::handle_key_event(vk, kb.scanCode, is_down, injected) {
+                return 1;
+            }
 
             if vk == DICTATE_VK.load(Ordering::Relaxed) {
                 if is_down && !DICTATE_DOWN.swap(true, Ordering::Relaxed) {

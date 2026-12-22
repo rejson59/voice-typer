@@ -292,6 +292,16 @@
           <article class="feature-card">
             <div class="feature-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6 9 17l-5-5"></path>
+              </svg>
+            </div>
+            <h3 data-i18n="feat.fixTitle">Autokorekta pisania w każdej aplikacji</h3>
+            <p data-i18n="feat.fixDesc">Jak w klawiaturze telefonu: po spacji VoiceTyper dodaje brakujące polskie znaki („slowo” → „słowo”), poprawia przestawione litery („neiodpowiedniej” → „nieodpowiedniej”) i opcjonalnie literówki. Słowniki 30 000 form PL i 20 000 EN są wkompilowane offline, a hasła, terminale i menedżery haseł są zawsze pomijane.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 20h9"></path>
                 <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
               </svg>
@@ -543,6 +553,14 @@
         </div>
 
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
+          <article class="changelog-card">
+            <div class="changelog-card-head">
+              <strong>v2.3.0 · Rust</strong>
+              <span>Autokorekta pisania</span>
+            </div>
+            <h3>Autokorekta w każdej aplikacji, jak w telefonie</h3>
+            <p>VoiceTyper obserwuje pisane słowa i po spacji sam dodaje brakujące polskie znaki („slowo” → „słowo”, „dzien” → „dzień”), poprawia przestawione litery („neiodpowiedniej” → „nieodpowiedniej”) oraz — opcjonalnie — pojedyncze literówki. Słowniki 30 000 form polskich i 20 000 angielskich są wkompilowane w aplikację, a pola haseł, terminale i menedżery haseł są zawsze pomijane.
+          </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
               <strong>v2.2.0 · Rust</strong>

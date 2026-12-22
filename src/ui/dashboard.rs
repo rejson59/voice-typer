@@ -1,4 +1,4 @@
-use crate::config::{DictationMode, FormatMode};
+use crate::config::{AutocorrectMode, DictationMode, FormatMode};
 use crate::controller::{AppController, RecordingState};
 use crate::hud;
 use crate::stt;
@@ -9,7 +9,18 @@ use crate::ui::widgets::{
 };
 use egui::{RichText, Slider, TextEdit, Ui};
 
-pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mut String) {
+#[derive(Default)]
+pub struct DashboardUiState {
+    pub ignore_word: String,
+}
+
+pub fn show(
+    ui: &mut Ui,
+    ctrl: &mut AppController,
+    p: Palette,
+    sandbox_text: &mut String,
+    st: &mut DashboardUiState,
+) {
     section_heading(
         ui,
         p,
@@ -270,6 +281,123 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette, sandbox_text: &mu
 
         if changed {
             ctrl.save_config();
+        }
+    });
+
+    ui.add_space(14.0);
+
+    // System-wide typing autocorrect
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_title(ui, p, "Autokorekta pisania w każdej aplikacji");
+        ui.label(
+            RichText::new(
+                "Działa jak autokorekta w klawiaturze telefonu: VoiceTyper obserwuje pisane słowa \
+                 i po spacji sam dodaje brakujące ogonki („slowo” → „słowo”) oraz poprawia \
+                 przestawione litery („neiodpowiedniej” → „nieodpowiedniej”).",
+            )
+            .size(12.4)
+            .color(p.text_secondary),
+        );
+        ui.add_space(8.0);
+
+        let current = ctrl.store.data.autocorrect_mode;
+        ui.horizontal_wrapped(|ui| {
+            for mode in [
+                AutocorrectMode::Off,
+                AutocorrectMode::Diacritics,
+                AutocorrectMode::Standard,
+                AutocorrectMode::Smart,
+            ] {
+                let selected = current == mode;
+                if ui.selectable_label(selected, mode.label()).clicked() && !selected {
+                    ctrl.store.data.autocorrect_mode = mode;
+                    ctrl.save_config();
+                }
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(current.description())
+                .size(12.0)
+                .color(p.text_muted),
+        );
+
+        if current != AutocorrectMode::Off {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new("Nie poprawiaj tych słów (np. nazwiska, nazwy firm):")
+                    .size(12.2)
+                    .strong()
+                    .color(p.text_primary),
+            );
+            ui.add_space(4.0);
+
+            let mut to_remove: Option<String> = None;
+            if ctrl.store.data.autocorrect_ignore.is_empty() {
+                ui.label(
+                    RichText::new("Lista jest pusta — wszystkie słowa spoza słownika są poprawiane.")
+                        .size(11.8)
+                        .color(p.text_muted),
+                );
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    for word in ctrl.store.data.autocorrect_ignore.clone() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{word}  ✕")).size(12.0).color(p.text_secondary),
+                                )
+                                .fill(p.bg_surface_elevated)
+                                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                                .rounding(egui::Rounding::same(10.0))
+                                .min_size(egui::vec2(0.0, 22.0)),
+                            )
+                            .on_hover_text("Kliknij, aby przestać ignorować to słowo")
+                            .clicked()
+                        {
+                            to_remove = Some(word.clone());
+                        }
+                    }
+                });
+            }
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let resp = ui.add(
+                    TextEdit::singleline(&mut st.ignore_word)
+                        .desired_width(220.0)
+                        .hint_text("np. NazwiskoFirmy"),
+                );
+                let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if primary_button(ui, p, "Dodaj słowo").clicked() || submitted {
+                    let word = st.ignore_word.trim().to_lowercase();
+                    if word.chars().count() >= 2
+                        && word.chars().all(|c| c.is_alphabetic())
+                        && !ctrl.store.data.autocorrect_ignore.contains(&word)
+                    {
+                        ctrl.store.data.autocorrect_ignore.push(word);
+                        ctrl.save_config();
+                    }
+                    st.ignore_word.clear();
+                }
+            });
+
+            if let Some(word) = to_remove {
+                ctrl.store.data.autocorrect_ignore.retain(|w| *w != word);
+                ctrl.save_config();
+            }
+
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(
+                    "Pola haseł, terminale (cmd, PowerShell), menedżery haseł i okno VoiceTyper są \
+                     zawsze pomijane. Każdą poprawkę widać w pigułce HUD u dołu ekranu — sprawdź \
+                     autokorektę w Notatniku lub przeglądarce.",
+                )
+                .size(11.6)
+                .color(p.text_muted),
+            );
         }
     });
 

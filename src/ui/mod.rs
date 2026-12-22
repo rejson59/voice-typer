@@ -53,6 +53,7 @@ pub struct VoiceTyperApp {
     last_geometry_save: Instant,
     last_saved_geometry: Option<WindowGeometry>,
     sandbox_text: String,
+    dashboard_ui: dashboard::DashboardUiState,
     dict_ui: dictionary::DictionaryUiState,
     history_ui: history::HistoryUiState,
     transcribe_ui: transcribe::TranscribeUiState,
@@ -96,6 +97,7 @@ impl VoiceTyperApp {
             last_geometry_save: Instant::now(),
             last_saved_geometry: initial_geom,
             sandbox_text: String::new(),
+            dashboard_ui: dashboard::DashboardUiState::default(),
             dict_ui: dictionary::DictionaryUiState::default(),
             history_ui: history::HistoryUiState::default(),
             transcribe_ui: transcribe::TranscribeUiState::default(),
@@ -606,7 +608,13 @@ impl eframe::App for VoiceTyperApp {
                     ui.set_max_width(920.0);
                     match self.page {
                         NavPage::Dashboard => {
-                            dashboard::show(ui, &mut self.ctrl, p, &mut self.sandbox_text);
+                            dashboard::show(
+                                ui,
+                                &mut self.ctrl,
+                                p,
+                                &mut self.sandbox_text,
+                                &mut self.dashboard_ui,
+                            );
                         }
                         NavPage::SpeechAi => {
                             speech_ai::show(ui, &mut self.ctrl, p);
