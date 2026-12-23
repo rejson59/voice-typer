@@ -565,6 +565,14 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
+              <strong>v2.8.0 · faster-whisper</strong>
+              <span>Wybierasz silnik</span>
+            </div>
+            <h3>Dyktowanie przez własny serwer faster-whisper</h3>
+            <p>Nowy silnik <strong>faster-whisper-server (lokalny)</strong> rozmawia z serwerem, który już masz: <code>faster-whisper-server</code>, Speaches albo whisper.cpp server. Podajesz tylko adres bazowy — VoiceTyper sam dokleja <code>/v1/audio/transcriptions</code> lub wykrywa <code>/inference</code>. Przycisk <strong>Wykryj serwer</strong> przeskanuje porty 8000, 8001 i 8080, <strong>Sprawdź połączenie</strong> pokaże modele serwera, a klucz API (gdy potrzebny) jest szyfrowany DPAPI. GPU i kwantyzację wybiera serwer, więc instalator VoiceTypera nie puchnie o drugi stos ML.</p>
+          </article>
+          <article class="changelog-card">
+            <div class="changelog-card-head">
               <strong>v2.7.0 · Vulkan</strong>
               <span>GPU w standardzie</span>
             </div>

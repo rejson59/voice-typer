@@ -30,12 +30,13 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
             ui,
             p,
             "Aktywny silnik",
-            "Lokalny Whisper działa w 100% offline na CPU bez wysyłania głosu do sieci.",
+            "Lokalny Whisper działa w 100% offline na CPU. Preset faster-whisper-server używa GPU przez serwer uruchomiony na Twoim komputerze.",
             |ui| {
                 let current_label = match ctrl.store.data.stt_engine.as_str() {
                     "groq_cloud" => "Groq Whisper Cloud",
                     "deepgram" => "Deepgram Nova-3 Cloud",
                     "openai_stt" => "Serwer OpenAI-compatible STT",
+                    "faster_whisper" => "faster-whisper-server (lokalny)",
                     _ => "Lokalny Whisper (offline)",
                 };
                 egui::ComboBox::from_id_salt("stt_engine_combo")
@@ -47,6 +48,7 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                             ("groq_cloud", "Groq Whisper Cloud"),
                             ("deepgram", "Deepgram Nova-3 Cloud"),
                             ("openai_stt", "Serwer OpenAI-compatible STT"),
+                            ("faster_whisper", "faster-whisper-server (lokalny)"),
                         ] {
                             let sel = ctrl.store.data.stt_engine == id;
                             if ui.selectable_label(sel, label).clicked() && !sel {
@@ -116,6 +118,113 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                         }
                     }
                 },
+            );
+        } else if ctrl.store.data.stt_engine == "faster_whisper" {
+            subtle_divider(ui, p);
+            setting_row(
+                ui,
+                p,
+                "Adres serwera lokalnego",
+                "Działa faster-whisper-server, Speaches i whisper.cpp server. Sam adres bazowy wystarczy — ścieżkę /v1/audio/transcriptions dopiszemy sami.",
+                |ui| {
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut ctrl.store.data.faster_whisper_url)
+                            .desired_width(260.0)
+                            .hint_text("http://127.0.0.1:8000"),
+                    );
+                    if resp.lost_focus() {
+                        if let Err(err) = validate_ai_base_url(&ctrl.store.data.faster_whisper_url) {
+                            ctrl.set_banner(err, BannerKind::Warning);
+                        } else {
+                            changed = true;
+                        }
+                    }
+                },
+            );
+            subtle_divider(ui, p);
+            setting_row(
+                ui,
+                p,
+                "Model na serwerze",
+                "Nazwa modelu znana serwerowi, np. Systran/faster-whisper-small lub large-v3.",
+                |ui| {
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut ctrl.store.data.faster_whisper_model)
+                            .desired_width(260.0),
+                    );
+                    if resp.lost_focus() {
+                        changed = true;
+                    }
+                },
+            );
+            subtle_divider(ui, p);
+            setting_row(
+                ui,
+                p,
+                "Klucz API serwera (opcjonalny)",
+                "Wpiszesz tylko wtedy, gdy Twój serwer wymaga nagłówka Authorization. Szyfrowany przez DPAPI.",
+                |ui| {
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut ctrl.store.data.faster_whisper_api_key)
+                            .password(true)
+                            .desired_width(220.0)
+                            .hint_text("zwykle niepotrzebny lokalnie"),
+                    );
+                    if resp.lost_focus() {
+                        changed = true;
+                    }
+                },
+            );
+            subtle_divider(ui, p);
+            ui.horizontal_wrapped(|ui| {
+                if secondary_button(ui, p, "Wykryj serwer").clicked() {
+                    match stt::detect_local_stt_servers() {
+                        servers if servers.is_empty() => ctrl.set_banner(
+                            "Nie znaleziono serwera na portach 8000, 8001 ani 8080. Uruchom np. `faster-whisper-server --port 8000`.",
+                            BannerKind::Warning,
+                        ),
+                        servers => {
+                            let first = servers[0].clone();
+                            let extra = if servers.len() > 1 {
+                                format!(" (znaleziono {})", servers.len())
+                            } else {
+                                String::new()
+                            };
+                            ctrl.store.data.faster_whisper_url = first.base.clone();
+                            if let Some(model) = first.models.first() {
+                                ctrl.store.data.faster_whisper_model = model.clone();
+                            }
+                            ctrl.set_banner(
+                                format!("Wykryto: {} — {}{extra}", first.label, first.base),
+                                BannerKind::Success,
+                            );
+                            changed = true;
+                        }
+                    }
+                }
+                if secondary_button(ui, p, "Sprawdź połączenie").clicked() {
+                    match stt::probe_local_stt_server(
+                        &ctrl.store.data.faster_whisper_url,
+                        &ctrl.store.data.faster_whisper_api_key,
+                    ) {
+                        Ok(models) if models.is_empty() => ctrl.set_banner(
+                            "Serwer odpowiada (lista modeli pusta — whisper.cpp jej nie udostępnia).",
+                            BannerKind::Success,
+                        ),
+                        Ok(models) => ctrl.set_banner(
+                            format!("Serwer odpowiada. Modele: {}", models.join(", ")),
+                            BannerKind::Success,
+                        ),
+                        Err(err) => ctrl.set_banner(err, BannerKind::Warning),
+                    }
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "Start serwera: `pip install faster-whisper-server` i `faster-whisper-server --port 8000`, albo Docker: `docker run -p 8000:8000 fedirz/faster-whisper-server:latest-cpu`. VoiceTyper nie wkompilowuje drugiego silnika — GPU/CPU wybiera serwer.",
+                )
+                .size(11.4)
+                .color(p.text_muted),
             );
         }
     });
