@@ -12,6 +12,8 @@ pub enum HudMode {
         level: f32,
         /// Words already typed live during this dictation (0 hides the counter).
         live_words: u32,
+        /// Last recognized phrase; an empty string keeps the compact one-line pill.
+        live_preview: String,
     },
     Processing,
     Confirmed {
@@ -92,6 +94,23 @@ mod imp {
     const WM_HUD_UPDATE: u32 = WM_APP + 55;
     const BASE_WIDTH: f32 = 268.0;
     const BASE_HEIGHT: f32 = 42.0;
+    /// Wider, two-line pill used while a live transcript preview is available.
+    const PREVIEW_WIDTH: f32 = 430.0;
+    const PREVIEW_HEIGHT: f32 = 64.0;
+
+    /// Pill size for a mode: compact one-liner, or two lines when there is text to preview.
+    fn hud_dims(mode: &super::HudMode, scale: f32) -> (i32, i32) {
+        let has_preview = matches!(
+            mode,
+            super::HudMode::Listening { live_preview, .. } if !live_preview.trim().is_empty()
+        );
+        let (bw, bh) = if has_preview {
+            (PREVIEW_WIDTH, PREVIEW_HEIGHT)
+        } else {
+            (BASE_WIDTH, BASE_HEIGHT)
+        };
+        ((bw * scale).round() as i32, (bh * scale).round() as i32)
+    }
 
     static HUD_HWND: AtomicIsize = AtomicIsize::new(0);
     static HUD_STATE: Mutex<Option<Arc<Mutex<HudSnapshot>>>> = Mutex::new(None);
@@ -246,9 +265,8 @@ mod imp {
         }
     }
 
-    unsafe fn position_and_show(hwnd: HWND, scale: f32) {
-        let w = (BASE_WIDTH * scale).round() as i32;
-        let h = (BASE_HEIGHT * scale).round() as i32;
+    unsafe fn position_and_show(hwnd: HWND, scale: f32, mode: &super::HudMode) {
+        let (w, h) = hud_dims(mode, scale);
         let margin = (26.0 * scale).round() as i32;
         let work = active_work_area();
         let (x, y) = compute_hud_rect(work.left, work.top, work.right, work.bottom, w, h, margin);
@@ -276,20 +294,20 @@ mod imp {
         }
 
         let scale = current_dpi_scale(hwnd);
-        let w = (BASE_WIDTH * scale).round() as i32;
-        let h = (BASE_HEIGHT * scale).round() as i32;
+        let (w, h) = hud_dims(&snap.mode, scale);
 
         // Double-buffered GDI paint to prevent any flicker during level updates.
         let mem_dc = CreateCompatibleDC(hdc);
         let mem_bmp = CreateCompatibleBitmap(hdc, w, h);
         let old_bmp = SelectObject(mem_dc, mem_bmp);
 
-        let (bg_col, border_col, text_col, bar_track) = if snap.is_dark {
+        let (bg_col, border_col, text_col, bar_track, preview_col) = if snap.is_dark {
             (
                 rgb_to_colorref(24, 28, 33),
                 rgb_to_colorref(50, 58, 70),
                 rgb_to_colorref(241, 243, 246),
                 rgb_to_colorref(42, 48, 58),
+                rgb_to_colorref(158, 168, 182),
             )
         } else {
             (
@@ -297,6 +315,7 @@ mod imp {
                 rgb_to_colorref(210, 217, 228),
                 rgb_to_colorref(20, 24, 31),
                 rgb_to_colorref(228, 232, 239),
+                rgb_to_colorref(96, 105, 120),
             )
         };
 
@@ -314,6 +333,8 @@ mod imp {
         let old_brush = SelectObject(mem_dc, bg_brush);
         RoundRect(mem_dc, 0, 0, w - 1, h - 1, h, h);
 
+        // Second line of the pill: the freshly recognized words (empty = compact layout).
+        let mut preview_text = String::new();
         let (dot_col, label, level_opt) = match &snap.mode {
             HudMode::Hidden => (border_col, String::new(), None),
             HudMode::Listening {
@@ -321,6 +342,7 @@ mod imp {
                 elapsed_secs,
                 level,
                 live_words,
+                live_preview,
             } => {
                 let col = if *ai_edit {
                     if snap.is_dark {
@@ -341,6 +363,7 @@ mod imp {
                 } else {
                     format!("{prefix}  {}", format_elapsed_mmss(*elapsed_secs))
                 };
+                preview_text = live_preview.trim().chars().take(64).collect();
                 (col, text, Some(*level))
             }
             HudMode::Processing => {
@@ -395,19 +418,60 @@ mod imp {
         SetTextColor(mem_dc, text_col);
 
         let text_x = dot_x + dot_d + (10.0 * scale).round() as i32;
-        let truncated: String = label.chars().take(28).collect();
-        let wide_label: Vec<u16> = truncated.encode_utf16().collect();
+        let has_preview = !preview_text.trim().is_empty();
         let mut sz = SIZE { cx: 0, cy: 0 };
-        if !wide_label.is_empty() {
-            GetTextExtentPoint32W(mem_dc, wide_label.as_ptr(), wide_label.len() as i32, &mut sz);
-            let text_y = (h - sz.cy) / 2;
+        if has_preview {
+            // Two-line pill: status on top, freshly recognized words underneath.
+            let status: String = label.chars().take(34).collect();
+            let wide_status: Vec<u16> = status.encode_utf16().collect();
+            if !wide_status.is_empty() {
+                GetTextExtentPoint32W(
+                    mem_dc,
+                    wide_status.as_ptr(),
+                    wide_status.len() as i32,
+                    &mut sz,
+                );
+            }
+            let line_h = sz.cy.max(1);
+            let status_y = ((h as f32 * 0.32).round() as i32 - line_h).max(4);
             TextOutW(
                 mem_dc,
                 text_x,
-                text_y,
-                wide_label.as_ptr(),
-                wide_label.len() as i32,
+                status_y,
+                wide_status.as_ptr(),
+                wide_status.len() as i32,
             );
+
+            let preview: String = preview_text.chars().take(52).collect();
+            let wide_preview: Vec<u16> = preview.encode_utf16().collect();
+            SetTextColor(mem_dc, preview_col);
+            TextOutW(
+                mem_dc,
+                text_x,
+                status_y + line_h + (3.0 * scale).round() as i32,
+                wide_preview.as_ptr(),
+                wide_preview.len() as i32,
+            );
+            SetTextColor(mem_dc, text_col);
+        } else {
+            let truncated: String = label.chars().take(28).collect();
+            let wide_label: Vec<u16> = truncated.encode_utf16().collect();
+            if !wide_label.is_empty() {
+                GetTextExtentPoint32W(
+                    mem_dc,
+                    wide_label.as_ptr(),
+                    wide_label.len() as i32,
+                    &mut sz,
+                );
+                let text_y = (h - sz.cy) / 2;
+                TextOutW(
+                    mem_dc,
+                    text_x,
+                    text_y,
+                    wide_label.as_ptr(),
+                    wide_label.len() as i32,
+                );
+            }
         }
 
         // Minimalist 5-bar live voice meter on the right while recording.
@@ -417,6 +481,11 @@ mod imp {
             let max_h = (16.0 * scale).round() as i32;
             let min_h = (4.0 * scale).round().max(2.0) as i32;
             let start_x = w - (46.0 * scale).round() as i32;
+            let meter_center = if has_preview {
+                (h as f32 * 0.32).round() as i32
+            } else {
+                h / 2
+            };
             let norm = (level * 3.0).clamp(0.0, 1.0);
             let weights = [0.45_f32, 0.80, 1.0, 0.72, 0.50];
 
@@ -426,7 +495,7 @@ mod imp {
                 let bx = start_x + (idx as i32) * (bar_w + bar_gap);
                 let frac = (norm * weight).clamp(0.0, 1.0);
                 let bh = min_h + ((max_h - min_h) as f32 * frac).round() as i32;
-                let by = (h - bh) / 2;
+                let by = meter_center - bh / 2;
                 let rc = RECT {
                     left: bx,
                     top: by,
@@ -472,7 +541,7 @@ mod imp {
                     ShowWindow(hwnd, SW_HIDE);
                 } else {
                     let scale = current_dpi_scale(hwnd);
-                    position_and_show(hwnd, scale);
+                    position_and_show(hwnd, scale, &snap.mode);
                     InvalidateRect(hwnd, ptr::null(), 0);
                 }
                 0

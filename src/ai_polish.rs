@@ -560,6 +560,19 @@ fn map_ureq_error(label: &str, err: ureq::Error) -> String {
 /// Build the editor instruction in the language the user dictates in: small local models follow
 /// a short prompt in their own language far more reliably than a long English one (which they
 /// also tend to answer *in English*).
+/// Extra instruction coming from the per-application profile (e.g. „pisz krótko, bez emoji”).
+fn profile_guidance(cfg: &AppConfig) -> String {
+    let extra = cfg.ai_extra_instruction.trim();
+    if extra.is_empty() {
+        String::new()
+    } else {
+        // Keep it short so the instruction cannot dominate the "do not translate" rules.
+        let mut text: String = extra.chars().take(240).collect();
+        text.push('.');
+        format!("\nDODATKOWE WYMAGANIA DLA TEJ APLIKACJI: {text}")
+    }
+}
+
 fn polish_system_prompt(cfg: &AppConfig, app_category: &str, context_terms: &[String]) -> String {
     if cfg.language == "pl" {
         format!(
@@ -569,9 +582,10 @@ fn polish_system_prompt(cfg: &AppConfig, app_category: &str, context_terms: &[St
              - Pisz WYŁĄCZNIE po polsku; nigdy nie tłumacz na inny język.\n\
              - Nie streszczaj, nie dodawaj komentarzy, nie zmieniaj sensu ani kolejności zdań.\n\
              - Usuń tylko „yyy”, „eee”, powtórzenia i samokorekty mówcy.\n\
-             - Zwróć wyłącznie poprawiony tekst — bez cudzysłowów i bez wstępu. {} {}\n",
+             - Zwróć wyłącznie poprawiony tekst — bez cudzysłowów i bez wstępu. {} {}{}\n",
             style_guidance_pl(app_category),
             terms_guidance_pl(context_terms),
+            profile_guidance(cfg),
         )
     } else {
         let lang_note = match cfg.language.as_str() {
@@ -584,9 +598,10 @@ fn polish_system_prompt(cfg: &AppConfig, app_category: &str, context_terms: &[St
              2. Apply speaker self-corrections.\n\
              3. Fix punctuation and capitalization.\n\
              4. Do NOT translate, summarize, add commentary, or wrap in quotes.\n\
-             {lang_note} {}{}\nOutput ONLY the cleaned text.",
+             {lang_note} {}{}{}\nOutput ONLY the cleaned text.",
             style_guidance(app_category),
             terms_guidance(context_terms),
+            profile_guidance(cfg),
         )
     }
 }
@@ -654,6 +669,21 @@ pub fn rewrite_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_app_instruction_lands_in_the_prompt() {
+        let mut cfg = AppConfig::default();
+        assert!(!polish_system_prompt(&cfg, "chat", &[]).contains("DODATKOWE"));
+        cfg.ai_extra_instruction = "Pisz krótko, bez emoji".to_string();
+        let prompt = polish_system_prompt(&cfg, "chat", &[]);
+        assert!(prompt.contains("DODATKOWE WYMAGANIA DLA TEJ APLIKACJI"));
+        assert!(prompt.contains("bez emoji"));
+        // The "never translate" rule must still be there.
+        assert!(prompt.contains("nigdy nie tłumacz"));
+        // Very long instructions are truncated instead of dominating the prompt.
+        cfg.ai_extra_instruction = "x".repeat(500);
+        assert!(polish_system_prompt(&cfg, "chat", &[]).chars().count() < 1400);
+    }
 
     #[test]
     fn validates_local_http_and_remote_https_urls() {

@@ -1,10 +1,10 @@
 {
   "name": "VoiceTyper",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "build": 0,
   "download_url": "https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe",
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
-  "published_at": "2026-12-14T09:00:00Z",
-  "notes": "VoiceTyper 2.4.0: pakiet szybkosci - model Whisper wczytywany w tle po starcie (pierwsze dyktowanie bez czekania), kwantyzowane modele Base Q5 (57 MB) i Small Q5 (190 MB) z presetami Szybkosc / Zbalansowany / Jakosc, cofanie ostatniego dyktowania skrotem Ctrl+Alt+Backspace (drugie nacisniecie przywraca tekst bez AI), panel diagnostyki wydajnosci z RTF i benchmarkiem 10 s oraz dzialajacy kanal wydan Stabilne / Testowe. Wczesniej: aktualizator czyta liste wydan GitHub z wersji 1.x, aktualizacje w tle co 30 minut, numer kompilacji w wersji, dyktowanie zawsze po polsku, korekta AI bez tlumaczen, autokorekta pisania."
+  "published_at": "2026-12-14T12:00:00Z",
+  "notes": "VoiceTyper 2.5.0: korekta AI w tle (tekst wpada natychmiast, model poprawia go chwile pozniej, o ile nie zaczniesz pisac), profile per-aplikacja (format, AI Polish i wlasne wymagania dla modelu), samouczacy sie slownik osobisty (zatwierdzone slowa trafiaja do podpowiedzi dla rozpoznawania mowy i sa wykluczone z autokorekty) oraz HUD z podgladem rozpoznanego tekstu na zywo. Wczesniej (2.4.0): model Whisper wczytywany w tle, kwantyzowane modele Q5 z presetami, cofanie ostatniego dyktowania, panel diagnostyki RTF i dzialajacy kanal wydan."
 }

@@ -1,6 +1,6 @@
 [package]
 name = "voicetyper"
-version = "2.4.0"
+version = "2.5.0"
 edition = "2021"
 description = "Lokalne dyktowanie głosem dla Windows 10/11"
 authors = ["rejson59"]

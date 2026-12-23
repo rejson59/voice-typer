@@ -203,6 +203,79 @@ impl UsageStats {
     }
 }
 
+/// Per-application overrides: „w Slacku pisz krótko i bez emoji, w VS Code zachowaj wcięcia”.
+///
+/// A profile is matched against the executable name of the foreground window, so the same
+/// dictation behaves differently in a chat window and in a code editor.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AppProfile {
+    pub name: String,
+    /// Comma-separated executable names, `*` wildcards allowed (e.g. `slack.exe, *teams*.exe`).
+    pub processes: String,
+    #[serde(default)]
+    pub enabled: bool,
+    /// `None` inherits the global setting.
+    #[serde(default)]
+    pub format_mode: Option<FormatMode>,
+    #[serde(default)]
+    pub ai_polish: Option<bool>,
+    /// Extra instruction for the AI correction, e.g. „pisz zwięźle, bez emoji”.
+    #[serde(default)]
+    pub instruction: String,
+}
+
+/// Case-insensitive glob match with `*` wildcards (no `?`, no character classes).
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let pattern = pattern.trim().to_ascii_lowercase();
+    let text = text.trim().to_ascii_lowercase();
+    if pattern.is_empty() {
+        return false;
+    }
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let mut rest = text.as_str();
+    // Anchor the first part unless the pattern starts with a wildcard.
+    let first = parts[0];
+    if !first.is_empty() {
+        match rest.strip_prefix(first) {
+            Some(tail) => rest = tail,
+            None => return false,
+        }
+    }
+    let last_index = parts.len() - 1;
+    for (idx, part) in parts.iter().enumerate().skip(1) {
+        if part.is_empty() {
+            continue;
+        }
+        if idx == last_index {
+            return rest.ends_with(part);
+        }
+        match rest.find(part) {
+            Some(pos) => {
+                let tail = &rest[pos + part.len()..];
+                rest = tail;
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+impl AppProfile {
+    pub fn matches_process(&self, process: &str) -> bool {
+        if process.trim().is_empty() {
+            return false;
+        }
+        self.processes
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .any(|pattern| wildcard_match(pattern, process))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -256,10 +329,24 @@ pub struct AppConfig {
     pub voice_commands: bool,
     pub voice_send_command: bool,
     pub ai_polish: bool,
+    /// Insert the transcript immediately and let the AI correction rewrite it a moment later,
+    /// instead of making the user wait for the model before anything appears on screen.
+    pub ai_polish_async: bool,
     pub ai_provider: AiProvider,
     pub ai_polish_model: String,
     pub ai_base_url: String,
     pub ai_custom_model: String,
+
+    /// Per-application overrides (format mode, AI Polish, extra AI instruction).
+    pub app_profiles: Vec<AppProfile>,
+
+    /// Derived at runtime from the matching profile — never persisted.
+    #[serde(skip)]
+    pub ai_extra_instruction: String,
+
+    /// Personal dictionary learned from the user's own typing: fed to the recogniser as context
+    /// words and excluded from autocorrection.
+    pub learned_words: Vec<String>,
 
     // Dictionary & Voice Snippets
     pub replacements: BTreeMap<String, String>,
@@ -327,10 +414,14 @@ impl Default for AppConfig {
             voice_commands: true,
             voice_send_command: false,
             ai_polish: false,
+            ai_polish_async: true,
             ai_provider: AiProvider::Groq,
             ai_polish_model: "llama-3.1-8b-instant".to_string(),
             ai_base_url: DEFAULT_OLLAMA_URL.to_string(),
             ai_custom_model: "qwen2.5:7b".to_string(),
+            app_profiles: Vec::new(),
+            learned_words: Vec::new(),
+            ai_extra_instruction: String::new(),
             replacements: BTreeMap::new(),
             snippets: BTreeMap::new(),
             history_enabled: true,
@@ -382,6 +473,43 @@ impl AppConfig {
         if self.ai_edit_hotkey.trim().is_empty() {
             self.ai_edit_hotkey = "f10".to_string();
         }
+        // Per-app profiles: trimmed, capped, and never left with a blank executable list.
+        self.app_profiles.truncate(24);
+        for profile in &mut self.app_profiles {
+            profile.name = profile.name.trim().to_string();
+            profile.processes = profile
+                .processes
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            profile.instruction = profile
+                .instruction
+                .trim()
+                .chars()
+                .take(240)
+                .collect::<String>();
+        }
+
+        // Personal dictionary: trimmed, deduplicated (case-insensitive), capped and never empty.
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut cleaned: Vec<String> = Vec::new();
+        for word in std::mem::take(&mut self.learned_words) {
+            let trimmed = word.trim().to_string();
+            if trimmed.is_empty() || trimmed.chars().count() > 40 {
+                continue;
+            }
+            let key = trimmed.to_lowercase();
+            if seen.insert(key) {
+                cleaned.push(trimmed);
+            }
+            if cleaned.len() >= 200 {
+                break;
+            }
+        }
+        self.learned_words = cleaned;
+
         if crate::hotkeys::parse_hotkey_combo(&self.undo_hotkey).is_none() {
             self.undo_hotkey = crate::hotkeys::DEFAULT_UNDO_HOTKEY.to_string();
         }
@@ -431,6 +559,40 @@ impl AppConfig {
         if self.history.len() > 200 {
             self.history.truncate(200);
         }
+    }
+
+    /// Context words handed to the recogniser (Whisper initial prompt / cloud hints): the user's
+    /// replacements plus everything learned into the personal dictionary.
+    pub fn stt_context_terms(&self) -> Vec<String> {
+        let mut terms: Vec<String> = self.replacements.values().cloned().collect();
+        terms.extend(self.learned_words.iter().cloned());
+        terms
+    }
+
+    /// First enabled profile that matches the foreground executable.
+    pub fn profile_for(&self, process: &str) -> Option<&AppProfile> {
+        self.app_profiles
+            .iter()
+            .find(|p| p.enabled && p.matches_process(process))
+    }
+
+    /// Clone of the configuration with the per-app profile applied (if one matches).
+    ///
+    /// Dictation always works on such a snapshot, so a chat profile can force short, AI-cleaned
+    /// answers while a code profile keeps the raw formatting — without touching global settings.
+    pub fn with_profile_applied(&self, process: &str) -> AppConfig {
+        let mut cfg = self.clone();
+        cfg.ai_extra_instruction.clear();
+        if let Some(profile) = self.profile_for(process) {
+            if let Some(mode) = profile.format_mode {
+                cfg.format_mode = mode;
+            }
+            if let Some(polish) = profile.ai_polish {
+                cfg.ai_polish = polish;
+            }
+            cfg.ai_extra_instruction = profile.instruction.trim().to_string();
+        }
+        cfg
     }
 
     /// Store per-stage timings of one dictation and fold its real-time factor into the average.
@@ -751,6 +913,53 @@ mod tests {
     }
 
     #[test]
+    fn wildcard_profiles_match_executables_and_apply_overrides() {
+        assert!(wildcard_match("slack.exe", "Slack.exe"));
+        assert!(wildcard_match("*teams*", "ms-teams.exe"));
+        assert!(wildcard_match("*.exe", "code.exe"));
+        assert!(!wildcard_match("slack.exe", "slack2.exe"));
+        assert!(!wildcard_match("", "slack.exe"));
+
+        let mut cfg = AppConfig::default();
+        cfg.format_mode = FormatMode::Plain;
+        cfg.ai_polish = false;
+        cfg.app_profiles = vec![
+            AppProfile {
+                name: "Czat".to_string(),
+                processes: "slack.exe, *discord*".to_string(),
+                enabled: true,
+                format_mode: Some(FormatMode::Bullets),
+                ai_polish: Some(true),
+                instruction: "Pisz krótko, bez emoji.".to_string(),
+            },
+            AppProfile {
+                name: "Wyłączony".to_string(),
+                processes: "slack.exe".to_string(),
+                enabled: false,
+                format_mode: Some(FormatMode::Code),
+                ai_polish: None,
+                instruction: String::new(),
+            },
+        ];
+
+        let chat = cfg.with_profile_applied("slack.exe");
+        assert_eq!(chat.format_mode, FormatMode::Bullets);
+        assert!(chat.ai_polish);
+        assert_eq!(chat.ai_extra_instruction, "Pisz krótko, bez emoji.");
+        // Global settings of the original config must stay untouched.
+        assert_eq!(cfg.format_mode, FormatMode::Plain);
+        assert!(!cfg.ai_polish);
+
+        let discord = cfg.with_profile_applied("Discord.exe");
+        assert!(discord.ai_polish);
+
+        let other = cfg.with_profile_applied("notepad.exe");
+        assert_eq!(other.format_mode, FormatMode::Plain);
+        assert!(!other.ai_polish);
+        assert!(other.ai_extra_instruction.is_empty());
+    }
+
+    #[test]
     fn undo_hotkey_defaults_to_a_safe_combination_and_sanitizes_bad_input() {
         let default_cfg = AppConfig::default();
         assert!(crate::hotkeys::parse_hotkey_combo(&default_cfg.undo_hotkey).is_some());
@@ -763,6 +972,18 @@ mod tests {
         cfg.undo_hotkey = "ctrl+shift+backspace".to_string();
         cfg.sanitize();
         assert_eq!(cfg.undo_hotkey, "ctrl+shift+backspace");
+    }
+
+    #[test]
+    fn async_ai_correction_is_on_by_default_and_survives_a_roundtrip() {
+        let cfg = AppConfig::default();
+        assert!(cfg.ai_polish_async, "fast path should be the default");
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        // Configs written by 2.4.x do not contain the flag at all.
+        let legacy = json.replace("\"ai_polish_async\":true,", "");
+        assert!(!legacy.contains("ai_polish_async"));
+        let parsed: AppConfig = serde_json::from_str(&legacy).expect("deserialize legacy config");
+        assert!(parsed.ai_polish_async);
     }
 
     #[test]
