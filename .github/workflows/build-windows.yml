@@ -161,6 +161,7 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - **Migracja z wersji 1.x (Python):** aktualizator przyjmuje teraz listę wydań GitHub (stare, domyślne źródło 1.x) i wybiera najnowsze *stabilne* wydanie, pomijając testy i szkice. Instrukcja: ustaw w starej wersji kanał **Stabilne**, kliknij „Sprawdź aktualizacje”, a jeśli to nie pomoże — pobierz instalator i odinstaluj starą wersję 1.0.0.
           - Aktualizacje wykrywane w tle: kontrola co 30 minut i przy każdym otwarciu okna (nie tylko raz przy starcie), numer kompilacji w wersji i porównywanie przebudowań tej samej wersji, manifest pobierany z pominięciem cache CDN, powiadomienie HUD/baner o nowej wersji.
           - Błyskawiczny start (~6 MB instalator), niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).
           - Dyktowanie zawsze w wybranym języku: polski kontekst startowy dla Whispera (koniec z duńskimi i angielskimi zdaniami z szumu), blokada fragmentów w obcym języku, wycinanie ciszy i pomijanie pustych okien.

@@ -533,6 +533,14 @@
               <strong>4.</strong> Przytrzymaj <kbd>F9</kbd> w dowolnym programie, aby dyktować.</p>
             </div>
 
+            <div class="note-card" id="migracja">
+              <h3>Masz jeszcze wersję 1.0.0 (Python) i nie widzisz aktualizacji?</h3>
+              <p>Wersja <strong>1.x</strong> to poprzednia linia wydań (Python, ostatnia kompilacja to <strong>build 85</strong>). Jej okno „Aktualizacje” domyślnie patrzy na <em>kanał testowy</em>, w którym najnowsze wydanie to build 82 — dlatego pokazuje „Aktualna”. Aby przejść na obecną wersję (Rust 2.x):<br>
+              <strong>1.</strong> W starym oknie ustaw <strong>Kanał wydań → Stabilne</strong> i kliknij „Sprawdź aktualizacje”. Powinno pokazać <strong>2.3.x (build 114 lub nowszy)</strong>.<br>
+              <strong>2.</strong> Jeśli tak się nie stanie, pobierz <code>VoiceTyper-Setup.exe</code> przyciskiem powyżej — instalator nowej wersji możesz uruchomić bezpośrednio.<br>
+              <strong>3.</strong> Odinstaluj starą wersję 1.0.0 (Ustawienia → Aplikacje → VoiceTyper), żeby nie działały dwie kopie i nie walczyły o skrót <kbd>F9</kbd>. Ustawienia starej wersji nie są przenoszone — nowa ma własny kreator konfiguracji.</p>
+            </div>
+
             <div class="note-card">
               <h3>Weryfikacja integralności (PowerShell)</h3>
               <p>Porównaj sumę kontrolną pobranego instalatora z oficjalnym <code>SHA256SUMS.txt</code> lub <code>update-manifest.json</code>:</p>
@@ -555,6 +563,14 @@
         </div>
 
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
+          <article class="changelog-card">
+            <div class="changelog-card-head">
+              <strong>v2.3.3 · Rust</strong>
+              <span>Migracja z 1.x</span>
+            </div>
+            <h3>Aktualizator rozumie też stare źródło wydań</h3>
+            <p>Jeśli w polu źródła aktualizacji podasz adres listy wydań GitHub (domyślny adres starej wersji 1.x), aplikacja nie kończy się już błędem — wybiera najnowsze <em>stabilne</em> wydanie i porównuje wersję oraz numer kompilacji, pomijając wersje testowe i szkice. Dzięki temu migracja ze starej linii <code>voicetyper-windows-85</code> na 2.3.x działa również przez ręcznie ustawione źródło.</p>
+          </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
               <strong>v2.3.2 · Rust</strong>

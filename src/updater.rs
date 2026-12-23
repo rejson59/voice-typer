@@ -177,6 +177,13 @@ pub fn check_for_updates(
 
     let manifest = if payload.get("download_url").is_some() && payload.get("sha256").is_some() {
         parse_direct_manifest(&payload)?
+    } else if let Some(releases) = payload.as_array() {
+        // GitHub `/releases` list endpoint — what the legacy 1.x updater used as its default
+        // source. Pick the newest stable release instead of failing on the array payload.
+        let best = pick_best_release(releases).ok_or_else(|| {
+            "Wydania GitHub nie zawierają żadnej stabilnej wersji do zainstalowania.".to_string()
+        })?;
+        parse_github_release(best, &agent)?
     } else if payload.get("tag_name").is_some() && payload.get("assets").is_some() {
         parse_github_release(&payload, &agent)?
     } else {
@@ -211,6 +218,74 @@ fn parse_direct_manifest(payload: &Value) -> Result<UpdateManifest, String> {
         );
     }
     Ok(m)
+}
+
+/// Semantic version and CI build number of one release object (list item or single release).
+///
+/// Tags come in two shapes: `v2.3.2-build.114` (current) and `voicetyper-windows-85` (the legacy
+/// 1.x line), where the version has to be recovered from the release *name*.
+fn release_version_and_build(release: &Value) -> Option<((u64, u64, u64), u64)> {
+    let tag = release
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let name = release
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let version_text = if parse_semver(tag).is_some() {
+        tag.trim_start_matches(['v', 'V']).to_string()
+    } else {
+        name.split_whitespace()
+            .find(|tok| parse_semver(tok).is_some())
+            .map(|tok| tok.trim_start_matches(['v', 'V']).to_string())
+            .unwrap_or_else(|| tag.to_string())
+    };
+    let build = parse_build_number(tag).max(parse_build_number(name));
+    // A release without any SemVer (pure legacy tags such as `voicetyper-windows-85` whose name
+    // lost the version) still ranks below every versioned release instead of aborting the check.
+    let version = parse_semver(&version_text).unwrap_or((0, 0, 0));
+    if version == (0, 0, 0) && build == 0 {
+        return None;
+    }
+    Some((version, build))
+}
+
+/// Pick the newest stable release out of a GitHub `/releases` **list** response.
+///
+/// Drafts and pre-releases are skipped, so a client can never be pushed onto a test build by
+/// accident, and the legacy `voicetyper-windows-NN` line is ranked by its parsed version/build.
+fn pick_best_release(releases: &[Value]) -> Option<&Value> {
+    let mut best: Option<(&Value, (u64, u64, u64), u64)> = None;
+    for release in releases {
+        if release
+            .get("draft")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if release
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let Some((version, build)) = release_version_and_build(release) else {
+            continue;
+        };
+        let better = match best {
+            None => true,
+            Some((_, best_version, best_build)) => (version, build) > (best_version, best_build),
+        };
+        if better {
+            best = Some((release, version, build));
+        }
+    }
+    best.map(|(release, _, _)| release)
 }
 
 fn parse_github_release(payload: &Value, agent: &ureq::Agent) -> Result<UpdateManifest, String> {
@@ -509,6 +584,48 @@ mod tests {
         manifest.build = 120;
         assert!(is_update_available("2.3.1", 112, &manifest));
         assert!(!is_update_available("2.3.3", 1, &manifest));
+    }
+
+    #[test]
+    fn picks_newest_stable_release_from_a_list_payload() {
+        let releases: Vec<Value> = serde_json::from_str(
+            r#"[
+              {"tag_name": "v2.3.2-build.114", "name": "VoiceTyper v2.3.2 (build 114)", "prerelease": false, "draft": false},
+              {"tag_name": "voicetyper-windows-85", "name": "VoiceTyper v1.0.0 (build 85)", "prerelease": false, "draft": false},
+              {"tag_name": "voicetyper-windows-82", "name": "VoiceTyper v1.0.0 (build 82)", "prerelease": true, "draft": false},
+              {"tag_name": "v9.9.9-build.900", "name": "VoiceTyper v9.9.9 (build 900)", "prerelease": false, "draft": true}
+            ]"#,
+        )
+        .unwrap();
+        let best = pick_best_release(&releases).expect("stable release");
+        assert_eq!(
+            best.get("tag_name").and_then(|v| v.as_str()),
+            Some("v2.3.2-build.114")
+        );
+        // Only pre-releases → nothing to offer (the legacy "Testowe" channel case).
+        let only_pre: Vec<Value> = serde_json::from_str(
+            r#"[{"tag_name": "voicetyper-windows-82", "name": "x v1.0.0 (build 82)", "prerelease": true}]"#,
+        )
+        .unwrap();
+        assert!(pick_best_release(&only_pre).is_none());
+    }
+
+    #[test]
+    fn reads_version_and_build_from_both_tag_styles() {
+        let current: Value = serde_json::from_str(
+            r#"{"tag_name": "v2.3.2-build.114", "name": "VoiceTyper v2.3.2 (build 114)"}"#,
+        )
+        .unwrap();
+        assert_eq!(release_version_and_build(&current), Some(((2, 3, 2), 114)));
+        let legacy: Value = serde_json::from_str(
+            r#"{"tag_name": "voicetyper-windows-85", "name": "VoiceTyper v1.0.0 (build 85)"}"#,
+        )
+        .unwrap();
+        assert_eq!(release_version_and_build(&legacy), Some(((1, 0, 0), 85)));
+        // Version-less legacy tag: ranked by build, never treated as the newest version.
+        let bare: Value =
+            serde_json::from_str(r#"{"tag_name": "voicetyper-windows-85", "name": ""}"#).unwrap();
+        assert_eq!(release_version_and_build(&bare), Some(((0, 0, 0), 85)));
     }
 
     #[test]
