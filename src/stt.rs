@@ -841,7 +841,7 @@ pub fn transcribe_local_server(
                 fields.push(("language", language));
             }
             if !prompt.is_empty() {
-                fields.push(("prompt", prompt.clone()));
+                fields.push(("prompt", prompt.as_str()));
             }
             build_multipart_fields(&fields, &wav)
         }
@@ -1044,7 +1044,6 @@ pub fn transcribe_samples(
 mod tests {
     use super::*;
 
-    #[test]
     #[test]
     fn local_server_endpoint_detection_handles_both_api_shapes() {
         // Plain base URL → OpenAI-compatible transcription path.
