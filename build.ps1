@@ -33,6 +33,16 @@ if (-not $env:LIBCLANG_PATH) {
 }
 
 $CargoArgs = @()
+
+# Reproducible dependency resolution: VoiceTyper is an application, so Cargo.lock belongs to the
+# repository. CI commits it on the first run; every later build must not silently pick new versions.
+if (-not (Test-Path (Join-Path $Root "Cargo.lock"))) {
+    Write-Host "==> Cargo.lock missing - resolving dependencies once" -ForegroundColor Yellow
+    & cargo generate-lockfile
+    if ($LASTEXITCODE -ne 0) { throw "cargo generate-lockfile failed with exit code $LASTEXITCODE" }
+}
+$CargoArgs += "--locked"
+
 if ($NoLocalWhisper) {
     $CargoArgs += "--no-default-features"
 }
@@ -220,7 +230,7 @@ if (-not $SkipInstaller) {
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: pobieranie modeli Ollamy jednym kliknieciem, test klucza Groq, przenosny eksport/import slownika i profili, kopiowanie diagnostyki, silnik faster-whisper-server, Vulkan (GPU) z powrotem do CPU, podglad na zywo w HUD. Wczesniej (2.8.0): faster-whisper-server. (2.7.0): Vulkan."
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: powtarzalne buildy (Cargo.lock + --locked), Dependabot, doradczy clippy i cargo audit, CHANGELOG. Wczesniej (2.9.0): Ollama pull, test klucza Groq, eksport/import slownika i profili, kopiuj diagnostyke."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 

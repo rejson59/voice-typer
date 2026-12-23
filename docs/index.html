@@ -565,6 +565,14 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
+              <strong>v2.10.0 · Jakość</strong>
+              <span>Powtarzalne buildy</span>
+            </div>
+            <h3>Ten sam instalator, za każdym razem</h3>
+            <p><code>Cargo.lock</code> trafił do repozytorium, a każdy build używa <code>--locked</code> — zależności nie mogą się już zmienić „przy okazji" między jednym wydaniem a drugim. Dependabot pilnuje crate'ów i akcji GitHub (tygodniowe, pogrupowane PR-y; major <code>egui</code>, <code>eframe</code> i <code>whisper-rs</code> świadomie poza automatem, bo wymagają ręcznych testów audio i UI), a <code>cargo clippy</code> i <code>cargo audit</code> raportują w CI w trybie doradczym. Pierwszy publiczny <a href="https://github.com/rejson59/voice-typer/blob/main/CHANGELOG.md">CHANGELOG</a> zbiera całą drogę od 2.4.0. Zachowanie aplikacji bez zmian.</p>
+          </article>
+          <article class="changelog-card">
+            <div class="changelog-card-head">
               <strong>v2.9.0 · Wygody</strong>
               <span>Mniej klikania</span>
             </div>

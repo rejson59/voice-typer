@@ -1,0 +1,69 @@
+# Historia zmian — VoiceTyper
+
+Wszystkie istotne zmiany w projekcie. Format luźno oparty o [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/),
+wersjonowanie według [SemVer](https://semver.org/lang/pl/). Każde wydanie ma numer builda
+(`vX.Y.Z-build.N`) — updater oferuje nowszy build także w obrębie tej samej wersji semantycznej.
+
+## [2.10.0] — higiena wydania
+
+### Dodane
+- `Cargo.lock` w repozytorium: CI generuje go przy pierwszym buildzie i commituje, a każdy kolejny
+  build używa `--locked`, więc aktualizacja zależności nigdy nie dzieje się „przy okazji".
+- Dependabot (cargo + GitHub Actions): tygodniowe PR-y pogrupowane, z ignorowaniem majorów dla
+  `egui`, `eframe`, `whisper-rs`/`whisper-rs-sys` (wymagają ręcznych testów audio i UI).
+- `cargo clippy` i `cargo audit` w CI w trybie **doradczym** — raport i ostrzeżenia bez blokowania
+  wydania, gotowe do zaostrzenia po wyczyszczeniu backlogu.
+- Ten plik.
+
+## [2.9.0] — wygody codzienne
+
+### Dodane
+- Pobieranie modeli Ollamy jednym kliknięciem (`POST /api/pull` na wątku tła, lista modeli odświeża
+  się po zakończeniu).
+- „Sprawdź klucz" przy polu klucza Groq (STT i korekta AI) — zapytanie o listę modeli, bez audio.
+- Przenośny eksport/import słownika i profili (JSON bez kluczy, statystyk i historii); import scala
+  i nigdy nie usuwa istniejących wpisów.
+- „Kopiuj diagnostykę": wersja, silnik, model, tryb GPU, RTF i ostatnie 40 wpisów logu do schowka.
+
+### Poprawione
+- Import kopii konfiguracji gubił klucz `faster_whisper_api_key`.
+
+## [2.8.0] — alternatywny silnik STT
+
+### Dodane
+- Silnik `faster-whisper-server (lokalny)`: obsługa API OpenAI (`/v1/audio/transcriptions`) oraz
+  whisper.cpp (`/inference`) po jednym adresie bazowym.
+- Auto-detekcja serwera na portach 8000/8001/8080 i test połączenia z listą modeli.
+- Opcjonalny klucz API serwera, szyfrowany DPAPI.
+
+## [2.7.0] — GPU (Vulkan)
+
+### Dodane
+- Feature `gpu-vulkan`: instalator zawiera silnik Vulkan, a whisper.cpp sam wraca do CPU, gdy karta
+  jest niedostępna — jeden instalator dla wszystkich komputerów.
+- `vulkan-1.dll` dołączony do instalatora (start nie zależy od systemowej kopii loadera).
+- Przełącznik „Używaj GPU (Vulkan)" i wiersz „Tryb obliczeń" w diagnostyce.
+
+## [2.6.0] — podgląd na żywo
+
+### Dodane
+- Rosnące zdanie w HUD (`tiny`/`base-q5_1`, 2 wątki, adaptacyjny interwał) — wyłącznie podgląd,
+  do dokumentu trafia tekst po pauzie.
+- Gotowe szablony profili: Slack/Teams/Discord, poczta, edytor kodu/terminal.
+- Po benchmarku aplikacja proponuje lżejszy model, gdy obecny nie nadąża za mową.
+
+## [2.5.0] — praca w tle i kontekst
+
+### Dodane
+- Korekta AI w tle (tekst wpada od razu, poprawka po chwili, anulowana każdym klawiszem).
+- Profile per aplikacja (format, AI, instrukcja dla modelu).
+- Słownik osobisty uczący się z pisanych słów.
+- HUD z podglądem wpisanego tekstu.
+
+## [2.4.0] — fundamenty
+
+### Dodane
+- Model Whisper wczytywany w tle (pierwsze dyktowanie nie płaci za start).
+- Kwantyzowane modele Q5 z presetami Szybkość/Zbalansowany/Jakość.
+- Cofanie ostatniego dyktowania (`Ctrl+Alt+Backspace`).
+- Diagnostyka RTF i benchmark 10 s.
