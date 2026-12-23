@@ -813,6 +813,7 @@ mod tests {
             total_words: 400,
             total_chars: 2400,
             last_latency_ms: Some(180),
+            ..Default::default()
         };
         assert!(stats.estimated_saved_minutes() > 6.0);
         assert!(stats.format_saved_time().contains("min"));

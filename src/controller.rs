@@ -1280,7 +1280,7 @@ impl AppController {
                     delete_sentence,
                 } => {
                     if !text.is_empty() {
-                        self.store.data.stats.record_perf(audio_ms, stt_ms, ai_ms);
+                        self.store.data.record_perf(audio_ms, stt_ms, ai_ms);
                     }
                     self.transcribe_watchdog = None;
                     self.state = RecordingState::Idle;
@@ -1403,7 +1403,7 @@ impl AppController {
                     );
 
                     if !inserted_text.is_empty() {
-                        self.store.data.stats.record_perf(audio_ms, stt_ms, 0);
+                        self.store.data.record_perf(audio_ms, stt_ms, 0);
                         self.last_sentence_len = inserted_text.chars().count();
                         self.last_typed_text = inserted_text.clone();
                         self.undo_taken_back = None;
