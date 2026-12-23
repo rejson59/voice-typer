@@ -45,6 +45,44 @@ pub enum UpdateCheckOutcome {
     UpdateAvailable(UpdateManifest),
 }
 
+/// Which releases the updater is allowed to offer.
+///
+/// `Stable` (default) ignores GitHub pre-releases — the same rule the legacy 1.x "Testowe"
+/// channel tripped over. `Preview` opts in to pre-releases explicitly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseChannel {
+    Stable,
+    Preview,
+}
+
+impl ReleaseChannel {
+    pub fn parse(raw: &str) -> Self {
+        if raw.trim().eq_ignore_ascii_case("preview") {
+            ReleaseChannel::Preview
+        } else {
+            ReleaseChannel::Stable
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReleaseChannel::Stable => "stable",
+            ReleaseChannel::Preview => "preview",
+        }
+    }
+
+    pub fn label_pl(self) -> &'static str {
+        match self {
+            ReleaseChannel::Stable => "Stabilne",
+            ReleaseChannel::Preview => "Testowe (pre-release)",
+        }
+    }
+
+    pub fn allows_prerelease(self) -> bool {
+        self == ReleaseChannel::Preview
+    }
+}
+
 pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
     let cleaned = raw
         .trim()
@@ -145,6 +183,7 @@ pub fn check_for_updates(
     source_url: &str,
     current_version: &str,
     current_build: u64,
+    channel: ReleaseChannel,
 ) -> Result<UpdateCheckOutcome, String> {
     let effective_url = if source_url.trim().is_empty() {
         product::UPDATE_MANIFEST_URL
@@ -188,8 +227,14 @@ pub fn check_for_updates(
     } else if let Some(releases) = payload.as_array() {
         // GitHub `/releases` list endpoint — what the legacy 1.x updater used as its default
         // source. Pick the newest stable release instead of failing on the array payload.
-        let best = pick_best_release(releases).ok_or_else(|| {
-            "Wydania GitHub nie zawierają żadnej stabilnej wersji do zainstalowania.".to_string()
+        let best = pick_best_release(releases, channel).ok_or_else(|| {
+            if channel.allows_prerelease() {
+                "Wydania GitHub nie zawierają żadnej wersji do zainstalowania.".to_string()
+            } else {
+                "Wydania GitHub nie zawierają żadnej stabilnej wersji do zainstalowania \
+                 (kanał „Stabilne” pomija wersje testowe)."
+                    .to_string()
+            }
         })?;
         parse_github_release(best, &agent)?
     } else if payload.get("tag_name").is_some() && payload.get("assets").is_some() {
@@ -263,9 +308,10 @@ fn release_version_and_build(release: &Value) -> Option<((u64, u64, u64), u64)> 
 
 /// Pick the newest stable release out of a GitHub `/releases` **list** response.
 ///
-/// Drafts and pre-releases are skipped, so a client can never be pushed onto a test build by
-/// accident, and the legacy `voicetyper-windows-NN` line is ranked by its parsed version/build.
-fn pick_best_release(releases: &[Value]) -> Option<&Value> {
+/// Drafts are always skipped. Pre-releases only count on the `preview` channel, so a client can
+/// never be pushed onto a test build by accident, and the legacy `voicetyper-windows-NN` line is
+/// ranked by its parsed version/build.
+fn pick_best_release(releases: &[Value], channel: ReleaseChannel) -> Option<&Value> {
     let mut best: Option<(&Value, (u64, u64, u64), u64)> = None;
     for release in releases {
         if release
@@ -275,10 +321,11 @@ fn pick_best_release(releases: &[Value]) -> Option<&Value> {
         {
             continue;
         }
-        if release
-            .get("prerelease")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+        if !channel.allows_prerelease()
+            && release
+                .get("prerelease")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
         {
             continue;
         }
@@ -606,7 +653,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let best = pick_best_release(&releases).expect("stable release");
+        let best = pick_best_release(&releases, ReleaseChannel::Stable).expect("stable release");
         assert_eq!(
             best.get("tag_name").and_then(|v| v.as_str()),
             Some("v2.3.2-build.114")
@@ -616,7 +663,13 @@ mod tests {
             r#"[{"tag_name": "voicetyper-windows-82", "name": "x v1.0.0 (build 82)", "prerelease": true}]"#,
         )
         .unwrap();
-        assert!(pick_best_release(&only_pre).is_none());
+        assert!(pick_best_release(&only_pre, ReleaseChannel::Stable).is_none());
+        // ...but the preview channel does offer it.
+        let preview = pick_best_release(&only_pre, ReleaseChannel::Preview).expect("pre-release");
+        assert_eq!(
+            preview.get("tag_name").and_then(|v| v.as_str()),
+            Some("voicetyper-windows-82")
+        );
     }
 
     #[test]

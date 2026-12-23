@@ -565,7 +565,15 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.3.3 · Rust</strong>
+              <strong>v2.4.0 · Rust</strong>
+              <span>Pakiet szybkości</span>
+            </div>
+            <h3>Model gotowy w pamięci, presety i cofanie dyktowania</h3>
+            <p>Po starcie aplikacja wczytuje wybrany model Whisper w tle, więc pierwsze dyktowanie nie płaci już 2–5 s za czytanie pliku z dysku — w zakładce <em>Mowa i AI</em> widać status „Model w pamięci”. Doszły kwantyzowane modele <em>Base Q5</em> (57 MB) i <em>Small Q5</em> (190 MB), około 3× szybsze od pełnych odpowiedników, oraz trzy presety: <strong>Szybkość</strong>, <strong>Zbalansowany</strong> i <strong>Jakość</strong>. Nowy skrót <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> cofa ostatnie dyktowanie, a drugie naciśnięcie wpisuje je ponownie — już bez korekty AI. W zakładce <em>System</em> pojawiła się diagnostyka wydajności: RTF (ile sekund pracy kosztuje sekunda mowy), czasy STT/AI i benchmark 10 s, a kanał wydań <strong>Stabilne / Testowe</strong> jest wreszcie podłączony do aktualizatora.</p>
+          </article>
+          <article class="changelog-card">
+            <div class="changelog-card-head">
+              <strong>v2.4.0 · Rust</strong>
               <span>Migracja z 1.x</span>
             </div>
             <h3>Aktualizator rozumie też stare źródło wydań</h3>
@@ -661,7 +669,7 @@
 
           <details class="faq-item">
             <summary>Czy potrzebuję płatnego klucza API, żeby korzystać z aplikacji?</summary>
-            <p>Nie — lokalne modele Whisper GGML (<code>tiny</code>, <code>base</code>, <code>small</code>, <code>large-v3-turbo-q5</code>) oraz lokalna Ollama dla AI Polish i edycji <kbd>F10</kbd> są całkowicie darmowe i działają lokalnie. Własny klucz API (Groq, Deepgram lub serwer OpenAI-compatible) jest wyłącznie opcjonalnym dodatkiem.</p>
+            <p>Nie — lokalne modele Whisper GGML (<code>tiny</code>, <code>base</code>, <code>base-q5_1</code>, <code>small</code>, <code>small-q5_1</code>, <code>large-v3-turbo-q5</code>) oraz lokalna Ollama dla AI Polish i edycji <kbd>F10</kbd> są całkowicie darmowe i działają lokalnie. Własny klucz API (Groq, Deepgram lub serwer OpenAI-compatible) jest wyłącznie opcjonalnym dodatkiem.</p>
           </details>
         </div>
       </div>

@@ -14,7 +14,7 @@ Set-Location $Root
 
 $Meta = Get-Content (Join-Path $Root "product.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 
-# CI publishes one release per build ("v2.3.1-build.112"). The run number is embedded into the
+# CI publishes one release per build ("v2.4.0-build.120"). The run number is embedded into the
 # binary and the manifest so the updater can offer a rebuild of the same semantic version.
 $BuildNumber = 0
 if ($env:GITHUB_RUN_NUMBER -and ($env:GITHUB_RUN_NUMBER -match '^\d+$')) {
@@ -178,7 +178,7 @@ if (-not $SkipInstaller) {
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: aktualizator obsluguje liste wydan GitHub (stare zrodlo z wersji 1.x) i wybiera najnowsze stabilne wydanie, instrukcja migracji z wersji 1.0.0 (Python) na 2.3.x, aktualizacje wykrywane w tle co 30 minut, numer kompilacji w wersji, dyktowanie zawsze po polsku, korekta AI bez tlumaczen, szybsze rozpoznawanie mowy, autokorekta pisania, HUD, lokalny Whisper offline i weryfikacja SHA-256."
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: model Whisper wczytywany w tle po starcie, kwantyzowane modele Base Q5 i Small Q5 z presetami Szybkosc / Zbalansowany / Jakosc, cofanie ostatniego dyktowania Ctrl+Alt+Backspace, panel diagnostyki wydajnosci z RTF i benchmarkiem 10 s, kanal wydan Stabilne / Testowe podlaczony do aktualizatora. Wczesniej: aktualizator obsluguje liste wydan GitHub (stare zrodlo z wersji 1.x), aktualizacje w tle co 30 minut, numer kompilacji w wersji, dyktowanie zawsze po polsku, korekta AI bez tlumaczen, autokorekta pisania, HUD, lokalny Whisper offline i weryfikacja SHA-256."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 

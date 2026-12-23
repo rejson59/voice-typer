@@ -133,14 +133,84 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
         );
         ui.label(
             RichText::new(
-                "Szybkość na CPU: Large v3 Turbo Q5 jest najdokładniejszy, ale na typowym laptopie \
-                 działa blisko 1× czasu rzeczywistego — 20 s wypowiedzi to ~20 s czekania. \
-                 Whisper Small jest około 3× szybszy i nadal bardzo dobrze rozpoznaje polski, \
-                 a Groq Whisper Cloud odpowiada w ~1 s.",
+                "Jak wybrać: „Szybkość” (Base Q5) działa nawet 4× szybciej niż mowa, \
+                 „Zbalansowany” (Small Q5) to najlepszy kompromis dla polskiego dyktowania, \
+                 a „Jakość” (Large v3 Turbo Q5) jest najdokładniejszy, ale na typowym laptopie \
+                 działa blisko 1× czasu rzeczywistego. Kwantyzacja Q5 jest ~3× szybsza od pełnego \
+                 modelu przy niemal tej samej jakości. Groq Whisper Cloud odpowiada w ~1 s, \
+                 jeśli masz połączenie z internetem.",
             )
             .size(12.0)
             .color(p.text_muted),
         );
+        // Is the selected model already sitting in RAM? The first dictation after launch should
+        // never be the one that pays for loading it.
+        #[cfg(feature = "local-whisper")]
+        {
+            let loaded = ctrl
+                .whisper_runtime
+                .lock()
+                .map(|guard| guard.is_some())
+                .unwrap_or(false);
+            let active_local = ctrl.store.data.stt_engine == "local_whisper"
+                && stt::is_local_model_installed(&ctrl.store.data.local_model);
+            if active_local {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(if loaded {
+                            "● Model w pamięci — dyktowanie startuje natychmiast"
+                        } else {
+                            "○ Model wczytuje się w tle — pierwsze dyktowanie może potrwać chwilę dłużej"
+                        })
+                        .size(12.0)
+                        .color(if loaded { p.success } else { p.text_muted }),
+                    );
+                });
+            }
+        }
+
+        ui.add_space(10.0);
+
+        // One-click presets: most users do not want to reason about quantisation tables.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Preset:")
+                    .size(12.0)
+                    .strong()
+                    .color(p.text_secondary),
+            );
+            for (id, label, hint) in stt::MODEL_PRESETS {
+                let active = ctrl.store.data.local_model == *id
+                    && ctrl.store.data.stt_engine == "local_whisper";
+                if ui
+                    .selectable_label(active, RichText::new(*label).size(12.2))
+                    .on_hover_text(*hint)
+                    .clicked()
+                    && !active
+                {
+                    ctrl.store.data.stt_engine = "local_whisper".to_string();
+                    ctrl.store.data.local_model = (*id).to_string();
+                    changed = true;
+                    if !stt::is_local_model_installed(id) {
+                        ctrl.set_banner(
+                            format!(
+                                "Preset „{label}” ustawiony — pobierz model {} poniżej, aby zaczął działać.",
+                                stt::find_model_spec(id).display_name
+                            ),
+                            BannerKind::Info,
+                        );
+                    }
+                }
+            }
+        });
+        ui.label(
+            RichText::new(
+                "Preset ustawia silnik i model jednym kliknięciem; model trzeba pobrać tylko raz.",
+            )
+            .size(11.6)
+            .color(p.text_muted),
+        );
+
         ui.add_space(8.0);
 
         for spec in LOCAL_MODELS {

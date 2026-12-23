@@ -82,6 +82,8 @@ impl VoiceTyperApp {
         if ctrl.store.data.auto_check_updates {
             ctrl.start_update_check();
         }
+        // Warm the speech model in the background: the first dictation must be instant.
+        ctrl.ensure_model_preloaded();
 
         let initial_geom = ctrl.store.data.window_geometry;
 
