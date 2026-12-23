@@ -73,6 +73,8 @@ pub enum WorkerEvent {
         audio_ms: u64,
         stt_ms: u64,
         ai_ms: u64,
+        /// The AI correction runs in the background and will rewrite this text when ready.
+        awaits_ai: bool,
         press_enter: bool,
         delete_words: usize,
         delete_sentence: bool,
@@ -85,6 +87,8 @@ pub enum WorkerEvent {
     LiveDictationProgress {
         session_id: u64,
         words: u32,
+        /// Tail of the text typed so far — shown in the HUD so the user can see recognition works.
+        preview: String,
     },
     LiveDictationFinished {
         session_id: u64,
@@ -95,6 +99,12 @@ pub enum WorkerEvent {
         audio_ms: u64,
         stt_ms: u64,
         error: Option<String>,
+    },
+    /// The background AI correction finished and wants to replace the text it was given.
+    AsyncPolishReady {
+        original: String,
+        polished: String,
+        elapsed_ms: u64,
     },
     /// Result of the "Sprawdź wydajność" benchmark (local Whisper, 10 s of synthetic audio).
     BenchmarkFinished {
@@ -162,11 +172,24 @@ pub struct AppController {
     pub last_typed_text: String,
     /// Text taken back by the undo hotkey; `Some` means the next press restores it.
     pub undo_taken_back: Option<String>,
+    /// Text the background AI correction is allowed to rewrite, if it comes back untouched.
+    pending_ai_original: Option<String>,
+    /// Separator that was prepended to the last insertion (smart spacing).
+    last_insert_prefix: String,
+    /// Value of `activity::keypress_seq()` at insertion time — any later key press cancels the
+    /// background rewrite.
+    last_insert_key_seq: u64,
+    /// Foreground process the last insertion went to.
+    last_insert_app: String,
     pub pending_ai_selection: Option<String>,
     pub pending_app_category: String,
+    /// Executable of the window that was focused when recording started (per-app profiles).
+    pub pending_app_process: String,
 
     // Live (incremental) dictation state
     pub live_words: u32,
+    /// Last recognized phrase, mirrored in the HUD while dictating live.
+    pub live_preview: String,
     live_session_id: u64,
     live_stop: Option<Arc<AtomicBool>>,
     transcribe_watchdog: Option<Instant>,
@@ -261,9 +284,15 @@ impl AppController {
             last_sentence_len: 0,
             last_typed_text: String::new(),
             undo_taken_back: None,
+            pending_ai_original: None,
+            last_insert_prefix: String::new(),
+            last_insert_key_seq: 0,
+            last_insert_app: String::new(),
             pending_ai_selection: None,
             pending_app_category: "default".to_string(),
+            pending_app_process: String::new(),
             live_words: 0,
+            live_preview: String::new(),
             live_session_id: 0,
             live_stop: None,
             transcribe_watchdog: None,
@@ -414,12 +443,14 @@ impl AppController {
                     elapsed_secs: self.recording_elapsed_secs(),
                     level: self.live_mic_level(),
                     live_words: self.live_words,
+                    live_preview: self.live_preview.clone(),
                 },
                 RecordingState::ListeningAiEdit => HudMode::Listening {
                     ai_edit: true,
                     elapsed_secs: self.recording_elapsed_secs(),
                     level: self.live_mic_level(),
                     live_words: 0,
+                    live_preview: String::new(),
                 },
                 RecordingState::Transcribing => HudMode::Processing,
                 RecordingState::Idle => {
@@ -455,10 +486,11 @@ impl AppController {
     pub fn save_config(&mut self) {
         // A newly activated model should be loaded right away, not on the next dictation.
         self.ensure_model_preloaded();
-        autocorrect::update_settings(
-            self.store.data.autocorrect_mode,
-            &self.store.data.autocorrect_ignore,
-        );
+        // Personal dictionary words are protected from autocorrection and never suggested again.
+        autocorrect::update_personal_words(&self.store.data.learned_words);
+        let mut ignore = self.store.data.autocorrect_ignore.clone();
+        ignore.extend(self.store.data.learned_words.iter().cloned());
+        autocorrect::update_settings(self.store.data.autocorrect_mode, &ignore);
         ai_polish::warm_up_async(&self.store.data);
         if let Err(err) = self.store.save() {
             logging::log_error("config", &err);
@@ -655,6 +687,7 @@ impl AppController {
 
         let (proc_name, title) = win_integration::active_foreground_app();
         self.pending_app_category = detect_app_category(&proc_name, &title).to_string();
+        self.pending_app_process = proc_name;
 
         match CaptureHandle::start(
             self.store.data.microphone.as_deref(),
@@ -667,6 +700,7 @@ impl AppController {
                 self.recording_started_at = Some(Instant::now());
                 self.hud_confirm_until = None;
                 self.live_words = 0;
+                self.live_preview.clear();
                 self.live_stop = None;
                 self.transcribe_watchdog = None;
                 let live_started =
@@ -742,7 +776,11 @@ impl AppController {
             return;
         }
 
-        let cfg = self.store.data.clone();
+        // Per-application profile (format mode, AI Polish, extra AI instruction).
+        let cfg = self
+            .store
+            .data
+            .with_profile_applied(&self.pending_app_process);
         let tx = self.worker_tx.clone();
         #[cfg(feature = "local-whisper")]
         let runtime_arc = self.whisper_runtime.clone();
@@ -752,7 +790,7 @@ impl AppController {
             .spawn(move || {
                 let started = Instant::now();
                 let mut ai_ms = 0u128;
-                let terms: Vec<String> = cfg.replacements.values().cloned().collect();
+                let terms: Vec<String> = cfg.stt_context_terms();
                 let stt_started = Instant::now();
                 let raw_result = {
                     #[cfg(feature = "local-whisper")]
@@ -787,6 +825,7 @@ impl AppController {
                                 audio_ms,
                                 stt_ms,
                                 ai_ms: ai_ms as u64,
+                                awaits_ai: false,
                                 press_enter: false,
                                 delete_words: 0,
                                 delete_sentence: false,
@@ -843,11 +882,16 @@ impl AppController {
                             postprocess_transcript(&cmd.text, &opts)
                         };
 
-                        if cfg.ai_polish
+                        let wants_polish = cfg.ai_polish
                             && !matched_snippet
                             && !final_text.is_empty()
-                            && is_ai_provider_configured(&cfg)
-                        {
+                            && is_ai_provider_configured(&cfg);
+                        // Fast path: insert the transcript immediately and let the model polish it
+                        // afterwards (the controller rewrites only if the caret is still there).
+                        let mut awaits_ai = false;
+                        if wants_polish && cfg.ai_polish_async {
+                            awaits_ai = true;
+                        } else if wants_polish {
                             let ai_started = Instant::now();
                             match ai_polish::polish_transcript(
                                 &final_text,
@@ -880,16 +924,53 @@ impl AppController {
                         };
 
                         let _ = tx.send(WorkerEvent::TranscriptionDone {
-                            text: final_text,
+                            text: final_text.clone(),
                             engine_label,
                             latency_ms: started.elapsed().as_millis() as u64,
                             audio_ms,
                             stt_ms,
                             ai_ms: ai_ms as u64,
+                            awaits_ai,
                             press_enter: cmd.press_enter,
                             delete_words: cmd.delete_words,
                             delete_sentence: cmd.delete_sentence,
                         });
+
+                        if awaits_ai {
+                            let original = final_text;
+                            let polish_cfg = cfg.clone();
+                            let polish_terms = terms.clone();
+                            let polish_category = app_category.clone();
+                            let polish_tx = tx.clone();
+                            std::thread::Builder::new()
+                                .name("voicetyper-ai-async".to_string())
+                                .spawn(move || {
+                                    let ai_started = Instant::now();
+                                    match ai_polish::polish_transcript(
+                                        &original,
+                                        &polish_cfg,
+                                        &polish_category,
+                                        &polish_terms,
+                                    ) {
+                                        Ok(polished)
+                                            if !polished.is_empty() && polished != original =>
+                                        {
+                                            let _ = polish_tx.send(WorkerEvent::AsyncPolishReady {
+                                                original,
+                                                polished,
+                                                elapsed_ms: ai_started
+                                                    .elapsed()
+                                                    .as_millis()
+                                                    .min(u64::MAX as u128)
+                                                    as u64,
+                                            });
+                                        }
+                                        Ok(_) => {}
+                                        Err(err) => logging::log_warn("ai_polish_async", &err),
+                                    }
+                                })
+                                .ok();
+                        }
                     }
                 }
             })
@@ -904,7 +985,10 @@ impl AppController {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_worker = stop.clone();
         let session_id = self.live_session_id + 1;
-        let cfg = self.store.data.clone();
+        let cfg = self
+            .store
+            .data
+            .with_profile_applied(&self.pending_app_process);
         let app_category = self.pending_app_category.clone();
         let tx = self.worker_tx.clone();
         #[cfg(feature = "local-whisper")]
@@ -1050,7 +1134,7 @@ impl AppController {
         std::thread::Builder::new()
             .name("voicetyper-file-stt".to_string())
             .spawn(move || {
-                let terms: Vec<String> = cfg.replacements.values().cloned().collect();
+                let terms: Vec<String> = cfg.stt_context_terms();
                 let tx_prog = tx.clone();
                 let res = media_transcribe::transcribe_media_file(
                     &path,
@@ -1095,6 +1179,47 @@ impl AppController {
         self.file_transcribe_cancel.store(true, Ordering::Relaxed);
     }
 
+    /// Rewrite the text that the background AI correction worked on — but only if it is still the
+    /// last thing we typed, the caret has not moved (no key press in between) and the same window
+    /// is focused. Otherwise the user's own typing wins and the polish is dropped.
+    fn apply_async_polish(&mut self, original: &str, polished: &str, elapsed_ms: u64) {
+        let still_ours = async_polish_is_safe(
+            self.pending_ai_original.as_deref(),
+            original,
+            self.state == RecordingState::Idle,
+            self.undo_taken_back.is_none(),
+            crate::activity::keypress_seq() == self.last_insert_key_seq,
+            win_integration::active_foreground_app()
+                .0
+                .eq_ignore_ascii_case(&self.last_insert_app),
+        );
+        if !still_ours {
+            self.pending_ai_original = None;
+            logging::log_info(
+                "ai_polish_async",
+                "Pominięto korektę w tle — kursor, okno lub tekst zmieniły się po wstawieniu.",
+            );
+            return;
+        }
+        self.pending_ai_original = None;
+        let new_text = format!("{}{}", self.last_insert_prefix, polished);
+        clipboard::send_backspaces(self.last_sentence_len);
+        clipboard::type_text_unicode(&new_text);
+        self.last_sentence_len = new_text.chars().count();
+        self.last_typed_text = new_text;
+        self.last_dictated_text = polished.to_string();
+        self.store.data.stats.last_ai_ms = Some(elapsed_ms);
+        self.hud_confirm_until = Some((
+            Instant::now() + Duration::from_millis(1800),
+            "AI poprawiło w tle".to_string(),
+        ));
+        logging::log_info(
+            "ai_polish_async",
+            &format!("Poprawiono tekst w tle po {elapsed_ms} ms"),
+        );
+        self.save_config();
+    }
+
     /// Run a 10-second synthetic benchmark through the local Whisper model and store the real-time
     /// factor, so the user can tell whether the machine or the network is the bottleneck.
     pub fn start_stt_benchmark(&mut self) {
@@ -1121,7 +1246,7 @@ impl AppController {
             cfg.ai_polish = false;
             let runtime_arc = self.whisper_runtime.clone();
             let tx = self.worker_tx.clone();
-            let terms: Vec<String> = cfg.replacements.values().cloned().collect();
+            let terms: Vec<String> = cfg.stt_context_terms();
             std::thread::Builder::new()
                 .name("voicetyper-benchmark".to_string())
                 .spawn(move || {
@@ -1275,6 +1400,7 @@ impl AppController {
                     audio_ms,
                     stt_ms,
                     ai_ms,
+                    awaits_ai,
                     press_enter,
                     delete_words,
                     delete_sentence,
@@ -1322,10 +1448,18 @@ impl AppController {
                         self.last_typed_text = to_type.clone();
                         self.undo_taken_back = None;
                         self.last_dictated_text = text.clone();
+                        self.last_insert_prefix = prefix.to_string();
+                        self.last_insert_key_seq = crate::activity::keypress_seq();
+                        self.last_insert_app = win_integration::active_foreground_app().0;
+                        self.pending_ai_original = if awaits_ai { Some(text.clone()) } else { None };
                         let words = text.split_whitespace().count();
                         self.hud_confirm_until = Some((
                             Instant::now() + Duration::from_millis(1600),
-                            format!("Wpisano · {words} sł."),
+                            if awaits_ai {
+                                format!("Wpisano · {words} sł. · AI poprawia w tle…")
+                            } else {
+                                format!("Wpisano · {words} sł.")
+                            },
                         ));
                         self.store
                             .data
@@ -1370,9 +1504,14 @@ impl AppController {
                         );
                     }
                 }
-                WorkerEvent::LiveDictationProgress { session_id, words } => {
+                WorkerEvent::LiveDictationProgress {
+                    session_id,
+                    words,
+                    preview,
+                } => {
                     if session_id == self.live_session_id {
                         self.live_words = words;
+                        self.live_preview = preview;
                     }
                 }
                 WorkerEvent::LiveDictationFinished {
@@ -1446,6 +1585,13 @@ impl AppController {
                         ),
                     );
                     self.set_banner(err, BannerKind::Error);
+                }
+                WorkerEvent::AsyncPolishReady {
+                    original,
+                    polished,
+                    elapsed_ms,
+                } => {
+                    self.apply_async_polish(&original, &polished, elapsed_ms);
                 }
                 WorkerEvent::BenchmarkFinished {
                     rtf,
@@ -1677,6 +1823,34 @@ fn erase_trailing_words(accumulated: &str, words: usize) -> (usize, String) {
     (removed, chars.into_iter().collect())
 }
 
+/// Last ~60 characters of the text typed so far, flattened to one line for the HUD.
+fn live_preview_tail(inserted: &str) -> String {
+    let flat = inserted.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = flat.chars().count();
+    if count <= 60 {
+        return flat;
+    }
+    let tail: String = flat.chars().skip(count - 60).collect();
+    format!("…{tail}")
+}
+
+/// Decides whether the background AI correction may still rewrite the text it was given.
+///
+/// Every condition matters: the text must be the one we inserted, dictation must be idle (no new
+/// recording), the user must not have undone it, no key may have been pressed since, and the same
+/// window must still be focused — otherwise the caret is somewhere else and we would delete the
+/// user's own characters.
+fn async_polish_is_safe(
+    pending: Option<&str>,
+    original: &str,
+    idle: bool,
+    not_taken_back: bool,
+    no_keypress_since: bool,
+    same_window: bool,
+) -> bool {
+    pending == Some(original) && idle && not_taken_back && no_keypress_since && same_window
+}
+
 /// Ten seconds of speech-like synthetic audio (syllabic envelope + harmonics + a touch of noise).
 ///
 /// The benchmark measures how long the model needs per second of audio; the exact words do not
@@ -1717,7 +1891,7 @@ fn run_live_dictation_worker(
         Mutex<Option<stt::LocalWhisperRuntime>>,
     >,
 ) {
-    let terms: Vec<String> = cfg.replacements.values().cloned().collect();
+    let terms: Vec<String> = cfg.stt_context_terms();
     let pause_ms = (cfg.live_pause_seconds * 1000.0).round().clamp(350.0, 2500.0) as u32;
     let started = Instant::now();
     let mut inserted = String::new();
@@ -1804,9 +1978,11 @@ fn run_live_dictation_worker(
                         let words = inserted.split_whitespace().count() as u32;
                         if words != reported_words {
                             reported_words = words;
+                            let preview = live_preview_tail(&inserted);
                             let _ = tx.send(WorkerEvent::LiveDictationProgress {
                                 session_id,
                                 words,
+                                preview,
                             });
                         }
                     }
@@ -1907,6 +2083,21 @@ fn insert_live_phrase(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn async_polish_only_rewrites_untouched_text() {
+        let ok = |pending, original| async_polish_is_safe(pending, original, true, true, true, true);
+        assert!(ok(Some("Ala ma kota"), "Ala ma kota"));
+        // Another dictation happened in the meantime.
+        assert!(!ok(Some("Ala ma kota"), "Kot ma Ale"));
+        // Nothing pending at all (polish already applied or cancelled).
+        assert!(!ok(None, "Ala ma kota"));
+        // The user typed, moved the caret, switched app, started recording or undid the text.
+        assert!(!async_polish_is_safe(Some("x"), "x", false, true, true, true));
+        assert!(!async_polish_is_safe(Some("x"), "x", true, false, true, true));
+        assert!(!async_polish_is_safe(Some("x"), "x", true, true, false, true));
+        assert!(!async_polish_is_safe(Some("x"), "x", true, true, true, false));
+    }
 
     #[test]
     fn live_join_prefix_separates_phrases_but_not_punctuation() {

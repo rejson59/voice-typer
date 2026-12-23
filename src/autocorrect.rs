@@ -525,6 +525,136 @@ fn diacritic_rescue(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Self-learning personal dictionary
+// ---------------------------------------------------------------------------------------------
+
+/// A word the user keeps typing that neither frequency dictionary knows („Kubernetes”, „Rejson”,
+/// „webhook”). After a few sightings it is offered as a personal dictionary entry, which then
+/// feeds the recogniser's initial prompt and is never "corrected" by autocorrect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LearnedCandidate {
+    pub word: String,
+    pub count: u32,
+}
+
+struct Learning {
+    /// lowercase word -> (sightings, first spelling seen)
+    counts: HashMap<String, (u32, String)>,
+    dismissed: HashSet<String>,
+    accepted: HashSet<String>,
+}
+
+const LEARN_MAX_ENTRIES: usize = 512;
+
+static LEARNING: OnceLock<Mutex<Learning>> = OnceLock::new();
+
+fn learning() -> &'static Mutex<Learning> {
+    LEARNING.get_or_init(|| {
+        Mutex::new(Learning {
+            counts: HashMap::new(),
+            dismissed: HashSet::new(),
+            accepted: HashSet::new(),
+        })
+    })
+}
+
+/// Is this something a personal dictionary should contain? Rejects code fragments, numbers,
+/// URLs and very short/long tokens so the list stays useful.
+fn is_learnable_word(word: &str) -> bool {
+    let chars = word.chars().count();
+    if !(4..=24).contains(&chars) {
+        return false;
+    }
+    if !word.chars().all(|c| c.is_alphabetic()) {
+        return false;
+    }
+    if word.chars().any(|c| c.is_numeric()) {
+        return false;
+    }
+    let lower = word.to_lowercase();
+    let has_vowel = lower
+        .chars()
+        .any(|c| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'y' | 'ą' | 'ę' | 'ó'));
+    if !has_vowel {
+        return false;
+    }
+    known_rank(&lower).is_none()
+}
+
+/// Called for every finished word the user typed by hand (cheap, lock is held briefly).
+pub fn observe_typed_word(raw: &str) {
+    let word = raw.trim_matches(|c: char| !c.is_alphabetic());
+    if !is_learnable_word(word) {
+        return;
+    }
+    let key = word.to_lowercase();
+    let Ok(mut guard) = learning().lock() else {
+        return;
+    };
+    if guard.accepted.contains(&key) || guard.dismissed.contains(&key) {
+        return;
+    }
+    if !guard.counts.contains_key(&key) && guard.counts.len() >= LEARN_MAX_ENTRIES {
+        return;
+    }
+    let entry = guard.counts.entry(key).or_insert_with(|| (0, word.to_string()));
+    entry.0 = entry.0.saturating_add(1);
+}
+
+/// Words the user accepted — they are never offered again.
+pub fn update_personal_words(accepted: &[String]) {
+    if let Ok(mut guard) = learning().lock() {
+        guard.accepted = accepted
+            .iter()
+            .map(|w| w.trim().to_lowercase())
+            .filter(|w| !w.is_empty())
+            .collect();
+        // A word that just became part of the dictionary disappears from the suggestions.
+        let accepted = guard.accepted.clone();
+        guard.counts.retain(|key, _| !accepted.contains(key));
+    }
+}
+
+/// Most frequently typed unknown words, ready to be offered to the user.
+pub fn learned_candidates(min_count: u32, limit: usize) -> Vec<LearnedCandidate> {
+    let Ok(guard) = learning().lock() else {
+        return Vec::new();
+    };
+    let mut out: Vec<LearnedCandidate> = guard
+        .counts
+        .values()
+        .filter(|(count, _)| *count >= min_count)
+        .map(|(count, word)| LearnedCandidate {
+            word: word.clone(),
+            count: *count,
+        })
+        .collect();
+    out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.word.cmp(&b.word)));
+    out.truncate(limit);
+    out
+}
+
+/// „Nie proponuj więcej tego słowa”.
+pub fn dismiss_learned_word(word: &str) {
+    let key = word.trim().to_lowercase();
+    if key.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = learning().lock() {
+        guard.counts.remove(&key);
+        guard.dismissed.insert(key);
+    }
+}
+
+/// Number of words waiting for a decision (used for the badge in the sidebar).
+pub fn pending_learned_count(min_count: u32) -> usize {
+    learning()
+        .lock()
+        .map(|guard| guard.counts.values().filter(|(c, _)| *c >= min_count).count())
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------------------------
 // Runtime settings & notices shared with the UI thread
 // ---------------------------------------------------------------------------------------------
 
@@ -830,6 +960,8 @@ mod hook {
         if foreground == 0 || foreground != current_foreground() {
             return false;
         }
+        // Learn before deciding whether to correct: unknown words are exactly the ones we keep.
+        observe_typed_word(&word);
         let Some(correction) = correct_word(&word) else {
             return false;
         };
@@ -974,6 +1106,51 @@ mod tests {
 
     fn no_ignored() -> HashSet<String> {
         HashSet::new()
+    }
+
+    #[test]
+    fn learns_only_useful_unknown_words() {
+        // Known Polish words are never suggested.
+        assert!(!is_learnable_word("słowo"));
+        assert!(!is_learnable_word("nie"));
+        // Too short / too long / code-like tokens are rejected.
+        assert!(!is_learnable_word("ok"));
+        assert!(!is_learnable_word(&"a".repeat(30)));
+        assert!(!is_learnable_word("foo_bar"));
+        assert!(!is_learnable_word("abc123"));
+        assert!(!is_learnable_word("bcdf"));
+        // Real jargon the dictionaries do not know is accepted.
+        assert!(is_learnable_word("Kubernetes"));
+        assert!(is_learnable_word("rejson"));
+    }
+
+    #[test]
+    fn candidates_need_repeated_sightings_and_can_be_dismissed() {
+        dismiss_learned_word("zzzzzqq");
+        for _ in 0..3 {
+            observe_typed_word("zzzzzqq");
+        }
+        assert!(learned_candidates(3, 10)
+            .iter()
+            .all(|c| c.word != "zzzzzqq"));
+
+        // Punctuation around the word must not matter, and the counter must cross the threshold.
+        for _ in 0..3 {
+            observe_typed_word("Kubernetes,");
+        }
+        assert!(is_learnable_word("Kubernetes"));
+        let found = learned_candidates(3, 50)
+            .into_iter()
+            .find(|c| c.word.eq_ignore_ascii_case("kubernetes"));
+        assert!(found.is_some(), "repeated unknown words must be offered");
+        assert!(pending_learned_count(3) >= 1);
+
+        // Accepting it removes it from the list for good.
+        update_personal_words(&["Kubernetes".to_string()]);
+        assert!(learned_candidates(3, 50)
+            .iter()
+            .all(|c| !c.word.eq_ignore_ascii_case("kubernetes")));
+        update_personal_words(&[]);
     }
 
     #[test]

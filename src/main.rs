@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(warnings)]
 
+mod activity;
 mod ai_polish;
 mod audio;
 mod autocorrect;

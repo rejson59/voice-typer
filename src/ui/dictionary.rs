@@ -1,9 +1,11 @@
+use crate::autocorrect;
 use crate::controller::{AppController, BannerKind};
 use crate::icons::IconKind;
 use crate::snippets::sample_snippets;
 use crate::theme::Palette;
 use crate::ui::widgets::{
     card_frame, card_title, empty_state, primary_button, secondary_button, section_heading,
+    subtle_divider,
 };
 use egui::{RichText, TextEdit, Ui};
 
@@ -208,4 +210,102 @@ fn show_snippets(ui: &mut Ui, ctrl: &mut AppController, p: Palette, st: &mut Dic
         ctrl.store.data.snippets.remove(&key);
         ctrl.save_config();
     }
+
+    ui.add_space(14.0);
+
+    // 3. Self-learning personal dictionary
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_title(ui, p, "Samouczący się słownik osobisty");
+        ui.label(
+            RichText::new(
+                "VoiceTyper zapamiętuje słowa, które piszesz z klawiatury, a których nie zna żaden słownik (nazwy firm, bibliotek, nazwiska). Po trzech wystąpieniach proponuje je tutaj: zatwierdzone trafiają do podpowiedzi dla rozpoznawania mowy (Whisper lepiej usłyszy „Kubernetes” niż „kubernet”) i są wykluczone z autokorekty.",
+            )
+            .size(12.0)
+            .color(p.text_muted),
+        );
+        ui.add_space(8.0);
+
+        let candidates = autocorrect::learned_candidates(3, 12);
+        let pending = autocorrect::pending_learned_count(3);
+        if candidates.is_empty() {
+            ui.label(
+                RichText::new("Brak nowych propozycji — pisz dalej, a słownik sam się uczy.")
+                    .size(11.8)
+                    .color(p.text_muted),
+            );
+        } else {
+            ui.label(
+                RichText::new(format!("Do zatwierdzenia: {pending}"))
+                    .size(11.8)
+                    .color(p.text_secondary),
+            );
+            ui.add_space(6.0);
+            let mut accept: Option<String> = None;
+            let mut dismiss: Option<String> = None;
+            for candidate in &candidates {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{}  ×{}", candidate.word, candidate.count))
+                            .size(12.2)
+                            .color(p.text_primary),
+                    );
+                    if secondary_button(ui, p, "Dodaj").clicked() {
+                        accept = Some(candidate.word.clone());
+                    }
+                    if ui
+                        .selectable_label(false, RichText::new("Nie proponuj").size(11.5))
+                        .clicked()
+                    {
+                        dismiss = Some(candidate.word.clone());
+                    }
+                });
+            }
+            if let Some(word) = accept {
+                if !ctrl
+                    .store
+                    .data
+                    .learned_words
+                    .iter()
+                    .any(|w| w.eq_ignore_ascii_case(&word))
+                {
+                    ctrl.store.data.learned_words.push(word);
+                }
+                ctrl.save_config();
+            }
+            if let Some(word) = dismiss {
+                autocorrect::dismiss_learned_word(&word);
+            }
+        }
+
+        if !ctrl.store.data.learned_words.is_empty() {
+            subtle_divider(ui, p);
+            ui.label(
+                RichText::new("Twoje słowa w słowniku")
+                    .size(12.0)
+                    .strong()
+                    .color(p.text_secondary),
+            );
+            ui.add_space(4.0);
+            let mut remove: Option<String> = None;
+            ui.horizontal_wrapped(|ui| {
+                for word in &ctrl.store.data.learned_words {
+                    if ui
+                        .selectable_label(
+                            false,
+                            RichText::new(format!("{word}  ✕")).size(11.8),
+                        )
+                        .on_hover_text("Kliknij, aby usunąć ze słownika")
+                        .clicked()
+                    {
+                        remove = Some(word.clone());
+                    }
+                }
+            });
+            if let Some(word) = remove {
+                ctrl.store.data.learned_words.retain(|w| w != &word);
+                ctrl.save_config();
+            }
+        }
+    });
 }

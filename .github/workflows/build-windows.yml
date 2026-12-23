@@ -161,6 +161,10 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - **Korekta AI w tle (2.5.0):** rozpoznany tekst wpada natychmiast, a model poprawia go chwilę później — tylko jeśli kursor wciąż stoi na końcu wstawionego zdania (jeden klawisz albo zmiana okna anuluje przepisanie). W *Mowa i AI* jest przełącznik, a log `ai_polish_async` mówi, czy korekta została zastosowana.
+          - **Profile aplikacji (2.5.0):** inny format, AI Polish i własne wymagania dla modelu per program; dopasowanie po nazwie procesu okna z obsługą `*` (np. `*teams*`), przycisk „Dodaj dla…” bierze aplikację z ostatniego dyktowania.
+          - **Samouczący się słownik osobisty (2.5.0):** słowa nieznane słownikom, powtarzane w Twoim pisaniu, trafiają do zatwierdzenia i — po akceptacji — do kontekstu rozpoznawania mowy oraz listy wykluczeń autokorekty.
+          - **HUD z podglądem tekstu (2.5.0):** dwuliniowy pasek pokazuje ostatnio rozpoznane słowa na żywo; bez podglądu pozostaje kompaktowy.
           - **Pakiet szybkości (2.4.0):** wybrany model Whisper jest wczytywany w tle zaraz po starcie i po zmianie modelu, więc pierwsze dyktowanie nie czeka już 2–5 s na odczyt pliku z dysku (status „Model w pamięci” w zakładce *Mowa i AI*).
           - **Kwantyzowane modele i presety:** nowe `base-q5_1` (57 MB) i `small-q5_1` (190 MB) są ~3× szybsze od pełnych odpowiedników, a presety **Szybkość / Zbalansowany / Jakość** ustawiają silnik i model jednym kliknięciem.
           - **Cofnij ostatnie dyktowanie:** skrót `Ctrl+Alt+Backspace` zabiera z dokumentu ostatnio wstawiony tekst, a drugie naciśnięcie wpisuje go ponownie — bez ponownej korekty AI. Skrót jest konfigurowalny.

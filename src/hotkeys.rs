@@ -294,6 +294,10 @@ mod platform {
 
             // Typing autocorrect: consumes word-boundary keys only when it replaced a typo.
             let injected = kb.flags & LLKHF_INJECTED_FLAG != 0;
+            if is_down && !injected {
+                // Lets the async AI correction know the user has typed since the last insertion.
+                crate::activity::note_keypress();
+            }
             if crate::autocorrect::handle_key_event(vk, kb.scanCode, is_down, injected) {
                 return 1;
             }

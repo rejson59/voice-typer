@@ -1,7 +1,7 @@
 use crate::ai_polish::{
     validate_ai_base_url, DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_COMPAT_URL, GROQ_POLISH_MODELS,
 };
-use crate::config::AiProvider;
+use crate::config::{AiProvider, AppProfile, FormatMode};
 use crate::controller::{AppController, BannerKind};
 use crate::stt::{self, LOCAL_MODELS};
 use crate::theme::Palette;
@@ -355,6 +355,20 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
         setting_row(
             ui,
             p,
+            "Korekta AI w tle (tekst wpada od razu)",
+            "Rozpoznany tekst jest wpisywany natychmiast, a model poprawia go chwilę później — o ile nie zaczniesz pisać i kursor zostanie na końcu wstawionego zdania. Wyłączone: aplikacja czeka na model (do 9 s) przed wpisaniem tekstu.",
+            |ui| {
+                if toggle_switch(ui, p, &mut ctrl.store.data.ai_polish_async).changed() {
+                    changed = true;
+                }
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
             "Dostawca modelu AI",
             "Użyj lokalnej Ollamy dla 100% prywatności offline, LM Studio albo Groq Cloud.",
             |ui| {
@@ -586,6 +600,168 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                 }
             },
         );
+    });
+
+    ui.add_space(14.0);
+
+    // 6. Per-application profiles
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_title(ui, p, "Profile aplikacji (inne zachowanie w każdym programie)");
+        ui.label(
+            RichText::new(
+                "Profil dopasowuje się po nazwie procesu okna, w którym dyktujesz. Możesz w nim zmienić format tekstu, włączyć lub wyłączyć korektę AI i dodać własne wymagania dla modelu (np. „pisz krótko, bez emoji”). Pierwszy pasujący profil wygrywa.",
+            )
+            .size(12.0)
+            .color(p.text_muted),
+        );
+        ui.add_space(8.0);
+
+        let mut remove_at: Option<usize> = None;
+        let total = ctrl.store.data.app_profiles.len();
+        for idx in 0..total {
+            let profile = &mut ctrl.store.data.app_profiles[idx];
+            egui::Frame::none()
+                .fill(p.bg_surface_elevated)
+                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                .rounding(egui::Rounding::same(8.0))
+                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut profile.name)
+                                .desired_width(150.0)
+                                .hint_text("Nazwa profilu"),
+                        );
+                        if toggle_switch(ui, p, &mut profile.enabled).changed() {
+                            changed = true;
+                        }
+                        ui.label(
+                            RichText::new(if profile.enabled { "aktywny" } else { "wyłączony" })
+                                .size(11.5)
+                                .color(p.text_muted),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if secondary_button(ui, p, "Usuń").clicked() {
+                                remove_at = Some(idx);
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Procesy:").size(11.8).color(p.text_secondary));
+                        ui.add(
+                            TextEdit::singleline(&mut profile.processes)
+                                .desired_width(260.0)
+                                .hint_text("slack.exe, *teams*, code.exe"),
+                        );
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Format:").size(11.8).color(p.text_secondary));
+                        let format_label = match profile.format_mode {
+                            None => "Dziedzicz (globalny)",
+                            Some(FormatMode::Plain) => "Czysty tekst",
+                            Some(FormatMode::Bullets) => "Punkty",
+                            Some(FormatMode::Code) => "Kod",
+                        };
+                        egui::ComboBox::from_id_salt(("profile_format", idx))
+                            .selected_text(format_label)
+                            .width(170.0)
+                            .show_ui(ui, |ui| {
+                                for (value, label) in [
+                                    (None, "Dziedzicz (globalny)"),
+                                    (Some(FormatMode::Plain), "Czysty tekst"),
+                                    (Some(FormatMode::Bullets), "Punkty"),
+                                    (Some(FormatMode::Code), "Kod"),
+                                ] {
+                                    if ui
+                                        .selectable_label(profile.format_mode == value, label)
+                                        .clicked()
+                                        && profile.format_mode != value
+                                    {
+                                        profile.format_mode = value;
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("AI Polish:").size(11.8).color(p.text_secondary));
+                        let ai_label = match profile.ai_polish {
+                            None => "Dziedzicz",
+                            Some(true) => "Włączony",
+                            Some(false) => "Wyłączony",
+                        };
+                        egui::ComboBox::from_id_salt(("profile_ai", idx))
+                            .selected_text(ai_label)
+                            .width(120.0)
+                            .show_ui(ui, |ui| {
+                                for (value, label) in [
+                                    (None, "Dziedzicz"),
+                                    (Some(true), "Włączony"),
+                                    (Some(false), "Wyłączony"),
+                                ] {
+                                    if ui
+                                        .selectable_label(profile.ai_polish == value, label)
+                                        .clicked()
+                                        && profile.ai_polish != value
+                                    {
+                                        profile.ai_polish = value;
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut profile.instruction)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Dodatkowe wymagania dla AI, np. pisz krótko, bez emoji"),
+                    );
+                    if resp.changed() {
+                        changed = true;
+                    }
+                });
+            ui.add_space(6.0);
+        }
+        if let Some(idx) = remove_at {
+            ctrl.store.data.app_profiles.remove(idx);
+            changed = true;
+        }
+
+        ui.horizontal_wrapped(|ui| {
+            if secondary_button(ui, p, "Dodaj profil").clicked() {
+                let next_number = ctrl.store.data.app_profiles.len() + 1;
+                ctrl.store.data.app_profiles.push(AppProfile {
+                    name: format!("Profil {next_number}"),
+                    processes: String::new(),
+                    enabled: true,
+                    format_mode: None,
+                    ai_polish: None,
+                    instruction: String::new(),
+                });
+                changed = true;
+            }
+            let last_app = ctrl.pending_app_process.clone();
+            if !last_app.is_empty() {
+                if secondary_button(ui, p, &format!("Dodaj dla „{last_app}”")).clicked() {
+                    ctrl.store.data.app_profiles.push(AppProfile {
+                        name: last_app.trim_end_matches(".exe").to_string(),
+                        processes: last_app.clone(),
+                        enabled: true,
+                        format_mode: None,
+                        ai_polish: None,
+                        instruction: String::new(),
+                    });
+                    changed = true;
+                }
+            }
+        });
+        if ctrl.store.data.app_profiles.is_empty() {
+            ui.label(
+                RichText::new("Brak profili — dyktowanie używa ustawień globalnych.")
+                    .size(11.8)
+                    .color(p.text_muted),
+            );
+        }
     });
 
     if changed {
