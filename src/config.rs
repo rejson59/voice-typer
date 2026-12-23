@@ -263,6 +263,33 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
     true
 }
 
+/// Shareable slice of the settings: personal dictionary + per-application profiles.
+///
+/// Deliberately *not* a full backup — it carries no keys, statistics, hotkeys or history, so it can
+/// be committed to a dotfiles repo or sent to a colleague without leaking anything.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsBundle {
+    /// Format marker, bumped when the payload changes shape.
+    pub format: u32,
+    pub app: String,
+    pub learned_words: Vec<String>,
+    pub autocorrect_ignore: Vec<String>,
+    pub app_profiles: Vec<AppProfile>,
+}
+
+impl Default for SettingsBundle {
+    fn default() -> Self {
+        Self {
+            format: 1,
+            app: "VoiceTyper".to_string(),
+            learned_words: Vec::new(),
+            autocorrect_ignore: Vec::new(),
+            app_profiles: Vec::new(),
+        }
+    }
+}
+
 /// Ready-made profiles so nobody has to type `slack.exe, *teams*` by hand.
 pub fn profile_templates() -> Vec<AppProfile> {
     vec![
@@ -496,6 +523,81 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Bundles the dictionary and profiles for sharing.
+    pub fn settings_bundle(&self) -> SettingsBundle {
+        SettingsBundle {
+            format: 1,
+            app: "VoiceTyper".to_string(),
+            learned_words: self.learned_words.clone(),
+            autocorrect_ignore: self.autocorrect_ignore.clone(),
+            app_profiles: self.app_profiles.clone(),
+        }
+    }
+
+    pub fn export_settings_bundle_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(&self.settings_bundle())
+            .map_err(|e| format!("Błąd eksportu słownika i profili: {e}"))
+    }
+
+    /// Merges a bundle into the current configuration and reports what changed.
+    ///
+    /// Merging (not replacing) is the safe default: importing a colleague's dictionary must never
+    /// wipe the words already learned here. Duplicates are matched case-insensitively.
+    pub fn import_settings_bundle_json(&mut self, raw: &str) -> Result<(usize, usize), String> {
+        let bundle: SettingsBundle = serde_json::from_str(raw)
+            .map_err(|e| format!("Nieprawidłowy plik słownika/profili: {e}"))?;
+        if bundle.format != 1 {
+            return Err(format!(
+                "Nieobsługiwany format pliku ({}); oczekiwano 1.",
+                bundle.format
+            ));
+        }
+        let mut added_words = 0usize;
+        for word in bundle.learned_words {
+            let word = word.trim();
+            if word.is_empty() {
+                continue;
+            }
+            if !self
+                .learned_words
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(word))
+            {
+                self.learned_words.push(word.to_string());
+                added_words += 1;
+            }
+        }
+        for word in bundle.autocorrect_ignore {
+            let word = word.trim();
+            if word.is_empty() {
+                continue;
+            }
+            if !self
+                .autocorrect_ignore
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(word))
+            {
+                self.autocorrect_ignore.push(word.to_string());
+            }
+        }
+        let mut added_profiles = 0usize;
+        for mut profile in bundle.app_profiles {
+            profile.name = profile.name.trim().to_string();
+            if profile.name.is_empty()
+                || self
+                    .app_profiles
+                    .iter()
+                    .any(|existing| existing.name.eq_ignore_ascii_case(&profile.name))
+            {
+                continue;
+            }
+            self.app_profiles.push(profile);
+            added_profiles += 1;
+        }
+        self.sanitize();
+        Ok((added_words, added_profiles))
+    }
+
     pub fn sanitize(&mut self) {
         if !matches!(self.language.as_str(), "pl" | "en" | "auto") {
             self.language = "pl".to_string();
@@ -863,6 +965,7 @@ impl ConfigStore {
         let keep_groq = self.data.groq_api_key.clone();
         let keep_dg = self.data.deepgram_api_key.clone();
         let keep_ai = self.data.ai_api_key.clone();
+        let keep_fw = self.data.faster_whisper_api_key.clone();
         let keep_history = self.data.history.clone();
         let keep_stats = self.data.stats.clone();
         let keep_geom = self.data.window_geometry;
@@ -874,6 +977,7 @@ impl ConfigStore {
         self.data.groq_api_key = keep_groq;
         self.data.deepgram_api_key = keep_dg;
         self.data.ai_api_key = keep_ai;
+        self.data.faster_whisper_api_key = keep_fw;
         self.data.history = keep_history;
         self.data.stats = keep_stats;
         self.data.window_geometry = keep_geom;
@@ -1108,6 +1212,54 @@ mod tests {
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
         let _ = fs::remove_dir_all(path2.parent().unwrap());
+    }
+
+    #[test]
+    fn settings_bundle_merges_without_losing_existing_entries() {
+        let mut target = AppConfig::default();
+        target.learned_words = vec!["Kraków".to_string()];
+        target.app_profiles = vec![AppProfile {
+            name: "Slack".to_string(),
+            processes: "slack.exe".to_string(),
+            ..AppProfile::default()
+        }];
+
+        let mut source = AppConfig::default();
+        source.learned_words = vec!["kraków".to_string(), "Grzegorz".to_string()];
+        source.autocorrect_ignore = vec!["json".to_string()];
+        source.app_profiles = vec![
+            AppProfile {
+                name: "slack".to_string(),
+                processes: "inny.exe".to_string(),
+                ..AppProfile::default()
+            },
+            AppProfile {
+                name: "Terminal".to_string(),
+                processes: "windowsterminal.exe".to_string(),
+                ..AppProfile::default()
+            },
+        ];
+        let json = source.export_settings_bundle_json().expect("bundle");
+
+        let (words, profiles) = target.import_settings_bundle_json(&json).expect("import");
+        // "kraków" duplicates "Kraków" case-insensitively; "Grzegorz" is new.
+        assert_eq!(words, 1);
+        // "slack" duplicates "Slack"; only "Terminal" is added.
+        assert_eq!(profiles, 1);
+        assert_eq!(target.learned_words.len(), 2);
+        assert_eq!(target.app_profiles.len(), 2);
+        assert!(target.autocorrect_ignore.iter().any(|w| w == "json"));
+        // Importing the same file twice must be idempotent.
+        let again = target.import_settings_bundle_json(&json).expect("import twice");
+        assert_eq!(again, (0, 0));
+    }
+
+    #[test]
+    fn settings_bundle_rejects_unknown_formats() {
+        let mut cfg = AppConfig::default();
+        let bad = r#"{"format": 99, "app": "VoiceTyper"}"#;
+        assert!(cfg.import_settings_bundle_json(bad).is_err());
+        assert!(cfg.import_settings_bundle_json("nie json").is_err());
     }
 
     #[test]

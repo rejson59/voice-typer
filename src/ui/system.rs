@@ -461,6 +461,31 @@ pub fn show(
 
     ui.add_space(14.0);
 
+    // 3b. Portable dictionary + profiles bundle (share between machines, no secrets)
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_title(ui, p, "Słownik i profile (przenośne)");
+        ui.label(
+            RichText::new(
+                "Eksport zawiera wyłącznie słownik osobisty, listę ignorowanych słów i profile aplikacji — bez kluczy API, statystyk i historii. Import scala z obecnymi ustawieniami i niczego nie usuwa.",
+            )
+            .size(11.8)
+            .color(p.text_muted),
+        );
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if secondary_button(ui, p, "Eksportuj słownik i profile…").clicked() {
+                ctrl.export_settings_bundle();
+            }
+            if secondary_button(ui, p, "Importuj słownik i profile…").clicked() {
+                ctrl.import_settings_bundle();
+            }
+        });
+
+    });
+
+    ui.add_space(14.0);
+
     // 4. Performance diagnostics (RTF + 10 s benchmark)
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -653,6 +678,9 @@ pub fn show(
                 if st.show_log_preview {
                     st.cached_logs = logging::read_recent_log_lines(40);
                 }
+            }
+            if secondary_button(ui, p, "Kopiuj diagnostykę").clicked() {
+                ctrl.copy_diagnostics();
             }
             if secondary_button(ui, p, "Eksportuj kopię (.json)").clicked() {
                 if let Some(path) = rfd::FileDialog::new()

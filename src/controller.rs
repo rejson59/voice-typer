@@ -137,6 +137,10 @@ pub enum WorkerEvent {
         models: Vec<String>,
         status: String,
     },
+    /// A background `ollama pull` finished (or failed) — surfaced as a banner.
+    OllamaPullFinished {
+        result: Result<String, String>,
+    },
     FileTranscribeProgress {
         fraction: f32,
         status: String,
@@ -212,6 +216,8 @@ pub struct AppController {
     // AI model discovery
     pub discovered_ai_models: Vec<String>,
     pub ai_discover_status: String,
+    /// `true` while a background `ollama pull` runs (the UI disables the button).
+    pub ollama_pull_in_flight: bool,
 
     // File transcription state
     pub file_transcribe_busy: bool,
@@ -313,6 +319,7 @@ impl AppController {
             model_dl_cancel: Arc::new(AtomicBool::new(false)),
             discovered_ai_models: Vec::new(),
             ai_discover_status: String::new(),
+            ollama_pull_in_flight: false,
             file_transcribe_busy: false,
             file_transcribe_progress: 0.0,
             file_transcribe_status: String::new(),
@@ -1175,6 +1182,152 @@ impl AppController {
         self.model_dl_cancel.store(true, Ordering::Relaxed);
     }
 
+    /// Saves the dictionary + profiles bundle (shareable, no keys) to a JSON file.
+    pub fn export_settings_bundle(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("voicetyper-slownik-i-profile.json")
+            .add_filter("Słownik i profile VoiceTyper (JSON)", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        match self
+            .store
+            .data
+            .export_settings_bundle_json()
+            .and_then(|json| std::fs::write(&path, json).map_err(|e| e.to_string()))
+        {
+            Ok(()) => self.set_banner(
+                format!("Zapisano słownik i profile: {}", path.display()),
+                BannerKind::Success,
+            ),
+            Err(err) => self.set_banner(err, BannerKind::Error),
+        }
+    }
+
+    /// Merges a bundle imported from a JSON file; existing entries are never removed.
+    pub fn import_settings_bundle(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Słownik i profile VoiceTyper (JSON)", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        let result = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Błąd odczytu pliku: {e}"))
+            .and_then(|raw| self.store.data.import_settings_bundle_json(&raw));
+        match result {
+            Ok((words, profiles)) => {
+                self.save_config();
+                self.set_banner(
+                    format!("Dodano {words} słów i {profiles} profili z pliku {} (bez usuwania istniejących).", path.display()),
+                    BannerKind::Success,
+                );
+            }
+            Err(err) => self.set_banner(err, BannerKind::Error),
+        }
+    }
+
+    /// Copies a compact support report (versions, engine, performance, log tail) to the clipboard.
+    ///
+    /// Nothing secret is included: the log writer already redacts API keys, and the report holds no
+    /// recognised text, only counters and settings names.
+    pub fn copy_diagnostics(&mut self) {
+        let cfg = &self.store.data;
+        let stats = &cfg.stats;
+        let mut report = String::new();
+        report.push_str(&format!(
+            "VoiceTyper {} (build {}) — {}\n",
+            crate::product::PRODUCT_VERSION,
+            crate::product::PRODUCT_BUILD,
+            crate::product::PRODUCT_NAME
+        ));
+        report.push_str(&format!(
+            "System: {} {}\n",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+        report.push_str(&format!(
+            "Silnik STT: {} | model: {} | slower-whisper: {} | GPU: {}\n",
+            cfg.stt_engine,
+            cfg.local_model,
+            cfg.faster_whisper_url,
+            if !stt::GPU_SUPPORT {
+                "brak (CPU build)".to_string()
+            } else if cfg.prefer_gpu {
+                "wł. (Vulkan)".to_string()
+            } else {
+                "wył. w ustawieniach".to_string()
+            }
+        ));
+        report.push_str(&format!(
+            "AI: {:?} | model: {} | async: {} | podgląd HUD: {}\n",
+            cfg.ai_provider, cfg.ai_polish_model, cfg.ai_polish_async, cfg.live_partial_preview
+        ));
+        report.push_str(&format!(
+            "RTF: ostatnie {:?} | średnia {:?} | benchmark {:?}\n",
+            stats.last_rtf(),
+            stats.avg_rtf,
+            stats.benchmark_rtf
+        ));
+        report.push_str(&format!(
+            "Słownik: {} wpisów | profilów: {} | nauczone słowa: {}\n",
+            cfg.replacements.len(),
+            cfg.app_profiles.len(),
+            cfg.learned_words.len()
+        ));
+        report.push_str(&format!(
+            "Hotkeye: {} / {} / {}\n",
+            cfg.hotkey, cfg.ai_edit_hotkey, cfg.undo_hotkey
+        ));
+        report.push_str("\n--- ostatnie wpisy logu ---\n");
+        for line in logging::read_recent_log_lines(40) {
+            report.push_str(&line);
+            report.push('\n');
+        }
+        match crate::clipboard::copy_text_to_clipboard(&report) {
+            Ok(()) => self.set_banner(
+                "Diagnostyka skopiowana do schowka — wklej ją w zgłoszeniu.",
+                BannerKind::Success,
+            ),
+            Err(err) => self.set_banner(format!("Nie udało się skopiować: {err}"), BannerKind::Error),
+        }
+    }
+
+    /// Starts `ollama pull <model>` on a background thread: a 7B model is several gigabytes, so the
+    /// window must stay usable while it downloads.
+    pub fn pull_ollama_model(&mut self, model: String) {
+        if self.ollama_pull_in_flight {
+            return;
+        }
+        if model.trim().is_empty() {
+            self.set_banner(
+                "Podaj nazwę modelu, np. qwen2.5:7b, i spróbuj ponownie.",
+                BannerKind::Warning,
+            );
+            return;
+        }
+        self.ollama_pull_in_flight = true;
+        self.ai_discover_status = format!("Pobieram model {} przez Ollamę…", model.trim());
+        let base_url = self.store.data.ai_base_url.clone();
+        let tx = self.worker_tx.clone();
+        let model_for_log = model.clone();
+        let spawned = std::thread::Builder::new()
+            .name("voicetyper-ollama-pull".to_string())
+            .spawn(move || {
+                let result = ai_polish::pull_ollama_model(&base_url, &model_for_log);
+                match &result {
+                    Ok(msg) => logging::log_info("ollama_pull", msg),
+                    Err(err) => logging::log_warn("ollama_pull", err),
+                }
+                let _ = tx.send(WorkerEvent::OllamaPullFinished { result });
+            });
+        if spawned.is_err() {
+            self.ollama_pull_in_flight = false;
+            self.set_banner("Nie udało się uruchomić pobierania modelu.", BannerKind::Error);
+        }
+    }
+
     pub fn discover_ai_models(&mut self) {
         let provider = self.store.data.ai_provider;
         let base_url = self.store.data.ai_base_url.clone();
@@ -1813,6 +1966,21 @@ impl AppController {
                         if let Some(first) = models.first() {
                             self.store.data.ai_custom_model = first.clone();
                             self.save_config();
+                        }
+                    }
+                }
+                WorkerEvent::OllamaPullFinished { result } => {
+                    self.ollama_pull_in_flight = false;
+                    match result {
+                        Ok(message) => {
+                            self.ai_discover_status = message.clone();
+                            self.set_banner(message, BannerKind::Success);
+                            // Refresh the list so the freshly downloaded model is selectable.
+                            self.discover_ai_models();
+                        }
+                        Err(err) => {
+                            self.ai_discover_status = err.clone();
+                            self.set_banner(err, BannerKind::Error);
                         }
                     }
                 }

@@ -203,6 +203,7 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - **Wygody codzienne (2.9.0):** pobieranie modeli Ollamy jednym kliknięciem (`ollama pull` w tle), **test klucza Groq** przy polu klucza, przenośny eksport/import słownika i profili (JSON bez kluczy, import scala bez usuwania) oraz **Kopiuj diagnostykę** (wersja, silnik, RTF, ostatnie wpisy logu do schowka).
           - **Silnik faster-whisper-server (2.8.0):** dyktowanie przez lokalny serwer HTTP (`faster-whisper-server`, Speaches, whisper.cpp server) — GPU po stronie serwera, bez drugiego stosu w instalatorze. Auto-detekcja portów 8000/8001/8080, test połączenia z listą modeli, obsługa `/v1/audio/transcriptions` i `/inference`, opcjonalny klucz w DPAPI.
           - **GPU przez Vulkan (2.7.0):** instalator niesie silnik Vulkan — model Whisper liczy się na karcie graficznej (NVIDIA/AMD/Intel), a bez GPU, sterownika lub VRAM whisper.cpp sam wraca do CPU, więc jeden instalator obsługuje każdy komputer. Loader `vulkan-1.dll` jest dołączony obok exe. Tryb pracy i przełącznik w *System -> Diagnostyka wydajności*.
           - **Podgląd rozpoznawania na żywo (2.6.0):** HUD pokazuje rosnące zdanie w trakcie mówienia — najlżejszy pobrany model (`tiny`, 2 wątki) rozpoznaje ostatnie ~4 s mowy co ~0,9 s. To **wyłącznie podgląd**: do dokumentu trafia tekst po pauzie, a tempo zwalnia automatycznie, gdy komputer nie nadąża. Przełącznik w *Panel → Podgląd tekstu w HUD*.

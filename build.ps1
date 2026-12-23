@@ -220,7 +220,7 @@ if (-not $SkipInstaller) {
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: nowy silnik faster-whisper-server (lokalny, auto-detekcja i test polaczenia), silnik Vulkan (GPU) z powrotem do CPU, podglad rozpoznawania na zywo w HUD, szablony profili aplikacji. Wczesniej (2.7.0): Vulkan. (2.6.0): podglad na zywo."
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: pobieranie modeli Ollamy jednym kliknieciem, test klucza Groq, przenosny eksport/import slownika i profili, kopiowanie diagnostyki, silnik faster-whisper-server, Vulkan (GPU) z powrotem do CPU, podglad na zywo w HUD. Wczesniej (2.8.0): faster-whisper-server. (2.7.0): Vulkan."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 

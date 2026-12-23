@@ -1,5 +1,6 @@
 use crate::ai_polish::{
-    validate_ai_base_url, DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_COMPAT_URL, GROQ_POLISH_MODELS,
+    test_groq_key, validate_ai_base_url, DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_COMPAT_URL,
+    GROQ_POLISH_MODELS,
 };
 use crate::config::{profile_templates, AiProvider, AppProfile, FormatMode};
 use crate::controller::{AppController, BannerKind};
@@ -71,11 +72,17 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                     let resp = ui.add(
                         TextEdit::singleline(&mut ctrl.store.data.groq_api_key)
                             .password(true)
-                            .desired_width(240.0)
+                            .desired_width(200.0)
                             .hint_text("gsk_..."),
                     );
                     if resp.lost_focus() {
                         changed = true;
+                    }
+                    if secondary_button(ui, p, "Sprawdź klucz").clicked() {
+                        match test_groq_key(&ctrl.store.data.groq_api_key) {
+                            Ok(msg) => ctrl.set_banner(msg, BannerKind::Success),
+                            Err(err) => ctrl.set_banner(err, BannerKind::Warning),
+                        }
                     }
                 },
             );
@@ -536,18 +543,24 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                     ui,
                     p,
                     "Klucz Groq API",
-                    "Szyfrowany przez Windows DPAPI.",
+                    "Szyfrowany przez Windows DPAPI. „Sprawdź klucz” wysyła tylko zapytanie o listę modeli — żadnego audio.",
                     |ui| {
                         if ui
                             .add(
                                 TextEdit::singleline(&mut ctrl.store.data.groq_api_key)
                                     .password(true)
-                                    .desired_width(240.0)
+                                    .desired_width(200.0)
                                     .hint_text("gsk_..."),
                             )
                             .lost_focus()
                         {
                             changed = true;
+                        }
+                        if secondary_button(ui, p, "Sprawdź klucz").clicked() {
+                            match test_groq_key(&ctrl.store.data.groq_api_key) {
+                                Ok(msg) => ctrl.set_banner(msg, BannerKind::Success),
+                                Err(err) => ctrl.set_banner(err, BannerKind::Warning),
+                            }
                         }
                     },
                 );
@@ -598,6 +611,40 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                         }
                     },
                 );
+
+                if ctrl.store.data.ai_provider == AiProvider::Ollama {
+                    subtle_divider(ui, p);
+                    setting_row(
+                        ui,
+                        p,
+                        "Pobierz model przez Ollamę",
+                        "Jedno kliknięcie uruchamia `ollama pull` w tle — okno zostaje responsywne, a po zakończeniu lista modeli odświeża się sama.",
+                        |ui| {
+                            let model = ctrl.store.data.ai_custom_model.clone();
+                            let busy = ctrl.ollama_pull_in_flight;
+                            let label = if busy {
+                                "Pobieram…".to_string()
+                            } else {
+                                format!("Pobierz {}", if model.trim().is_empty() { "qwen2.5:7b" } else { model.trim() })
+                            };
+                            if ui
+                                .add_enabled_ui(!busy, |ui| secondary_button(ui, p, &label))
+                                .inner
+                                .clicked()
+                            {
+                                let target = if model.trim().is_empty() {
+                                    "qwen2.5:7b".to_string()
+                                } else {
+                                    model
+                                };
+                                ctrl.pull_ollama_model(target);
+                            }
+                            if busy {
+                                ui.spinner();
+                            }
+                        },
+                    );
+                }
 
                 if !ctrl.ai_discover_status.is_empty() {
                     ui.add_space(4.0);
