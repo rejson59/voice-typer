@@ -263,6 +263,37 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
     true
 }
 
+/// Ready-made profiles so nobody has to type `slack.exe, *teams*` by hand.
+pub fn profile_templates() -> Vec<AppProfile> {
+    vec![
+        AppProfile {
+            name: "Slack / Teams / Discord".to_string(),
+            processes: "*slack*, *teams*, *discord*, *messenger*".to_string(),
+            enabled: true,
+            format_mode: Some(FormatMode::Plain),
+            ai_polish: Some(true),
+            instruction: "Pisz krótko i konkretnie, bez emoji i bez list punktowanych.".to_string(),
+        },
+        AppProfile {
+            name: "Poczta (Outlook / Gmail)".to_string(),
+            processes: "*outlook*, *olk*, *thunderbird*, chrome.exe, msedge.exe".to_string(),
+            enabled: true,
+            format_mode: Some(FormatMode::Plain),
+            ai_polish: Some(true),
+            instruction: "Stosuj pełne, uprzejme zdania i poprawną interpunkcję.".to_string(),
+        },
+        AppProfile {
+            name: "Edytor kodu (VS Code / Terminal)".to_string(),
+            processes: "code.exe, *devenv*, *idea64*, windowsterminal.exe, *powershell*".to_string(),
+            enabled: true,
+            format_mode: Some(FormatMode::Code),
+            ai_polish: Some(false),
+            instruction: "Zachowaj dokładne nazwy techniczne, nie zmieniaj wielkości liter w kodzie."
+                .to_string(),
+        },
+    ]
+}
+
 impl AppProfile {
     pub fn matches_process(&self, process: &str) -> bool {
         if process.trim().is_empty() {
@@ -336,6 +367,9 @@ pub struct AppConfig {
     pub ai_polish_model: String,
     pub ai_base_url: String,
     pub ai_custom_model: String,
+
+    /// Show a live partial transcript in the HUD while speaking (local Whisper only).
+    pub live_partial_preview: bool,
 
     /// Per-application overrides (format mode, AI Polish, extra AI instruction).
     pub app_profiles: Vec<AppProfile>,
@@ -419,6 +453,7 @@ impl Default for AppConfig {
             ai_polish_model: "llama-3.1-8b-instant".to_string(),
             ai_base_url: DEFAULT_OLLAMA_URL.to_string(),
             ai_custom_model: "qwen2.5:7b".to_string(),
+            live_partial_preview: true,
             app_profiles: Vec::new(),
             learned_words: Vec::new(),
             ai_extra_instruction: String::new(),

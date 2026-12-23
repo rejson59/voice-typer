@@ -3,6 +3,7 @@ use crate::controller::{AppController, BannerKind, UpdateState};
 use crate::hotkeys::{supported_hotkey_names, supported_undo_hotkeys};
 use crate::logging;
 use crate::product;
+use crate::stt;
 use crate::theme::Palette;
 use crate::updater;
 use crate::ui::widgets::{
@@ -537,6 +538,34 @@ pub fn show(
                 ui.label(RichText::new("Mierzę…").size(12.0).color(p.text_muted));
             }
         });
+
+        if let Some((suggested, message)) = ctrl.model_suggestion.clone() {
+            ui.add_space(8.0);
+            ui.label(RichText::new(message).size(11.8).color(p.warning));
+            ui.horizontal(|ui| {
+                let label = format!("Przełącz na {}", stt::find_model_spec(&suggested).display_name);
+                if primary_button(ui, p, &label).clicked() {
+                    ctrl.store.data.stt_engine = "local_whisper".to_string();
+                    ctrl.store.data.local_model = suggested.clone();
+                    if !stt::is_local_model_installed(&suggested) {
+                        ctrl.set_banner(
+                            format!(
+                                "Preset ustawiony — pobierz model {} w zakładce Mowa i AI.",
+                                stt::find_model_spec(&suggested).display_name
+                            ),
+                            BannerKind::Info,
+                        );
+                    } else {
+                        ctrl.set_banner("Przełączono na szybszy model.", BannerKind::Success);
+                    }
+                    ctrl.model_suggestion = None;
+                    ctrl.save_config();
+                }
+                if secondary_button(ui, p, "Zostaw obecny").clicked() {
+                    ctrl.model_suggestion = None;
+                }
+            });
+        }
     });
 
     ui.add_space(14.0);

@@ -161,6 +161,9 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - **Podgląd rozpoznawania na żywo (2.6.0):** HUD pokazuje rosnące zdanie w trakcie mówienia — najlżejszy pobrany model (`tiny`, 2 wątki) rozpoznaje ostatnie ~4 s mowy co ~0,9 s. To **wyłącznie podgląd**: do dokumentu trafia tekst po pauzie, a tempo zwalnia automatycznie, gdy komputer nie nadąża. Przełącznik w *Panel → Podgląd tekstu w HUD*.
+          - **Gotowe szablony profili (2.6.0):** Slack/Teams/Discord, poczta, edytor kodu/terminal — wybór z listy zamiast ręcznego wpisywania nazw procesów.
+          - **Automatyczna propozycja modelu (2.6.0):** po benchmarku 10 s aplikacja proponuje `small-q5_1` lub `base-q5_1`, jeśli obecny model nie nadąża za mową; jedno kliknięcie przełącza i wczytuje model w tle.
           - **Korekta AI w tle (2.5.0):** rozpoznany tekst wpada natychmiast, a model poprawia go chwilę później — tylko jeśli kursor wciąż stoi na końcu wstawionego zdania (jeden klawisz albo zmiana okna anuluje przepisanie). W *Mowa i AI* jest przełącznik, a log `ai_polish_async` mówi, czy korekta została zastosowana.
           - **Profile aplikacji (2.5.0):** inny format, AI Polish i własne wymagania dla modelu per program; dopasowanie po nazwie procesu okna z obsługą `*` (np. `*teams*`), przycisk „Dodaj dla…” bierze aplikację z ostatniego dyktowania.
           - **Samouczący się słownik osobisty (2.5.0):** słowa nieznane słownikom, powtarzane w Twoim pisaniu, trafiają do zatwierdzenia i — po akceptacji — do kontekstu rozpoznawania mowy oraz listy wykluczeń autokorekty.

@@ -565,6 +565,14 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
+              <strong>v2.6.0 · Rust</strong>
+              <span>Podgląd na żywo</span>
+            </div>
+            <h3>Widzisz zdanie, zanim je wypowiesz do końca</h3>
+            <p>HUD pokazuje teraz <strong>rosnące zdanie w trakcie mówienia</strong>: najlżejszy pobrany model (domyślnie <code>tiny</code>, 2 wątki) rozpoznaje ostatnie ~4 s mowy co ~0,9 s i wyświetla wynik w pasku — wyłącznie jako podgląd, więc błędne rozpoznanie nigdy nie trafi do maila. Tempo samo się zwalnia, gdy komputer nie nadąża. Doszły <strong>gotowe szablony profili</strong> (Slack/Teams/Discord, poczta, edytor kodu/terminal) — jeden wybór z listy zamiast wpisywania nazw procesów — a po <strong>benchmarku 10 s</strong> aplikacja sama proponuje lżejszy model, gdy wynik mówi, że obecny nie nadąża za mową.</p>
+          </article>
+          <article class="changelog-card">
+            <div class="changelog-card-head">
               <strong>v2.5.0 · Rust</strong>
               <span>AI w tle, profile, słownik</span>
             </div>
