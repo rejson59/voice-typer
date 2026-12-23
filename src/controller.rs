@@ -1193,6 +1193,7 @@ impl AppController {
         };
         match self
             .store
+            .data
             .export_settings_bundle_json()
             .and_then(|json| std::fs::write(&path, json).map_err(|e| e.to_string()))
         {
@@ -1214,7 +1215,7 @@ impl AppController {
         };
         let result = std::fs::read_to_string(&path)
             .map_err(|e| format!("Błąd odczytu pliku: {e}"))
-            .and_then(|raw| self.store.import_settings_bundle_json(&raw));
+            .and_then(|raw| self.store.data.import_settings_bundle_json(&raw));
         match result {
             Ok((words, profiles)) => {
                 self.save_config();

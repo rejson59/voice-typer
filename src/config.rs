@@ -523,6 +523,81 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Bundles the dictionary and profiles for sharing.
+    pub fn settings_bundle(&self) -> SettingsBundle {
+        SettingsBundle {
+            format: 1,
+            app: "VoiceTyper".to_string(),
+            learned_words: self.learned_words.clone(),
+            autocorrect_ignore: self.autocorrect_ignore.clone(),
+            app_profiles: self.app_profiles.clone(),
+        }
+    }
+
+    pub fn export_settings_bundle_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(&self.settings_bundle())
+            .map_err(|e| format!("Błąd eksportu słownika i profili: {e}"))
+    }
+
+    /// Merges a bundle into the current configuration and reports what changed.
+    ///
+    /// Merging (not replacing) is the safe default: importing a colleague's dictionary must never
+    /// wipe the words already learned here. Duplicates are matched case-insensitively.
+    pub fn import_settings_bundle_json(&mut self, raw: &str) -> Result<(usize, usize), String> {
+        let bundle: SettingsBundle = serde_json::from_str(raw)
+            .map_err(|e| format!("Nieprawidłowy plik słownika/profili: {e}"))?;
+        if bundle.format != 1 {
+            return Err(format!(
+                "Nieobsługiwany format pliku ({}); oczekiwano 1.",
+                bundle.format
+            ));
+        }
+        let mut added_words = 0usize;
+        for word in bundle.learned_words {
+            let word = word.trim();
+            if word.is_empty() {
+                continue;
+            }
+            if !self
+                .learned_words
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(word))
+            {
+                self.learned_words.push(word.to_string());
+                added_words += 1;
+            }
+        }
+        for word in bundle.autocorrect_ignore {
+            let word = word.trim();
+            if word.is_empty() {
+                continue;
+            }
+            if !self
+                .autocorrect_ignore
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(word))
+            {
+                self.autocorrect_ignore.push(word.to_string());
+            }
+        }
+        let mut added_profiles = 0usize;
+        for mut profile in bundle.app_profiles {
+            profile.name = profile.name.trim().to_string();
+            if profile.name.is_empty()
+                || self
+                    .app_profiles
+                    .iter()
+                    .any(|existing| existing.name.eq_ignore_ascii_case(&profile.name))
+            {
+                continue;
+            }
+            self.app_profiles.push(profile);
+            added_profiles += 1;
+        }
+        self.sanitize();
+        Ok((added_words, added_profiles))
+    }
+
     pub fn sanitize(&mut self) {
         if !matches!(self.language.as_str(), "pl" | "en" | "auto") {
             self.language = "pl".to_string();
@@ -864,81 +939,6 @@ impl ConfigStore {
 
     /// Export a clean portable JSON backup (strips API keys and local window geometry so
     /// backups can be safely shared or moved across Windows machines).
-    /// Bundles the dictionary and profiles for sharing.
-    pub fn settings_bundle(&self) -> SettingsBundle {
-        SettingsBundle {
-            format: 1,
-            app: "VoiceTyper".to_string(),
-            learned_words: self.learned_words.clone(),
-            autocorrect_ignore: self.autocorrect_ignore.clone(),
-            app_profiles: self.app_profiles.clone(),
-        }
-    }
-
-    pub fn export_settings_bundle_json(&self) -> Result<String, String> {
-        serde_json::to_string_pretty(&self.settings_bundle())
-            .map_err(|e| format!("Błąd eksportu słownika i profili: {e}"))
-    }
-
-    /// Merges a bundle into the current configuration and reports what changed.
-    ///
-    /// Merging (not replacing) is the safe default: importing a colleague's dictionary must never
-    /// wipe the words already learned here. Duplicates are matched case-insensitively.
-    pub fn import_settings_bundle_json(&mut self, raw: &str) -> Result<(usize, usize), String> {
-        let bundle: SettingsBundle = serde_json::from_str(raw)
-            .map_err(|e| format!("Nieprawidłowy plik słownika/profili: {e}"))?;
-        if bundle.format != 1 {
-            return Err(format!(
-                "Nieobsługiwany format pliku ({}); oczekiwano 1.",
-                bundle.format
-            ));
-        }
-        let mut added_words = 0usize;
-        for word in bundle.learned_words {
-            let word = word.trim();
-            if word.is_empty() {
-                continue;
-            }
-            if !self
-                .learned_words
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(word))
-            {
-                self.learned_words.push(word.to_string());
-                added_words += 1;
-            }
-        }
-        for word in bundle.autocorrect_ignore {
-            let word = word.trim();
-            if word.is_empty() {
-                continue;
-            }
-            if !self
-                .autocorrect_ignore
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(word))
-            {
-                self.autocorrect_ignore.push(word.to_string());
-            }
-        }
-        let mut added_profiles = 0usize;
-        for mut profile in bundle.app_profiles {
-            profile.name = profile.name.trim().to_string();
-            if profile.name.is_empty()
-                || self
-                    .app_profiles
-                    .iter()
-                    .any(|existing| existing.name.eq_ignore_ascii_case(&profile.name))
-            {
-                continue;
-            }
-            self.app_profiles.push(profile);
-            added_profiles += 1;
-        }
-        self.sanitize();
-        Ok((added_words, added_profiles))
-    }
-
     pub fn export_backup_json(&self) -> Result<String, String> {
         let mut portable = self.data.clone();
         portable.groq_api_key.clear();
