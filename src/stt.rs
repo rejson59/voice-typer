@@ -39,6 +39,22 @@ pub const LOCAL_MODELS: &[LocalModelSpec] = &[
         description: "Dobry kompromis między szybkością a poprawnością języka polskiego.",
     },
     LocalModelSpec {
+        id: "base-q5_1",
+        display_name: "Whisper Base Q5 (najszybszy sensowny)",
+        filename: "ggml-base-q5_1.bin",
+        size_label: "57 MB",
+        download_url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+        description: "Kwantyzacja 5-bit: ~3× szybszy od Base FP16 przy podobnej jakości. Idealny do krótkich komend i czatu.",
+    },
+    LocalModelSpec {
+        id: "small-q5_1",
+        display_name: "Whisper Small Q5 (zalecany do dyktowania)",
+        filename: "ggml-small-q5_1.bin",
+        size_label: "190 MB",
+        download_url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+        description: "Najlepszy stosunek jakości polszczyzny do czasu na CPU — ok. 3× szybszy od pełnego Small przy tej samej dokładności.",
+    },
+    LocalModelSpec {
         id: "small",
         display_name: "Whisper Small (rekomendowany PL)",
         filename: "ggml-small.bin",
@@ -54,6 +70,25 @@ pub const LOCAL_MODELS: &[LocalModelSpec] = &[
         download_url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
         description: "Kwantyzowany model klasy studyjnej do złożonych tekstów technicznych i wielojęzycznych.",
     },
+];
+
+/// One-click speed/quality presets shown above the model list.
+pub const MODEL_PRESETS: &[(&str, &str, &str)] = &[
+    (
+        "base-q5_1",
+        "Szybkość",
+        "Krótkie notatki, czat, komendy — najniższe opóźnienie na CPU.",
+    ),
+    (
+        "small-q5_1",
+        "Zbalansowany",
+        "Zalecany do codziennego dyktowania: polska interpunkcja i odmiana w rozsądnym czasie.",
+    ),
+    (
+        "large-v3-turbo-q5",
+        "Jakość",
+        "Trudne teksty techniczne i długie wypowiedzi — najdłuższe oczekiwanie na CPU.",
+    ),
 ];
 
 pub fn find_model_spec(id: &str) -> &'static LocalModelSpec {
@@ -782,6 +817,14 @@ mod tests {
         assert!(pl.contains("VoiceTyper"));
         let en = build_initial_prompt(&terms, "en");
         assert!(en.starts_with("English dictation"));
+    }
+
+    #[test]
+    fn model_presets_point_at_real_models() {
+        for (id, _, _) in MODEL_PRESETS {
+            let spec = LOCAL_MODELS.iter().find(|m| m.id == *id);
+            assert!(spec.is_some(), "preset {id} has no model spec");
+        }
     }
 
     #[test]

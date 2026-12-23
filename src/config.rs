@@ -129,9 +129,61 @@ pub struct UsageStats {
     pub total_words: u64,
     pub total_chars: u64,
     pub last_latency_ms: Option<u64>,
+    /// Diagnostics of the most recent dictation (audio length and per-stage timings).
+    #[serde(default)]
+    pub last_audio_ms: Option<u64>,
+    #[serde(default)]
+    pub last_stt_ms: Option<u64>,
+    #[serde(default)]
+    pub last_ai_ms: Option<u64>,
+    /// Exponential moving average of processing seconds per audio second (lower is better).
+    #[serde(default)]
+    pub avg_rtf: Option<f32>,
+    /// Result of the last 10-second benchmark, in real-time factor.
+    #[serde(default)]
+    pub benchmark_rtf: Option<f32>,
+    #[serde(default)]
+    pub benchmark_at: Option<i64>,
 }
 
 impl UsageStats {
+    /// Real-time factor: how long the pipeline needs per second of speech (0.3 = 3x faster than
+    /// real time). Returns `None` until the first measured dictation.
+    pub fn last_rtf(&self) -> Option<f32> {
+        let audio = self.last_audio_ms? as f32;
+        if audio <= 0.0 {
+            return None;
+        }
+        let work = (self.last_stt_ms.unwrap_or(0) + self.last_ai_ms.unwrap_or(0)) as f32;
+        Some(work / audio)
+    }
+
+    /// Folds one measurement into the moving average (weight 0.25 for the new sample).
+    pub fn record_rtf(&mut self, rtf: f32) {
+        if !rtf.is_finite() || rtf < 0.0 {
+            return;
+        }
+        self.avg_rtf = Some(match self.avg_rtf {
+            Some(prev) => prev * 0.75 + rtf * 0.25,
+            None => rtf,
+        });
+    }
+
+    /// Human-friendly verdict for the diagnostics card, in Polish.
+    pub fn rtf_verdict(rtf: f32) -> &'static str {
+        if rtf <= 0.25 {
+            "błyskawicznie (4× szybciej niż mowa)"
+        } else if rtf <= 0.5 {
+            "bardzo szybko (2× szybciej niż mowa)"
+        } else if rtf <= 1.0 {
+            "w czasie rzeczywistym"
+        } else if rtf <= 2.0 {
+            "wolniej niż mowa — rozważ preset Szybkość"
+        } else {
+            "bardzo wolno — zmień model na Szybkość"
+        }
+    }
+
     /// Conservative time-saved estimate comparing dictation (~130 WPM) vs typing (~40 WPM).
     pub fn estimated_saved_minutes(&self) -> f64 {
         let w = self.total_words as f64;
@@ -159,6 +211,9 @@ pub struct AppConfig {
     pub format_mode: FormatMode,
     pub hotkey: String,
     pub ai_edit_hotkey: String,
+    /// Global shortcut that undoes the last dictation (and, pressed again, re-types it without
+    /// the AI cleanup). Keyboard combination, e.g. `ctrl+alt+backspace`.
+    pub undo_hotkey: String,
     pub microphone: Option<String>,
     pub stt_engine: String,
     pub local_model: String,
@@ -246,6 +301,7 @@ impl Default for AppConfig {
             format_mode: FormatMode::Plain,
             hotkey: "f9".to_string(),
             ai_edit_hotkey: "f10".to_string(),
+            undo_hotkey: crate::hotkeys::DEFAULT_UNDO_HOTKEY.to_string(),
             microphone: None,
             stt_engine: "local_whisper".to_string(),
             local_model: "tiny".to_string(),
@@ -311,7 +367,12 @@ impl AppConfig {
         }
         if !matches!(
             self.local_model.as_str(),
-            "tiny" | "base" | "small" | "large-v3-turbo-q5"
+            "tiny"
+                | "base"
+                | "base-q5_1"
+                | "small"
+                | "small-q5_1"
+                | "large-v3-turbo-q5"
         ) {
             self.local_model = "tiny".to_string();
         }
@@ -320,6 +381,9 @@ impl AppConfig {
         }
         if self.ai_edit_hotkey.trim().is_empty() {
             self.ai_edit_hotkey = "f10".to_string();
+        }
+        if crate::hotkeys::parse_hotkey_combo(&self.undo_hotkey).is_none() {
+            self.undo_hotkey = crate::hotkeys::DEFAULT_UNDO_HOTKEY.to_string();
         }
         self.noise_gate = self.noise_gate.clamp(0.0, 0.08);
         self.gain = self.gain.clamp(0.2, 4.0);
@@ -367,6 +431,18 @@ impl AppConfig {
         if self.history.len() > 200 {
             self.history.truncate(200);
         }
+    }
+
+    /// Store per-stage timings of one dictation and fold its real-time factor into the average.
+    pub fn record_perf(&mut self, audio_ms: u64, stt_ms: u64, ai_ms: u64) {
+        if audio_ms < 400 {
+            return;
+        }
+        self.stats.last_audio_ms = Some(audio_ms);
+        self.stats.last_stt_ms = Some(stt_ms);
+        self.stats.last_ai_ms = Some(ai_ms);
+        self.stats
+            .record_rtf((stt_ms + ai_ms) as f32 / audio_ms.max(1) as f32);
     }
 
     pub fn record_dictation(&mut self, text: &str, engine: &str, latency_ms: Option<u64>) {
@@ -672,6 +748,35 @@ mod tests {
         assert_eq!(cfg.ai_base_url, DEFAULT_OLLAMA_URL);
         assert!(cfg.update_source_url.starts_with("https://"));
         assert!(cfg.window_geometry.is_none());
+    }
+
+    #[test]
+    fn undo_hotkey_defaults_to_a_safe_combination_and_sanitizes_bad_input() {
+        let default_cfg = AppConfig::default();
+        assert!(crate::hotkeys::parse_hotkey_combo(&default_cfg.undo_hotkey).is_some());
+        // A bare letter (or garbage) must never be accepted — it would swallow typing.
+        let mut cfg = AppConfig::default();
+        cfg.undo_hotkey = "z".to_string();
+        cfg.sanitize();
+        assert_eq!(cfg.undo_hotkey, crate::hotkeys::DEFAULT_UNDO_HOTKEY);
+        let mut cfg = AppConfig::default();
+        cfg.undo_hotkey = "ctrl+shift+backspace".to_string();
+        cfg.sanitize();
+        assert_eq!(cfg.undo_hotkey, "ctrl+shift+backspace");
+    }
+
+    #[test]
+    fn perf_timings_produce_a_real_time_factor() {
+        let mut cfg = AppConfig::default();
+        cfg.record_perf(4000, 800, 200);
+        assert_eq!(cfg.stats.last_audio_ms, Some(4000));
+        assert_eq!(cfg.stats.last_stt_ms, Some(800));
+        assert_eq!(cfg.stats.last_ai_ms, Some(200));
+        let rtf = cfg.stats.last_rtf().expect("rtf after one sample");
+        assert!((rtf - 0.25).abs() < 1e-6, "rtf was {rtf}");
+        // Too-short clips are ignored instead of skewing the average.
+        cfg.record_perf(100, 900, 0);
+        assert_eq!(cfg.stats.last_audio_ms, Some(4000));
     }
 
     #[test]

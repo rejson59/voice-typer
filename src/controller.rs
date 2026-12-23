@@ -69,6 +69,10 @@ pub enum WorkerEvent {
         text: String,
         engine_label: String,
         latency_ms: u64,
+        /// Length of the recorded audio and the per-stage timings, for the diagnostics panel.
+        audio_ms: u64,
+        stt_ms: u64,
+        ai_ms: u64,
         press_enter: bool,
         delete_words: usize,
         delete_sentence: bool,
@@ -88,6 +92,15 @@ pub enum WorkerEvent {
         words: u32,
         chunks: u32,
         latency_ms: u64,
+        audio_ms: u64,
+        stt_ms: u64,
+        error: Option<String>,
+    },
+    /// Result of the "Sprawdź wydajność" benchmark (local Whisper, 10 s of synthetic audio).
+    BenchmarkFinished {
+        rtf: f32,
+        audio_ms: u64,
+        stt_ms: u64,
         error: Option<String>,
     },
     MicCalibrated {
@@ -140,8 +153,15 @@ pub struct AppController {
     last_hud_push: Instant,
     last_hud_mode: HudMode,
     pub calibrating_mic: bool,
+    /// A "Sprawdź wydajność" benchmark is running right now.
+    pub benchmark_running: bool,
     pub last_dictated_text: String,
     pub last_sentence_len: usize,
+    /// Exactly what the last dictation put into the document, so the undo shortcut can take it back
+    /// put it there again (also after the AI cleanup changed the wording).
+    pub last_typed_text: String,
+    /// Text taken back by the undo hotkey; `Some` means the next press restores it.
+    pub undo_taken_back: Option<String>,
     pub pending_ai_selection: Option<String>,
     pub pending_app_category: String,
 
@@ -188,6 +208,8 @@ pub struct AppController {
     pub worker_rx: Receiver<WorkerEvent>,
     #[cfg(feature = "local-whisper")]
     pub whisper_runtime: Arc<Mutex<Option<stt::LocalWhisperRuntime>>>,
+    /// Model id that the background preloader already loaded (or is loading).
+    preloaded_model: Option<String>,
 }
 
 impl AppController {
@@ -197,8 +219,16 @@ impl AppController {
         let hud = HudHandle::start();
 
         let (hk_tx, hotkey_rx) = mpsc::channel();
-        let hotkeys =
-            GlobalHotkeyListener::start(&store.data.hotkey, &store.data.ai_edit_hotkey, hk_tx);
+        let hotkeys = GlobalHotkeyListener::start(
+            &store.data.hotkey,
+            &store.data.ai_edit_hotkey,
+            &store.data.undo_hotkey,
+            hk_tx,
+        );
+
+        #[cfg(feature = "local-whisper")]
+        let whisper_runtime: Arc<Mutex<Option<stt::LocalWhisperRuntime>>> =
+            Arc::new(Mutex::new(None));
 
         let (worker_tx, worker_rx) = mpsc::channel();
         let microphones = audio::list_input_devices();
@@ -226,8 +256,11 @@ impl AppController {
             last_hud_push: Instant::now(),
             last_hud_mode: HudMode::Hidden,
             calibrating_mic: false,
+            benchmark_running: false,
             last_dictated_text: String::new(),
             last_sentence_len: 0,
+            last_typed_text: String::new(),
+            undo_taken_back: None,
             pending_ai_selection: None,
             pending_app_category: "default".to_string(),
             live_words: 0,
@@ -259,7 +292,53 @@ impl AppController {
             worker_tx,
             worker_rx,
             #[cfg(feature = "local-whisper")]
-            whisper_runtime: Arc::new(Mutex::new(None)),
+            whisper_runtime,
+            preloaded_model: None,
+        }
+    }
+
+    /// Load the selected GGML model in the background so the *first* dictation after launch is
+    /// not the one that pays 2–5 s for reading the file from disk. Called at startup and whenever
+    /// the user activates another model.
+    pub fn ensure_model_preloaded(&mut self) {
+        #[cfg(feature = "local-whisper")]
+        {
+            let model_id = self.store.data.local_model.clone();
+            if self.store.data.stt_engine != "local_whisper"
+                || self.preloaded_model.as_deref() == Some(model_id.as_str())
+                || !stt::is_local_model_installed(&model_id)
+            {
+                return;
+            }
+            self.preloaded_model = Some(model_id.clone());
+            let slot = self.whisper_runtime.clone();
+            let spawned = std::thread::Builder::new()
+                .name("voicetyper-model-preload".to_string())
+                .spawn(move || {
+                    let started = Instant::now();
+                    match stt::LocalWhisperRuntime::load(&model_id) {
+                        Ok(runtime) => {
+                            if let Ok(mut guard) = slot.lock() {
+                                *guard = Some(runtime);
+                            }
+                            logging::log_info(
+                                "stt_preload",
+                                &format!(
+                                    "Model {model_id} wczytany w {} ms",
+                                    started.elapsed().as_millis()
+                                ),
+                            );
+                        }
+                        Err(err) => logging::log_warn("stt_preload", &err),
+                    }
+                });
+            if spawned.is_err() {
+                self.preloaded_model = None;
+            }
+        }
+        #[cfg(not(feature = "local-whisper"))]
+        {
+            let _ = &self.preloaded_model;
         }
     }
 
@@ -374,6 +453,8 @@ impl AppController {
     }
 
     pub fn save_config(&mut self) {
+        // A newly activated model should be loaded right away, not on the next dictation.
+        self.ensure_model_preloaded();
         autocorrect::update_settings(
             self.store.data.autocorrect_mode,
             &self.store.data.autocorrect_ignore,
@@ -499,7 +580,49 @@ impl AppController {
                     self.stop_dictation();
                 }
             }
+            HotkeyEvent::UndoLast => self.undo_last_dictation(),
         }
+    }
+
+    /// First press erases the last dictation from the document, second press puts it
+    /// back (verbatim, without running the AI cleanup again).
+    pub fn undo_last_dictation(&mut self) {
+        if let Some(text) = self.undo_taken_back.take() {
+            if text.is_empty() {
+                return;
+            }
+            clipboard::type_text_unicode(&text);
+            self.last_sentence_len = text.chars().count();
+            self.last_typed_text = text;
+            self.hud_confirm_until = Some((
+                Instant::now() + Duration::from_millis(1600),
+                "Przywrócono dyktowanie".to_string(),
+            ));
+            logging::log_info("undo_dictation", "Restored the last dictation");
+            return;
+        }
+
+        let chars = self.last_sentence_len;
+        if chars == 0 || self.last_typed_text.is_empty() {
+            self.set_banner(
+                "Nie ma czego cofnąć — nie ma jeszcze żadnego dyktowania.".to_string(),
+                BannerKind::Info,
+            );
+            return;
+        }
+        let text = std::mem::take(&mut self.last_typed_text);
+        clipboard::send_backspaces(chars);
+        self.last_sentence_len = 0;
+        self.last_dictated_text.clear();
+        self.undo_taken_back = Some(text);
+        self.hud_confirm_until = Some((
+            Instant::now() + Duration::from_millis(2000),
+            "Cofnięto · skrót przywróci".to_string(),
+        ));
+        logging::log_info(
+            "undo_dictation",
+            &format!("Removed the last dictation ({chars} chars)"),
+        );
     }
 
     pub fn toggle_dictation_manual(&mut self) {
@@ -628,9 +751,9 @@ impl AppController {
             .name("voicetyper-transcribe".to_string())
             .spawn(move || {
                 let started = Instant::now();
-                let stt_finished;
                 let mut ai_ms = 0u128;
                 let terms: Vec<String> = cfg.replacements.values().cloned().collect();
+                let stt_started = Instant::now();
                 let raw_result = {
                     #[cfg(feature = "local-whisper")]
                     {
@@ -643,9 +766,9 @@ impl AppController {
                     }
                 };
 
-                stt_finished = Instant::now();
-                let audio_ms = (samples.len() as u128 * 1000) / audio::TARGET_SAMPLE_RATE as u128;
-                let stt_ms = stt_finished.elapsed().as_millis();
+                let audio_ms = ((samples.len() as u128 * 1000) / audio::TARGET_SAMPLE_RATE as u128)
+                    .min(u64::MAX as u128) as u64;
+                let stt_ms = stt_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
                 if audio_ms >= 1500 && stt_ms > audio_ms {
                     stt::report_slow_model(stt_ms as f32 / audio_ms as f32);
                 }
@@ -661,6 +784,9 @@ impl AppController {
                                 text: String::new(),
                                 engine_label: cfg.stt_engine.clone(),
                                 latency_ms: started.elapsed().as_millis() as u64,
+                                audio_ms,
+                                stt_ms,
+                                ai_ms: ai_ms as u64,
                                 press_enter: false,
                                 delete_words: 0,
                                 delete_sentence: false,
@@ -741,10 +867,9 @@ impl AppController {
                         logging::log_info(
                             "timing",
                             &format!(
-                                "stt={} ms, ai={} ms, razem={} ms",
-                                stt_finished.elapsed().as_millis(),
-                                ai_ms,
-                                started.elapsed().as_millis()
+                                "stt={stt_ms} ms, ai={ai_ms} ms, razem={} ms, audio={audio_ms} ms, RTF={:.2}",
+                                started.elapsed().as_millis(),
+                                (stt_ms + ai_ms as u64) as f32 / audio_ms.max(1) as f32
                             ),
                         );
 
@@ -758,6 +883,9 @@ impl AppController {
                             text: final_text,
                             engine_label,
                             latency_ms: started.elapsed().as_millis() as u64,
+                            audio_ms,
+                            stt_ms,
+                            ai_ms: ai_ms as u64,
                             press_enter: cmd.press_enter,
                             delete_words: cmd.delete_words,
                             delete_sentence: cmd.delete_sentence,
@@ -967,6 +1095,78 @@ impl AppController {
         self.file_transcribe_cancel.store(true, Ordering::Relaxed);
     }
 
+    /// Run a 10-second synthetic benchmark through the local Whisper model and store the real-time
+    /// factor, so the user can tell whether the machine or the network is the bottleneck.
+    pub fn start_stt_benchmark(&mut self) {
+        if self.benchmark_running {
+            return;
+        }
+        #[cfg(feature = "local-whisper")]
+        {
+            let model_id = self.store.data.local_model.clone();
+            if !stt::is_local_model_installed(&model_id) {
+                self.set_banner(
+                    format!(
+                        "Model {} nie jest pobrany — pobierz go w zakładce Mowa i AI, aby zmierzyć wydajność.",
+                        stt::find_model_spec(&model_id).display_name
+                    ),
+                    BannerKind::Warning,
+                );
+                return;
+            }
+            self.benchmark_running = true;
+            let mut cfg = self.store.data.clone();
+            cfg.stt_engine = "local_whisper".to_string();
+            cfg.local_model = model_id;
+            cfg.ai_polish = false;
+            let runtime_arc = self.whisper_runtime.clone();
+            let tx = self.worker_tx.clone();
+            let terms: Vec<String> = cfg.replacements.values().cloned().collect();
+            std::thread::Builder::new()
+                .name("voicetyper-benchmark".to_string())
+                .spawn(move || {
+                    let samples = synth_benchmark_audio();
+                    let audio_ms = ((samples.len() as u128 * 1000)
+                        / audio::TARGET_SAMPLE_RATE as u128) as u64;
+                    let started = Instant::now();
+                    let result = {
+                        let mut guard = runtime_arc.lock().unwrap_or_else(|e| e.into_inner());
+                        transcribe_samples(&samples, &cfg, &mut guard, &terms)
+                    };
+                    let stt_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                    let rtf = stt_ms as f32 / audio_ms.max(1) as f32;
+                    let error = match result {
+                        Ok(_) => None,
+                        Err(err) => Some(err),
+                    };
+                    logging::log_info(
+                        "benchmark",
+                        &format!(
+                            "audio={audio_ms} ms, stt={stt_ms} ms, RTF={rtf:.2}{}",
+                            error
+                                .as_deref()
+                                .map(|e| format!(" (błąd: {e})"))
+                                .unwrap_or_default()
+                        ),
+                    );
+                    let _ = tx.send(WorkerEvent::BenchmarkFinished {
+                        rtf,
+                        audio_ms,
+                        stt_ms,
+                        error,
+                    });
+                })
+                .ok();
+        }
+        #[cfg(not(feature = "local-whisper"))]
+        {
+            self.set_banner(
+                "Ta kompilacja nie zawiera lokalnego modelu Whisper, więc nie ma czego mierzyć.",
+                BannerKind::Info,
+            );
+        }
+    }
+
     pub fn start_update_check(&mut self) {
         if matches!(
             self.update_state,
@@ -978,6 +1178,7 @@ impl AppController {
         self.last_update_check = Some(Instant::now());
         self.update_next_check = Some(Instant::now() + UPDATE_CHECK_INTERVAL);
         let url = self.store.data.update_source_url.clone();
+        let channel = self.store.data.release_channel.clone();
         let tx = self.worker_tx.clone();
         std::thread::Builder::new()
             .name("voicetyper-update-check".to_string())
@@ -986,6 +1187,7 @@ impl AppController {
                     &url,
                     product::PRODUCT_VERSION,
                     product::PRODUCT_BUILD,
+                    updater::ReleaseChannel::parse(&channel),
                 );
                 let _ = tx.send(WorkerEvent::UpdateCheckFinished(res));
             })
@@ -1070,10 +1272,16 @@ impl AppController {
                     text,
                     engine_label,
                     latency_ms,
+                    audio_ms,
+                    stt_ms,
+                    ai_ms,
                     press_enter,
                     delete_words,
                     delete_sentence,
                 } => {
+                    if !text.is_empty() {
+                        self.store.data.stats.record_perf(audio_ms, stt_ms, ai_ms);
+                    }
                     self.transcribe_watchdog = None;
                     self.state = RecordingState::Idle;
                     self._tray.set_state(
@@ -1111,6 +1319,8 @@ impl AppController {
                         let to_type = format!("{prefix}{text}");
                         clipboard::type_text_unicode(&to_type);
                         self.last_sentence_len = to_type.chars().count();
+                        self.last_typed_text = to_type.clone();
+                        self.undo_taken_back = None;
                         self.last_dictated_text = text.clone();
                         let words = text.split_whitespace().count();
                         self.hud_confirm_until = Some((
@@ -1143,6 +1353,8 @@ impl AppController {
                     );
                     if !rewritten.is_empty() {
                         clipboard::type_text_unicode(&rewritten);
+                        self.last_typed_text = rewritten.clone();
+                        self.undo_taken_back = None;
                         self.last_dictated_text = rewritten.clone();
                         self.hud_confirm_until = Some((
                             Instant::now() + Duration::from_millis(1600),
@@ -1169,6 +1381,8 @@ impl AppController {
                     words,
                     chunks,
                     latency_ms,
+                    audio_ms,
+                    stt_ms,
                     error,
                 } => {
                     if session_id != self.live_session_id || self.state != RecordingState::Transcribing
@@ -1189,7 +1403,10 @@ impl AppController {
                     );
 
                     if !inserted_text.is_empty() {
+                        self.store.data.stats.record_perf(audio_ms, stt_ms, 0);
                         self.last_sentence_len = inserted_text.chars().count();
+                        self.last_typed_text = inserted_text.clone();
+                        self.undo_taken_back = None;
                         self.last_dictated_text = inserted_text.clone();
                         self.hud_confirm_until = Some((
                             Instant::now() + Duration::from_millis(1600),
@@ -1229,6 +1446,36 @@ impl AppController {
                         ),
                     );
                     self.set_banner(err, BannerKind::Error);
+                }
+                WorkerEvent::BenchmarkFinished {
+                    rtf,
+                    audio_ms,
+                    stt_ms,
+                    error,
+                } => {
+                    self.benchmark_running = false;
+                    match error {
+                        Some(err) => self.set_banner(
+                            format!("Benchmark nie powiódł się: {err}"),
+                            BannerKind::Error,
+                        ),
+                        None => {
+                            self.store.data.stats.benchmark_rtf = Some(rtf);
+                            self.store.data.stats.benchmark_at = Some(chrono::Utc::now().timestamp());
+                            self.store.data.stats.record_rtf(rtf);
+                            self.save_config();
+                            self.set_banner(
+                                format!(
+                                    "Wydajność: {:.2}× czasu mowy ({} ms dla {} s audio) — {}.",
+                                    rtf,
+                                    stt_ms,
+                                    audio_ms / 1000,
+                                    crate::config::UsageStats::rtf_verdict(rtf)
+                                ),
+                                BannerKind::Success,
+                            );
+                        }
+                    }
                 }
                 WorkerEvent::MicCalibrated {
                     ok,
@@ -1430,6 +1677,33 @@ fn erase_trailing_words(accumulated: &str, words: usize) -> (usize, String) {
     (removed, chars.into_iter().collect())
 }
 
+/// Ten seconds of speech-like synthetic audio (syllabic envelope + harmonics + a touch of noise).
+///
+/// The benchmark measures how long the model needs per second of audio; the exact words do not
+/// matter, only that the audio is not digitally silent (silence is short-circuited by the VAD).
+#[cfg(feature = "local-whisper")]
+fn synth_benchmark_audio() -> Vec<f32> {
+    let sr = audio::TARGET_SAMPLE_RATE as f32;
+    let total = (audio::TARGET_SAMPLE_RATE as usize) * 10;
+    let mut out = Vec::with_capacity(total);
+    let mut seed: u32 = 0x1234_5678;
+    for i in 0..total {
+        let t = i as f32 / sr;
+        // Four syllables per second, each with a soft attack/decay, like spoken Polish.
+        let syllable = (t * 4.0).fract();
+        let envelope = (std::f32::consts::PI * syllable).sin().max(0.0).powi(2);
+        let f0 = 130.0 + 25.0 * (t * 0.7).sin();
+        let mut tone = 0.0f32;
+        for h in 1..=6 {
+            tone += (std::f32::consts::TAU * f0 * h as f32 * t).sin() / h as f32;
+        }
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = ((seed >> 8) as f32 / ((1u32 << 24) as f32) - 0.5) * 0.04;
+        out.push(tone * 0.18 * envelope + noise);
+    }
+    out
+}
+
 /// Sequential live dictation worker: waits for a finished phrase, transcribes it, types it into
 /// the focused window, and repeats — so text always appears in the order it was spoken.
 fn run_live_dictation_worker(
@@ -1451,6 +1725,8 @@ fn run_live_dictation_worker(
     let mut reported_words = 0u32;
     let mut slow_chunks = 0u32;
     let mut first_error: Option<String> = None;
+    let mut total_audio_ms = 0u64;
+    let mut total_stt_ms = 0u64;
 
     loop {
         let stopping = stop.load(Ordering::Relaxed);
@@ -1476,6 +1752,7 @@ fn run_live_dictation_worker(
         let is_last_chunk = stopping && source.pending_samples() < LIVE_MIN_CHUNK_SAMPLES;
         let chunk_started = Instant::now();
         let chunk_audio_ms = (samples.len() as u128 * 1000) / audio::TARGET_SAMPLE_RATE as u128;
+        total_audio_ms += chunk_audio_ms.min(u64::MAX as u128) as u64;
         let transcript = {
             #[cfg(feature = "local-whisper")]
             {
@@ -1487,6 +1764,7 @@ fn run_live_dictation_worker(
                 transcribe_samples(&samples, &cfg, &terms)
             }
         };
+        total_stt_ms += (chunk_started.elapsed().as_millis().min(u64::MAX as u128)) as u64;
         // Tell the user when the model simply cannot keep up with live speech, instead of
         // leaving them wondering why the text trails a minute behind.
         if chunk_audio_ms >= 800 {
@@ -1548,6 +1826,8 @@ fn run_live_dictation_worker(
         words: total_words,
         chunks: chunk_count,
         latency_ms: started.elapsed().as_millis() as u64,
+        audio_ms: total_audio_ms,
+        stt_ms: total_stt_ms,
         error: first_error,
     });
 }

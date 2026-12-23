@@ -161,6 +161,11 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - **Pakiet szybkości (2.4.0):** wybrany model Whisper jest wczytywany w tle zaraz po starcie i po zmianie modelu, więc pierwsze dyktowanie nie czeka już 2–5 s na odczyt pliku z dysku (status „Model w pamięci” w zakładce *Mowa i AI*).
+          - **Kwantyzowane modele i presety:** nowe `base-q5_1` (57 MB) i `small-q5_1` (190 MB) są ~3× szybsze od pełnych odpowiedników, a presety **Szybkość / Zbalansowany / Jakość** ustawiają silnik i model jednym kliknięciem.
+          - **Cofnij ostatnie dyktowanie:** skrót `Ctrl+Alt+Backspace` zabiera z dokumentu ostatnio wstawiony tekst, a drugie naciśnięcie wpisuje go ponownie — bez ponownej korekty AI. Skrót jest konfigurowalny.
+          - **Diagnostyka wydajności:** w zakładce *System* widać RTF (ile sekund pracy kosztuje sekunda mowy), czasy STT/AI, średnią kroczącą oraz przycisk benchmarku 10 s.
+          - **Kanał wydań działa:** ustawienie *Stabilne / Testowe* jest podłączone do aktualizatora — „Stabilne” pomija pre-releasy, „Testowe” je pokazuje, a zmiana kanału od razu uruchamia sprawdzenie.
           - **Migracja z wersji 1.x (Python):** aktualizator przyjmuje teraz listę wydań GitHub (stare, domyślne źródło 1.x) i wybiera najnowsze *stabilne* wydanie, pomijając testy i szkice. Instrukcja: ustaw w starej wersji kanał **Stabilne**, kliknij „Sprawdź aktualizacje”, a jeśli to nie pomoże — pobierz instalator i odinstaluj starą wersję 1.0.0.
           - Aktualizacje wykrywane w tle: kontrola co 30 minut i przy każdym otwarciu okna (nie tylko raz przy starcie), numer kompilacji w wersji i porównywanie przebudowań tej samej wersji, manifest pobierany z pominięciem cache CDN, powiadomienie HUD/baner o nowej wersji.
           - Błyskawiczny start (~6 MB instalator), niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).

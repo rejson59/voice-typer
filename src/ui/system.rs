@@ -1,9 +1,10 @@
 use crate::config::ThemeMode;
 use crate::controller::{AppController, BannerKind, UpdateState};
-use crate::hotkeys::supported_hotkey_names;
+use crate::hotkeys::{supported_hotkey_names, supported_undo_hotkeys};
 use crate::logging;
 use crate::product;
 use crate::theme::Palette;
+use crate::updater;
 use crate::ui::widgets::{
     card_frame, card_title, danger_button, primary_button, secondary_button, section_heading,
     setting_row, subtle_divider, toggle_switch,
@@ -160,8 +161,39 @@ pub fn show(
                             let sel = ctrl.store.data.hotkey.eq_ignore_ascii_case(k);
                             if ui.selectable_label(sel, k.to_uppercase()).clicked() && !sel {
                                 ctrl.store.data.hotkey = (*k).to_string();
-                                ctrl.hotkeys
-                                    .set_hotkeys(&ctrl.store.data.hotkey, &ctrl.store.data.ai_edit_hotkey);
+                                ctrl.hotkeys.set_hotkeys(
+                                    &ctrl.store.data.hotkey,
+                                    &ctrl.store.data.ai_edit_hotkey,
+                                    &ctrl.store.data.undo_hotkey,
+                                );
+                                changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+
+        subtle_divider(ui, p);
+
+        setting_row(
+            ui,
+            p,
+            "Cofnij ostatnie dyktowanie",
+            "Usuwa ostatnio wstawiony tekst; drugie naciśnięcie wpisuje go ponownie (bez AI).",
+            |ui| {
+                egui::ComboBox::from_id_salt("undo_hotkey_combo")
+                    .selected_text(ctrl.store.data.undo_hotkey.to_uppercase())
+                    .width(170.0)
+                    .show_ui(ui, |ui| {
+                        for k in supported_undo_hotkeys() {
+                            let sel = ctrl.store.data.undo_hotkey.eq_ignore_ascii_case(k);
+                            if ui.selectable_label(sel, k.to_uppercase()).clicked() && !sel {
+                                ctrl.store.data.undo_hotkey = (*k).to_string();
+                                ctrl.hotkeys.set_hotkeys(
+                                    &ctrl.store.data.hotkey,
+                                    &ctrl.store.data.ai_edit_hotkey,
+                                    &ctrl.store.data.undo_hotkey,
+                                );
                                 changed = true;
                             }
                         }
@@ -185,8 +217,11 @@ pub fn show(
                             let sel = ctrl.store.data.ai_edit_hotkey.eq_ignore_ascii_case(k);
                             if ui.selectable_label(sel, k.to_uppercase()).clicked() && !sel {
                                 ctrl.store.data.ai_edit_hotkey = (*k).to_string();
-                                ctrl.hotkeys
-                                    .set_hotkeys(&ctrl.store.data.hotkey, &ctrl.store.data.ai_edit_hotkey);
+                                ctrl.hotkeys.set_hotkeys(
+                                    &ctrl.store.data.hotkey,
+                                    &ctrl.store.data.ai_edit_hotkey,
+                                    &ctrl.store.data.undo_hotkey,
+                                );
                                 changed = true;
                             }
                         }
@@ -220,6 +255,31 @@ pub fn show(
                 }
             });
         });
+
+        setting_row(
+            ui,
+            p,
+            "Kanał wydań",
+            "„Stabilne” pomija wersje testowe (pre-release). „Testowe” pokazuje także wydania oznaczone jako pre-release.",
+            |ui| {
+                egui::ComboBox::from_id_salt("release_channel_combo")
+                    .selected_text(updater::ReleaseChannel::parse(&ctrl.store.data.release_channel).label_pl())
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for channel in [updater::ReleaseChannel::Stable, updater::ReleaseChannel::Preview] {
+                            let sel = ctrl.store.data.release_channel.eq_ignore_ascii_case(channel.as_str());
+                            if ui.selectable_label(sel, channel.label_pl()).clicked() && !sel {
+                                ctrl.store.data.release_channel = channel.as_str().to_string();
+                                changed = true;
+                                // A channel switch must be visible immediately, not in 30 minutes.
+                                ctrl.start_update_check();
+                            }
+                        }
+                    });
+            },
+        );
+
+        subtle_divider(ui, p);
 
         setting_row(
             ui,
@@ -400,7 +460,88 @@ pub fn show(
 
     ui.add_space(14.0);
 
-    // 4. Logs, Diagnostics & Maintenance
+    // 4. Performance diagnostics (RTF + 10 s benchmark)
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_title(ui, p, "Diagnostyka wydajności");
+
+        let stats = &ctrl.store.data.stats;
+        let last_rtf = stats.last_rtf();
+        let rows: Vec<(String, String)> = vec![
+            (
+                "Ostatnie dyktowanie".to_string(),
+                match (stats.last_stt_ms, stats.last_ai_ms, stats.last_audio_ms) {
+                    (Some(stt), Some(ai), Some(audio)) => format!(
+                        "{} s mowy · STT {} ms · AI {} ms",
+                        audio / 1000,
+                        stt,
+                        ai
+                    ),
+                    _ => "brak pomiaru — wypowiedz pierwsze zdanie".to_string(),
+                },
+            ),
+            (
+                "RTF (ostatnie)".to_string(),
+                match last_rtf {
+                    Some(rtf) => format!("{rtf:.2}× — {}", crate::config::UsageStats::rtf_verdict(rtf)),
+                    None => "—".to_string(),
+                },
+            ),
+            (
+                "RTF (średnia)".to_string(),
+                match stats.avg_rtf {
+                    Some(rtf) => format!("{rtf:.2}× — {}", crate::config::UsageStats::rtf_verdict(rtf)),
+                    None => "—".to_string(),
+                },
+            ),
+            (
+                "Benchmark 10 s".to_string(),
+                match stats.benchmark_rtf {
+                    Some(rtf) => format!(
+                        "{rtf:.2}× — {}",
+                        crate::config::UsageStats::rtf_verdict(rtf)
+                    ),
+                    None => "nie uruchamiano".to_string(),
+                },
+            ),
+        ];
+        for (label, value) in rows {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).size(12.2).color(p.text_secondary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(value).size(12.2).color(p.text_primary));
+                });
+            });
+        }
+
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(
+                "RTF mówi, ile sekund pracy kosztuje sekunda mowy: poniżej 0,5× dyktowanie jest szybsze niż mówienie, powyżej 1× model nie nadąża — wybierz preset Szybkość.",
+            )
+            .size(11.6)
+            .color(p.text_muted),
+        );
+
+        ui.horizontal(|ui| {
+            let busy = ctrl.benchmark_running;
+            if ui
+                .add_enabled_ui(!busy, |ui| secondary_button(ui, p, "Sprawdź wydajność (10 s)"))
+                .inner
+                .clicked()
+            {
+                ctrl.start_stt_benchmark();
+            }
+            if busy {
+                ui.spinner();
+                ui.label(RichText::new("Mierzę…").size(12.0).color(p.text_muted));
+            }
+        });
+    });
+
+    ui.add_space(14.0);
+
+    // 5. Logs, Diagnostics & Maintenance
     card_frame(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
         card_title(ui, p, "Logi diagnostyczne i dane w LocalAppData");
@@ -474,6 +615,7 @@ pub fn show(
                             ctrl.hotkeys.set_hotkeys(
                                 &ctrl.store.data.hotkey,
                                 &ctrl.store.data.ai_edit_hotkey,
+                                &ctrl.store.data.undo_hotkey,
                             );
                             win_integration::set_close_to_tray_flag(ctrl.store.data.close_to_tray);
                             ctrl.set_banner(
