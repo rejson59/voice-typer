@@ -51,3 +51,11 @@ Gotowe artefakty:
 ## Licencja
 
 MIT — zobacz [LICENSE](LICENSE).
+
+## Migracja z wersji 1.x (Python, build 85 i starsze)
+
+Stara linia 1.x nie potrafi sama przeskoczyć na 2.x: jej okno „Aktualizacje” domyślnie używa **kanału testowego**, w którym najnowsze wydanie to `build 82`, a szybkie aktualizacje pobierały pliki `.py` z gałęzi `main` (dziś zawiera ona wyłącznie kod Rust). Aby przejść na obecną wersję:
+
+1. W starej aplikacji ustaw **Kanał wydań → Stabilne** i kliknij **„Sprawdź aktualizacje”** — powinno zaproponować `2.3.x` (build 114 lub nowszy).
+2. Jeśli nie, pobierz `VoiceTyper-Setup.exe` ze strony projektu albo z najnowszego wydania GitHub i uruchom instalator.
+3. Odinstaluj starą wersję 1.0.0 (Ustawienia → Aplikacje → VoiceTyper), aby dwie kopie nie walczyły o `F9`. Konfiguracja ze starej wersji nie jest przenoszona.
