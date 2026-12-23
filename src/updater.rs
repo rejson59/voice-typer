@@ -83,6 +83,14 @@ pub fn parse_build_number(raw: &str) -> u64 {
             }
         }
     }
+    // Legacy scheme without the word "build": `voicetyper-windows-85`.
+    if let Some((_, tail)) = lower.rsplit_once('-') {
+        if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = tail.parse::<u64>() {
+                return n;
+            }
+        }
+    }
     0
 }
 
@@ -561,6 +569,7 @@ mod tests {
         assert_eq!(parse_build_number("v2.3.1-build.112"), 112);
         assert_eq!(parse_build_number("VoiceTyper v2.3.1 (build 112)"), 112);
         assert_eq!(parse_build_number("v2.3.1"), 0);
+        assert_eq!(parse_build_number("voicetyper-windows-85"), 85);
     }
 
     #[test]
