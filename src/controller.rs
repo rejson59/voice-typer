@@ -344,19 +344,22 @@ impl AppController {
         #[cfg(feature = "local-whisper")]
         {
             let model_id = self.store.data.local_model.clone();
+            let prefer_gpu = self.store.data.prefer_gpu;
+            // The key folds in the GPU preference so flipping the switch reloads the model once.
+            let key = format!("{model_id}|gpu={prefer_gpu}");
             if self.store.data.stt_engine != "local_whisper"
-                || self.preloaded_model.as_deref() == Some(model_id.as_str())
+                || self.preloaded_model.as_deref() == Some(key.as_str())
                 || !stt::is_local_model_installed(&model_id)
             {
                 return;
             }
-            self.preloaded_model = Some(model_id.clone());
+            self.preloaded_model = Some(key);
             let slot = self.whisper_runtime.clone();
             let spawned = std::thread::Builder::new()
                 .name("voicetyper-model-preload".to_string())
                 .spawn(move || {
                     let started = Instant::now();
-                    match stt::LocalWhisperRuntime::load(&model_id) {
+                    match stt::LocalWhisperRuntime::load_with_preference(&model_id, prefer_gpu) {
                         Ok(runtime) => {
                             if let Ok(mut guard) = slot.lock() {
                                 *guard = Some(runtime);
@@ -1021,7 +1024,8 @@ impl AppController {
             std::thread::Builder::new()
                 .name("voicetyper-partial".to_string())
                 .spawn(move || {
-                    let runtime = match stt::LocalWhisperRuntime::load(preview_model) {
+                    let runtime =
+                        match stt::LocalWhisperRuntime::load_with_preference(preview_model, true) {
                         Ok(runtime) => runtime,
                         Err(err) => {
                             logging::log_warn("stt_partial", &err);

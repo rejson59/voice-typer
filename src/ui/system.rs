@@ -496,6 +496,16 @@ pub fn show(
                 },
             ),
             (
+                "Tryb obliczeń".to_string(),
+                if !stt::GPU_SUPPORT {
+                    "CPU (build bez Vulkan)".to_string()
+                } else if !ctrl.store.data.prefer_gpu {
+                    "CPU (Vulkan wyłączony w ustawieniach)".to_string()
+                } else {
+                    "GPU (Vulkan), z fallbackiem na CPU".to_string()
+                },
+            ),
+            (
                 "Benchmark 10 s".to_string(),
                 match stats.benchmark_rtf {
                     Some(rtf) => format!(
@@ -523,6 +533,39 @@ pub fn show(
             .size(11.6)
             .color(p.text_muted),
         );
+
+        if stt::GPU_SUPPORT {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Używaj GPU (Vulkan)")
+                        .size(12.2)
+                        .color(p.text_secondary),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if toggle_switch(ui, p, &mut ctrl.store.data.prefer_gpu).changed() {
+                        // Reload in the background so the next dictation already uses the new mode.
+                        ctrl.save_config();
+                    }
+                });
+            });
+            ui.label(
+                RichText::new(
+                    "Ten build zawiera silnik Vulkan: model liczy się na karcie graficznej (zwykle 5–10× szybciej), a gdy jej brak lub sterownik odmówi — whisper.cpp sam wraca do CPU. Po zmianie model wczytuje się ponownie.",
+                )
+                .size(11.6)
+                .color(p.text_muted),
+            );
+        } else {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Ten build liczy wyłącznie na CPU. Wydania z GitHub Actions zawierają silnik Vulkan — pobierz najnowszą wersję, aby przyspieszyć dyktowanie.",
+                )
+                .size(11.6)
+                .color(p.text_muted),
+            );
+        }
 
         ui.horizontal(|ui| {
             let busy = ctrl.benchmark_running;

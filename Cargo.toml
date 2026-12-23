@@ -1,6 +1,6 @@
 [package]
 name = "voicetyper"
-version = "2.6.0"
+version = "2.7.0"
 edition = "2021"
 description = "Lokalne dyktowanie głosem dla Windows 10/11"
 authors = ["rejson59"]
@@ -16,6 +16,9 @@ path = "src/main.rs"
 [features]
 default = ["local-whisper"]
 local-whisper = ["dep:whisper-rs"]
+# GPU inference through Vulkan. Needs the Vulkan SDK only at *build* time; at runtime whisper.cpp
+# falls back to the CPU when no compatible device exists, so one installer serves every machine.
+gpu-vulkan = ["local-whisper", "whisper-rs/vulkan"]
 
 [dependencies]
 eframe = { version = "0.30", default-features = false, features = ["wgpu", "glow", "default_fonts"] }

@@ -565,6 +565,14 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
+              <strong>v2.7.0 · Vulkan</strong>
+              <span>GPU w standardzie</span>
+            </div>
+            <h3>Rozpoznawanie mowy liczone na karcie graficznej</h3>
+            <p>Instalator zawiera teraz silnik <strong>Vulkan</strong>: model Whisper liczy się na GPU (NVIDIA, AMD, Intel — dowolna karta ze sterownikiem), co dla Large v3 Turbo zamienia kilkanaście sekund w 2–4 s. Gdy karta jest zajęta, za słaba albo jej brak, whisper.cpp <strong>sam wraca do CPU</strong> — jeden instalator dla wszystkich komputerów. Obok exe jedzie <code>vulkan-1.dll</code>, więc aplikacja uruchomi się także tam, gdzie sterownik grafiki nie zainstalował systemowej kopii loadera. W <em>System → Diagnostyka wydajności</em> widać aktywny tryb (GPU/CPU) i przełącznik „Używaj GPU (Vulkan)”; RTF po pierwszym zdaniu mówi, czy przyspieszenie naprawdę zadziałało.</p>
+          </article>
+          <article class="changelog-card">
+            <div class="changelog-card-head">
               <strong>v2.6.0 · Rust</strong>
               <span>Podgląd na żywo</span>
             </div>
