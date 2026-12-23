@@ -342,6 +342,65 @@ pub fn discover_ollama_models(base_url: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Downloads a missing model through Ollama's own API (`POST /api/pull`).
+///
+/// Runs with a generous timeout because a 7B model is several gigabytes; the caller starts it on a
+/// background thread so the window keeps painting a progress-less but responsive UI.
+pub fn pull_ollama_model(base_url: &str, model: &str) -> Result<String, String> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err("Podaj nazwę modelu do pobrania, np. qwen2.5:7b.".to_string());
+    }
+    let base = validate_ai_base_url(base_url)?.trim_end_matches('/').to_string();
+    let url = format!("{base}/api/pull");
+    let body = serde_json::json!({ "model": model, "stream": false });
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(1500))
+        .build();
+    let resp = agent
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .set("User-Agent", &user_agent())
+        .send_string(&body.to_string())
+        .map_err(|e| format!("Nie udało się pobrać modelu {model} ({e})."))?;
+    // Ollama answers `{"status":"success"}` when the pull finishes; anything else is informational.
+    let payload: Value = resp.into_json().unwrap_or(Value::Null);
+    let status = payload
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("gotowe");
+    Ok(format!("Model {model} pobrany ({status})."))
+}
+
+/// Verifies a Groq API key by listing the models it can see. Cheap, read-only, no audio uploaded.
+pub fn test_groq_key(api_key: &str) -> Result<String, String> {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Err("Najpierw wklej klucz Groq API.".to_string());
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(8))
+        .build();
+    let resp = agent
+        .get("https://api.groq.com/openai/v1/models")
+        .set("Authorization", &format!("Bearer {key}"))
+        .set("User-Agent", &user_agent())
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(401, _) | ureq::Error::Status(403, _) => {
+                "Klucz Groq API został odrzucony (401/403).".to_string()
+            }
+            other => format!("Nie udało się połączyć z Groq: {other}"),
+        })?;
+    let payload: Value = resp.into_json().unwrap_or(Value::Null);
+    let count = payload
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    Ok(format!("Klucz Groq działa — widocznych modeli: {count}."))
+}
+
 pub fn discover_openai_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
     let base = validate_ai_base_url(base_url)?;
     let url = if base.ends_with("/models") {
