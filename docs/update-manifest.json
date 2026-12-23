@@ -1,10 +1,10 @@
 {
   "name": "VoiceTyper",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "build": 0,
   "download_url": "https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe",
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
-  "published_at": "2026-12-14T12:00:00Z",
-  "notes": "VoiceTyper 2.5.0: korekta AI w tle (tekst wpada natychmiast, model poprawia go chwile pozniej, o ile nie zaczniesz pisac), profile per-aplikacja (format, AI Polish i wlasne wymagania dla modelu), samouczacy sie slownik osobisty (zatwierdzone slowa trafiaja do podpowiedzi dla rozpoznawania mowy i sa wykluczone z autokorekty) oraz HUD z podgladem rozpoznanego tekstu na zywo. Wczesniej (2.4.0): model Whisper wczytywany w tle, kwantyzowane modele Q5 z presetami, cofanie ostatniego dyktowania, panel diagnostyki RTF i dzialajacy kanal wydan."
+  "published_at": "2026-12-14T15:00:00Z",
+  "notes": "VoiceTyper 2.6.0: podglad rozpoznawanego zdania na zywo w HUD (najlzejszy model, 2 watki, podglad nigdy nie trafia do dokumentu), gotowe szablony profili aplikacji (Slack/Teams/Discord, poczta, edytor kodu), a po benchmarku aplikacja sama proponuje lzejszy model, gdy komputer nie nadaza. Wczesniej (2.5.0): korekta AI w tle, profile per-aplikacja, samouczacy sie slownik osobisty, HUD z podgladem tekstu."
 }

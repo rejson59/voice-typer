@@ -1,7 +1,7 @@
 use crate::ai_polish::{
     validate_ai_base_url, DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_COMPAT_URL, GROQ_POLISH_MODELS,
 };
-use crate::config::{AiProvider, AppProfile, FormatMode};
+use crate::config::{profile_templates, AiProvider, AppProfile, FormatMode};
 use crate::controller::{AppController, BannerKind};
 use crate::stt::{self, LOCAL_MODELS};
 use crate::theme::Palette;
@@ -727,6 +727,7 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
             changed = true;
         }
 
+        let mut pending_template: Option<AppProfile> = None;
         ui.horizontal_wrapped(|ui| {
             if secondary_button(ui, p, "Dodaj profil").clicked() {
                 let next_number = ctrl.store.data.app_profiles.len() + 1;
@@ -740,6 +741,16 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                 });
                 changed = true;
             }
+            egui::ComboBox::from_id_salt("profile_template_combo")
+                .selected_text("Dodaj gotowy szablon…")
+                .width(200.0)
+                .show_ui(ui, |ui| {
+                    for template in profile_templates() {
+                        if ui.selectable_label(false, template.name.clone()).clicked() {
+                            pending_template = Some(template);
+                        }
+                    }
+                });
             let last_app = ctrl.pending_app_process.clone();
             if !last_app.is_empty() {
                 if secondary_button(ui, p, &format!("Dodaj dla „{last_app}”")).clicked() {
@@ -755,11 +766,17 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                 }
             }
         });
+        if let Some(template) = pending_template.take() {
+            ctrl.store.data.app_profiles.push(template);
+            changed = true;
+        }
         if ctrl.store.data.app_profiles.is_empty() {
             ui.label(
-                RichText::new("Brak profili — dyktowanie używa ustawień globalnych.")
-                    .size(11.8)
-                    .color(p.text_muted),
+                RichText::new(
+                    "Brak profili — dyktowanie używa ustawień globalnych. Zacznij od gotowego szablonu powyżej.",
+                )
+                .size(11.8)
+                .color(p.text_muted),
             );
         }
     });

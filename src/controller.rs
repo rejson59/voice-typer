@@ -100,6 +100,11 @@ pub enum WorkerEvent {
         stt_ms: u64,
         error: Option<String>,
     },
+    /// Partial transcript of the phrase being spoken right now (HUD only, never typed).
+    LivePartialPreview {
+        session_id: u64,
+        text: String,
+    },
     /// The background AI correction finished and wants to replace the text it was given.
     AsyncPolishReady {
         original: String,
@@ -165,6 +170,8 @@ pub struct AppController {
     pub calibrating_mic: bool,
     /// A "Sprawdź wydajność" benchmark is running right now.
     pub benchmark_running: bool,
+    /// Lighter model proposed after a slow benchmark (model id + ready-to-show message).
+    pub model_suggestion: Option<(String, String)>,
     pub last_dictated_text: String,
     pub last_sentence_len: usize,
     /// Exactly what the last dictation put into the document, so the undo shortcut can take it back
@@ -190,6 +197,8 @@ pub struct AppController {
     pub live_words: u32,
     /// Last recognized phrase, mirrored in the HUD while dictating live.
     pub live_preview: String,
+    /// Stops the live partial-transcript worker (HUD preview only).
+    partial_preview_stop: Option<Arc<AtomicBool>>,
     live_session_id: u64,
     live_stop: Option<Arc<AtomicBool>>,
     transcribe_watchdog: Option<Instant>,
@@ -280,6 +289,7 @@ impl AppController {
             last_hud_mode: HudMode::Hidden,
             calibrating_mic: false,
             benchmark_running: false,
+            model_suggestion: None,
             last_dictated_text: String::new(),
             last_sentence_len: 0,
             last_typed_text: String::new(),
@@ -293,6 +303,7 @@ impl AppController {
             pending_app_process: String::new(),
             live_words: 0,
             live_preview: String::new(),
+            partial_preview_stop: None,
             live_session_id: 0,
             live_stop: None,
             transcribe_watchdog: None,
@@ -705,6 +716,9 @@ impl AppController {
                 self.transcribe_watchdog = None;
                 let live_started =
                     !ai_edit && self.store.data.live_dictation && self.spawn_live_worker(&cap);
+                if live_started {
+                    self.spawn_partial_preview(&cap);
+                }
                 self.active_capture = Some(cap);
                 self.state = if ai_edit {
                     RecordingState::ListeningAiEdit
@@ -734,6 +748,7 @@ impl AppController {
             return;
         };
         self.recording_started_at = None;
+        self.stop_partial_preview();
         let is_ai_edit = self.state == RecordingState::ListeningAiEdit;
 
         // Live session: stop the microphone, then let the already-running worker finish the tail
@@ -975,6 +990,96 @@ impl AppController {
                 }
             })
             .ok();
+    }
+
+    /// Background worker that shows *what is being heard right now* in the HUD.
+    ///
+    /// It reads (never consumes) the tail of the current recording, transcribes it with the
+    /// cheapest installed model on two threads and reports the text — the document is never
+    /// touched here, so a wrong guess can never end up in an email.
+    fn spawn_partial_preview(&mut self, cap: &CaptureHandle) {
+        #[cfg(feature = "local-whisper")]
+        {
+            if !self.store.data.live_partial_preview
+                || self.store.data.stt_engine != "local_whisper"
+                || !self.store.data.show_hud
+            {
+                return;
+            }
+            let active_model = self.store.data.local_model.clone();
+            let Some(preview_model) = stt::preview_model_id(&active_model) else {
+                return;
+            };
+            let source = cap.live_source();
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_worker = stop.clone();
+            let tx = self.worker_tx.clone();
+            let session_id = self.live_session_id;
+            let language = self.store.data.language.clone();
+            self.partial_preview_stop = Some(stop);
+
+            std::thread::Builder::new()
+                .name("voicetyper-partial".to_string())
+                .spawn(move || {
+                    let runtime = match stt::LocalWhisperRuntime::load(preview_model) {
+                        Ok(runtime) => runtime,
+                        Err(err) => {
+                            logging::log_warn("stt_partial", &err);
+                            return;
+                        }
+                    };
+                    // Adaptive pacing: a slow machine gets previews less often instead of having
+                    // the recogniser fight itself for CPU.
+                    let mut interval_ms: u64 = 900;
+                    let mut last_sent = String::new();
+                    while !stop_worker.load(Ordering::Relaxed) {
+                        for _ in 0..10 {
+                            if stop_worker.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(interval_ms / 10));
+                        }
+                        if stop_worker.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let window = source.peek_recent(PARTIAL_PREVIEW_WINDOW_MS);
+                        if window.len() < (PARTIAL_PREVIEW_MIN_MS as usize * 16) {
+                            continue;
+                        }
+                        let started = Instant::now();
+                        let text = runtime.transcribe_preview(&window, &language);
+                        let elapsed = started.elapsed().as_millis().max(1) as u64;
+                        let audio_ms = (window.len() as u64 * 1000) / audio::TARGET_SAMPLE_RATE as u64;
+                        // Keep the preview honest: never let it eat the recogniser's time budget.
+                        interval_ms = (elapsed * 2).clamp(800, 4000);
+                        if elapsed * 3 > audio_ms.max(1) {
+                            interval_ms = interval_ms.max(1600);
+                        }
+                        match text {
+                            Ok(text) if !text.is_empty() && text != last_sent => {
+                                last_sent = text.clone();
+                                let _ = tx.send(WorkerEvent::LivePartialPreview {
+                                    session_id,
+                                    text: live_preview_tail(&text),
+                                });
+                            }
+                            Ok(_) => {}
+                            Err(err) => logging::log_warn("stt_partial", &err),
+                        }
+                    }
+                })
+                .ok();
+        }
+        #[cfg(not(feature = "local-whisper"))]
+        {
+            let _ = cap;
+        }
+    }
+
+    fn stop_partial_preview(&mut self) {
+        if let Some(flag) = self.partial_preview_stop.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Spawn the background worker that streams finished phrases to the focused window while the
@@ -1504,6 +1609,13 @@ impl AppController {
                         );
                     }
                 }
+                WorkerEvent::LivePartialPreview { session_id, text } => {
+                    if session_id == self.live_session_id
+                        && matches!(self.state, RecordingState::Listening)
+                    {
+                        self.live_preview = text;
+                    }
+                }
                 WorkerEvent::LiveDictationProgress {
                     session_id,
                     words,
@@ -1609,6 +1721,17 @@ impl AppController {
                             self.store.data.stats.benchmark_rtf = Some(rtf);
                             self.store.data.stats.benchmark_at = Some(chrono::Utc::now().timestamp());
                             self.store.data.stats.record_rtf(rtf);
+                            let model = self.store.data.local_model.clone();
+                            self.model_suggestion = recommend_preset(rtf, &model).map(|id| {
+                                (
+                                    id.to_string(),
+                                    format!(
+                                        "Twój komputer potrzebuje {rtf:.2} s pracy na sekundę mowy — model {} jest za ciężki. Proponowany preset: {}.",
+                                        stt::find_model_spec(&model).display_name,
+                                        stt::find_model_spec(id).display_name
+                                    ),
+                                )
+                            });
                             self.save_config();
                             self.set_banner(
                                 format!(
@@ -1822,6 +1945,28 @@ fn erase_trailing_words(accumulated: &str, words: usize) -> (usize, String) {
     }
     (removed, chars.into_iter().collect())
 }
+
+/// Suggests a lighter model when the benchmark shows the current one cannot keep up.
+///
+/// Only clearly-heavy models are downgraded: a fast `base-q5_1` on a slow CPU stays untouched, and
+/// a model that comfortably beats real time is never questioned.
+fn recommend_preset(rtf: f32, current_model: &str) -> Option<&'static str> {
+    let heavy = matches!(current_model, "large-v3-turbo-q5" | "small" | "small-q5_1");
+    if !heavy {
+        return None;
+    }
+    if rtf > 1.2 {
+        Some("base-q5_1")
+    } else if rtf > 0.6 && current_model == "large-v3-turbo-q5" {
+        Some("small-q5_1")
+    } else {
+        None
+    }
+}
+
+/// How much audio the HUD preview looks at, and the shortest window worth decoding.
+const PARTIAL_PREVIEW_WINDOW_MS: u32 = 4_000;
+const PARTIAL_PREVIEW_MIN_MS: u32 = 700;
 
 /// Last ~60 characters of the text typed so far, flattened to one line for the HUD.
 fn live_preview_tail(inserted: &str) -> String {
@@ -2083,6 +2228,20 @@ fn insert_live_phrase(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_benchmark_recommends_a_lighter_preset() {
+        // Heavy model that cannot keep up → three times faster base.
+        assert_eq!(recommend_preset(1.6, "large-v3-turbo-q5"), Some("base-q5_1"));
+        // Heavy but usable → the balanced quantised small.
+        assert_eq!(recommend_preset(0.8, "large-v3-turbo-q5"), Some("small-q5_1"));
+        // Already fast enough → no nagging.
+        assert_eq!(recommend_preset(0.4, "large-v3-turbo-q5"), None);
+        assert_eq!(recommend_preset(0.9, "small-q5_1"), None);
+        // The lightest presets are never downgraded further.
+        assert_eq!(recommend_preset(3.0, "base-q5_1"), None);
+        assert_eq!(recommend_preset(3.0, "tiny"), None);
+    }
 
     #[test]
     fn async_polish_only_rewrites_untouched_text() {

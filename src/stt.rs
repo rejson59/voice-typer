@@ -91,6 +91,25 @@ pub const MODEL_PRESETS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Cheapest installed model, used for the live partial-transcript preview.
+///
+/// Prefers `tiny` (a few hundred milliseconds per second of audio), then the quantised `base`,
+/// and only then whatever else the user has. Returns `None` when nothing is downloaded yet.
+pub fn preview_model_id(active_model: &str) -> Option<&'static str> {
+    for candidate in ["tiny", "base-q5_1", "base", "small-q5_1"] {
+        if is_local_model_installed(candidate) {
+            return Some(candidate);
+        }
+    }
+    if is_local_model_installed(active_model) {
+        return LOCAL_MODELS
+            .iter()
+            .find(|m| m.id == active_model)
+            .map(|m| m.id);
+    }
+    None
+}
+
 pub fn find_model_spec(id: &str) -> &'static LocalModelSpec {
     LOCAL_MODELS
         .iter()
@@ -261,6 +280,65 @@ impl LocalWhisperRuntime {
             }
         }
         Ok(combined.trim().to_string())
+    }
+
+    /// Fast, single-window transcription for the live preview.
+    ///
+    /// Deliberately minimal: no silence trimming pass, no window splitting, no initial prompt and
+    /// only two threads, so it can run *while* the real model is still listening without stealing
+    /// the CPU it needs. The result is shown in the HUD only — it is never typed into the document.
+    pub fn transcribe_preview(&self, samples: &[f32], language: &str) -> Result<String, String> {
+        if samples.len() < 4800 {
+            return Ok(String::new());
+        }
+        if crate::audio::is_probably_silence(samples) {
+            return Ok(String::new());
+        }
+        let mut state = self
+            .ctx
+            .create_state()
+            .map_err(|e| format!("Błąd inicjalizacji sesji Whisper: {e}"))?;
+
+        let mut params = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy {
+            best_of: 1,
+        });
+        params.set_n_threads(2);
+        params.set_translate(false);
+        params.set_no_context(true);
+        params.set_single_segment(false);
+        params.set_suppress_blank(true);
+        params.set_suppress_non_speech_tokens(true);
+        params.set_temperature(0.0);
+        params.set_print_special(false);
+        params.set_print_progress(false);
+        params.set_print_realtime(false);
+        params.set_print_timestamps(false);
+        params.set_language(match language {
+            "pl" => Some("pl"),
+            "en" => Some("en"),
+            _ => None,
+        });
+
+        state
+            .full(params, samples)
+            .map_err(|e| format!("Błąd rozpoznawania mowy Whisper: {e}"))?;
+
+        let num_segments = state
+            .full_n_segments()
+            .map_err(|e| format!("Błąd odczytu liczby segmentów Whisper: {e}"))?;
+        let mut out = String::new();
+        for i in 0..num_segments {
+            if let Ok(seg) = state.full_get_segment_text(i) {
+                let piece = seg.trim();
+                if !piece.is_empty() {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(piece);
+                }
+            }
+        }
+        Ok(out.trim().to_string())
     }
 
     fn transcribe_window(

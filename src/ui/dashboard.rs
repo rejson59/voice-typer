@@ -196,7 +196,20 @@ pub fn show(
             },
         );
 
-        subtle_divider(ui, p);
+        if ctrl.store.data.live_dictation {
+            setting_row(
+                ui,
+                p,
+                "Podgląd tekstu w HUD",
+                "Rosnące zdanie jest rozpoznawane na bieżąco i pokazywane w pasku — tylko podgląd, „prawdziwy” tekst trafia do dokumentu po pauzie. Wymaga lokalnego Whispera (używany jest najlżejszy pobrany model, 2 wątki).",
+                |ui| {
+                    if toggle_switch(ui, p, &mut ctrl.store.data.live_partial_preview).changed() {
+                        changed = true;
+                    }
+                },
+            );
+            subtle_divider(ui, p);
+        }
 
         setting_row(
             ui,

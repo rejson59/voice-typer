@@ -195,6 +195,22 @@ impl LiveChunkSource {
     pub fn pending_samples(&self) -> usize {
         self.buffer.lock().map(|g| g.len()).unwrap_or(0)
     }
+
+    /// Non-destructive copy of the last `window_ms` of audio from the *current* chunk.
+    ///
+    /// Used for the live partial transcript preview: it must never consume samples, otherwise the
+    /// real transcription would lose the beginning of the phrase.
+    pub fn peek_recent(&self, window_ms: u32) -> Vec<f32> {
+        let want = ((window_ms as usize) * TARGET_SAMPLE_RATE as usize) / 1000;
+        if want == 0 {
+            return Vec::new();
+        }
+        let Ok(guard) = self.buffer.lock() else {
+            return Vec::new();
+        };
+        let start = guard.len().saturating_sub(want);
+        guard[start..].to_vec()
+    }
 }
 
 pub struct CaptureHandle {
@@ -604,6 +620,23 @@ pub fn split_samples_at_quiet_valleys(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peek_recent_copies_the_tail_without_consuming_it() {
+        let buffer = Arc::new(Mutex::new(vec![0.0f32; 16_000])); // 1 s
+        let source = LiveChunkSource {
+            buffer: buffer.clone(),
+            chunk_speech_ms: Arc::new(AtomicU32::new(800)),
+            chunk_trailing_silence_ms: Arc::new(AtomicU32::new(0)),
+        };
+        let tail = source.peek_recent(500); // 0.5 s
+        assert_eq!(tail.len(), 8_000);
+        // The buffer is untouched, so the real transcription still gets every sample.
+        assert_eq!(source.pending_samples(), 16_000);
+        // Asking for more than is buffered returns what exists; zero returns nothing.
+        assert_eq!(source.peek_recent(5_000).len(), 16_000);
+        assert!(source.peek_recent(0).is_empty());
+    }
 
     #[test]
     fn encodes_valid_16khz_mono_wav_in_memory() {
