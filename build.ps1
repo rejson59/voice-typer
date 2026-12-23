@@ -63,13 +63,28 @@ $ExePath = Join-Path $Root "target\release\$($Meta.exe_name)"
 # without a usable GPU/driver whisper.cpp simply falls back to the CPU.
 $VulkanLoaderPath = ""
 if ($env:VOICETYPER_GPU -eq "1") {
-    $LoaderSource = Join-Path $env:VULKAN_SDK "Bin\vulkan-1.dll"
-    if (-not (Test-Path $LoaderSource)) {
-        throw "Vulkan loader not found at $LoaderSource"
+    # The loader's location differs between SDK releases: usually Bin., sometimes deeper in the
+    # tree, and any machine with a graphics driver also has a system copy. Try all of them before
+    # shipping without it (which would make the exe unrunnable where the system copy is missing).
+    $LoaderCandidates = @()
+    if ($env:VULKAN_LOADER) { $LoaderCandidates += $env:VULKAN_LOADER }
+    if ($env:VULKAN_SDK) {
+        $LoaderCandidates += (Join-Path $env:VULKAN_SDK "Bin\vulkan-1.dll")
+        $LoaderCandidates += (Join-Path $env:VULKAN_SDK "Bin32\vulkan-1.dll")
+        $DeepHit = Get-ChildItem -Path $env:VULKAN_SDK -Recurse -Filter "vulkan-1.dll" -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+        if ($DeepHit) { $LoaderCandidates += $DeepHit }
     }
-    Copy-Item $LoaderSource (Join-Path $Root "target\release\vulkan-1.dll") -Force
-    $VulkanLoaderPath = $LoaderSource
-    Write-Host "  [OK] Bundled Vulkan loader ($LoaderSource)"
+    $LoaderCandidates += (Join-Path $env:SystemRoot "System32\vulkan-1.dll")
+    $LoaderCandidates += (Join-Path $env:SystemRoot "SysWOW64\vulkan-1.dll")
+    $LoaderSource = $LoaderCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if ($LoaderSource) {
+        Copy-Item $LoaderSource (Join-Path $Root "target\release\vulkan-1.dll") -Force
+        $VulkanLoaderPath = $LoaderSource
+        Write-Host "  [OK] Bundled Vulkan loader ($LoaderSource)"
+    } else {
+        Write-Host "  [WARN] vulkan-1.dll not found (SDK: $env:VULKAN_SDK) - relying on the system loader" -ForegroundColor Yellow
+    }
 }
 if (-not (Test-Path $ExePath)) {
     throw "Expected executable not found: $ExePath"
