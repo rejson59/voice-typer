@@ -35,7 +35,7 @@ ureq = { version = "2.10", features = ["json"] }
 cpal = "0.15"
 hound = "3.5"
 symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aac", "isomp4"] }
-rfd = "0.15"
+rfd = "0.18"
 png = "0.17"
 whisper-rs = { version = "0.13", optional = true }
 
