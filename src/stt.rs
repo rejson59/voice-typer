@@ -618,30 +618,23 @@ fn accept_window(piece: &str, language: &str, dropped: &mut u32) -> String {
     String::new()
 }
 
-fn build_multipart_wav(
+/// Builds a `multipart/form-data` body from text fields plus one WAV file part.
+///
+/// Shared by every HTTP speech backend: OpenAI-compatible servers (`faster-whisper-server`,
+/// `speaches`, Groq, OpenAI) and whisper.cpp's `/inference`, which differ only in field names.
+fn build_multipart_fields(
+    fields: &[(&str, &str)],
     wav_bytes: &[u8],
-    model_name: &str,
-    language: &str,
-    prompt: &str,
 ) -> (String, Vec<u8>) {
     let boundary = "----VoiceTyperBoundary7F9A3D";
     let mut body = Vec::with_capacity(wav_bytes.len() + 512);
-
-    let mut add_field = |name: &str, value: &str| {
+    for (name, value) in fields {
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
             )
             .as_bytes(),
         );
-    };
-
-    add_field("model", model_name);
-    if matches!(language, "pl" | "en") {
-        add_field("language", language);
-    }
-    if !prompt.is_empty() {
-        add_field("prompt", prompt);
     }
     body.extend_from_slice(
         format!(
@@ -652,6 +645,22 @@ fn build_multipart_wav(
     body.extend_from_slice(wav_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+fn build_multipart_wav(
+    wav_bytes: &[u8],
+    model_name: &str,
+    language: &str,
+    prompt: &str,
+) -> (String, Vec<u8>) {
+    let mut fields: Vec<(&str, &str)> = vec![("model", model_name)];
+    if matches!(language, "pl" | "en") {
+        fields.push(("language", language));
+    }
+    if !prompt.is_empty() {
+        fields.push(("prompt", prompt));
+    }
+    build_multipart_fields(&fields, wav_bytes)
 }
 
 pub fn transcribe_groq_cloud(
@@ -685,6 +694,175 @@ pub fn transcribe_groq_cloud(
     let payload: Value = resp
         .into_json()
         .map_err(|e| format!("Nieprawidłowa odpowiedź JSON z Groq STT: {e}"))?;
+    Ok(payload
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string())
+}
+
+/// Local HTTP speech server found on this machine (or reachable on the network).
+#[derive(Debug, Clone)]
+pub struct DetectedSttServer {
+    /// Base URL to store in the settings, e.g. `http://127.0.0.1:8000`.
+    pub base: String,
+    /// Short human description shown in the settings window.
+    pub label: String,
+    /// Models the server advertised; empty when it does not expose a model list.
+    pub models: Vec<String>,
+}
+
+/// The two shapes of "local STT server" worth supporting.
+///
+/// `faster-whisper-server` and `speaches` speak the OpenAI transcription API
+/// (`POST /v1/audio/transcriptions`), while whisper.cpp's own server exposes `POST /inference`.
+/// Detecting the shape from the URL keeps one setting instead of two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalSttFlavor {
+    OpenAi,
+    WhisperCpp,
+}
+
+/// Turns the user's base URL into the exact transcription endpoint and its flavour.
+///
+/// A URL that already ends in `/inference` (whisper.cpp), `/v1/audio/transcriptions` or
+/// `/audio/transcriptions` (OpenAI-compatible) is used verbatim; anything else is a base and gets
+/// the OpenAI path appended.
+pub fn resolve_local_stt_endpoint(base: &str) -> (String, LocalSttFlavor) {
+    let trimmed = base.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return (
+            "http://127.0.0.1:8000/v1/audio/transcriptions".to_string(),
+            LocalSttFlavor::OpenAi,
+        );
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with("/inference") {
+        return (trimmed.to_string(), LocalSttFlavor::WhisperCpp);
+    }
+    if lower.ends_with("/v1/audio/transcriptions") || lower.ends_with("/audio/transcriptions") {
+        return (trimmed.to_string(), LocalSttFlavor::OpenAi);
+    }
+    (format!("{trimmed}/v1/audio/transcriptions"), LocalSttFlavor::OpenAi)
+}
+
+fn local_stt_agent(timeout_secs: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+}
+
+/// Asks a local server which models it serves. Doubles as the "test connection" button.
+pub fn probe_local_stt_server(base: &str, api_key: &str) -> Result<Vec<String>, String> {
+    let base = base.trim().trim_end_matches('/');
+    let (_, flavor) = resolve_local_stt_endpoint(base);
+    let origin = base
+        .split("/v1/")
+        .next()
+        .unwrap_or(base)
+        .trim_end_matches('/')
+        .to_string();
+    let url = match flavor {
+        LocalSttFlavor::OpenAi => format!("{origin}/v1/models"),
+        // whisper.cpp has no model list; the root answering at all is the health signal.
+        LocalSttFlavor::WhisperCpp => origin.clone(),
+    };
+    let mut req = local_stt_agent(4).get(&url);
+    if !api_key.trim().is_empty() {
+        req = req.set("Authorization", &format!("Bearer {}", api_key.trim()));
+    }
+    let resp = req
+        .call()
+        .map_err(|e| format!("Serwer {origin} nie odpowiada: {e}"))?;
+    let payload: Value = resp.into_json().unwrap_or(Value::Null);
+    let models = payload
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(models)
+}
+
+/// Scans the usual local ports for a speech server.
+///
+/// Every probe is short and local-only, so clicking "Wykryj" never hangs the window; the caller
+/// decides what to do with an empty result.
+pub fn detect_local_stt_servers() -> Vec<DetectedSttServer> {
+    let mut found = Vec::new();
+    let candidates = [
+        ("http://127.0.0.1:8000", "faster-whisper-server / speaches"),
+        ("http://127.0.0.1:8080", "whisper.cpp server"),
+        ("http://127.0.0.1:8001", "faster-whisper-server (inny profil)"),
+    ];
+    for (base, label) in candidates {
+        if let Ok(models) = probe_local_stt_server(base, "") {
+            found.push(DetectedSttServer {
+                base: base.to_string(),
+                label: label.to_string(),
+                models,
+            });
+        }
+    }
+    found
+}
+
+/// Transcribes one audio window through an already running local server.
+///
+/// Used by the `faster_whisper` engine: the user runs `faster-whisper-server` (or Speaches, or
+/// whisper.cpp's server) themselves and VoiceTyper only talks to it — no second CUDA/CPU stack is
+/// compiled into the installer.
+pub fn transcribe_local_server(
+    samples: &[f32],
+    base: &str,
+    api_key: &str,
+    model: &str,
+    language: &str,
+    context_terms: &[String],
+) -> Result<String, String> {
+    let (endpoint, flavor) = resolve_local_stt_endpoint(base);
+    let wav = encode_wav_pcm16(samples)?;
+    let prompt = build_initial_prompt(context_terms, language);
+    let model = model.trim();
+    let (content_type, body) = match flavor {
+        LocalSttFlavor::OpenAi => build_multipart_wav(
+            &wav,
+            if model.is_empty() { "whisper-1" } else { model },
+            language,
+            &prompt,
+        ),
+        LocalSttFlavor::WhisperCpp => {
+            let mut fields: Vec<(&str, &str)> = vec![("response_format", "json")];
+            if matches!(language, "pl" | "en") {
+                fields.push(("language", language));
+            }
+            if !prompt.is_empty() {
+                fields.push(("prompt", prompt.clone()));
+            }
+            build_multipart_fields(&fields, &wav)
+        }
+    };
+
+    let mut req = local_stt_agent(120)
+        .post(&endpoint)
+        .set("Content-Type", &content_type)
+        .set(
+            "User-Agent",
+            &format!("{}/{}", product::PRODUCT_NAME, product::PRODUCT_VERSION),
+        );
+    if !api_key.trim().is_empty() {
+        req = req.set("Authorization", &format!("Bearer {}", api_key.trim()));
+    }
+    let resp = req
+        .send_bytes(&body)
+        .map_err(|e| format!("Błąd serwera faster-whisper ({endpoint}): {e}"))?;
+    let payload: Value = resp
+        .into_json()
+        .map_err(|e| format!("Nieprawidłowa odpowiedź JSON z serwera STT: {e}"))?;
     Ok(payload
         .get("text")
         .and_then(|v| v.as_str())
@@ -787,7 +965,7 @@ pub fn transcribe_samples(
     context_terms: &[String],
 ) -> Result<String, String> {
     match cfg.stt_engine.as_str() {
-        "groq_cloud" | "deepgram" | "openai_stt" => {
+        "groq_cloud" | "deepgram" | "openai_stt" | "faster_whisper" => {
             let samples = crate::audio::trim_silence(samples);
             if crate::audio::is_probably_silence(samples) {
                 crate::logging::log_info("stt", "Pominięto ciszę (brak mowy w nagraniu)");
@@ -810,6 +988,14 @@ pub fn transcribe_samples(
                     "deepgram" => {
                         transcribe_deepgram_cloud(window, &cfg.deepgram_api_key, &cfg.language)?
                     }
+                    "faster_whisper" => transcribe_local_server(
+                        window,
+                        &cfg.faster_whisper_url,
+                        &cfg.faster_whisper_api_key,
+                        &cfg.faster_whisper_model,
+                        &cfg.language,
+                        context_terms,
+                    )?,
                     _ => transcribe_openai_compat_stt(
                         window,
                         &cfg.stt_server_url,
@@ -857,6 +1043,55 @@ pub fn transcribe_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[test]
+    fn local_server_endpoint_detection_handles_both_api_shapes() {
+        // Plain base URL → OpenAI-compatible transcription path.
+        assert_eq!(
+            resolve_local_stt_endpoint("http://127.0.0.1:8000"),
+            (
+                "http://127.0.0.1:8000/v1/audio/transcriptions".to_string(),
+                LocalSttFlavor::OpenAi
+            )
+        );
+        // already-complete OpenAI endpoint stays as is (trailing slash trimmed)
+        assert_eq!(
+            resolve_local_stt_endpoint("http://127.0.0.1:9000/v1/audio/transcriptions/"),
+            (
+                "http://127.0.0.1:9000/v1/audio/transcriptions".to_string(),
+                LocalSttFlavor::OpenAi
+            )
+        );
+        // whisper.cpp server
+        assert_eq!(
+            resolve_local_stt_endpoint("http://127.0.0.1:8080/inference"),
+            (
+                "http://127.0.0.1:8080/inference".to_string(),
+                LocalSttFlavor::WhisperCpp
+            )
+        );
+        // empty input falls back to the documented default instead of panicking
+        assert_eq!(
+            resolve_local_stt_endpoint("   "),
+            (
+                "http://127.0.0.1:8000/v1/audio/transcriptions".to_string(),
+                LocalSttFlavor::OpenAi
+            )
+        );
+    }
+
+    #[test]
+    fn multipart_fields_carry_whisper_cpp_parameters() {
+        let wav = encode_wav_pcm16(&vec![0.0f32; 800]).expect("wav");
+        let (ct, body) =
+            build_multipart_fields(&[("response_format", "json"), ("language", "pl")], &wav);
+        assert!(ct.starts_with("multipart/form-data; boundary="));
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("name=\"response_format\""));
+        assert!(text.contains("name=\"language\""));
+        assert!(text.contains("filename=\"speech.wav\""));
+    }
 
     #[test]
     fn multipart_wav_body_contains_boundary_and_wav_header() {

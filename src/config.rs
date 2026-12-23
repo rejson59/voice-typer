@@ -322,6 +322,10 @@ pub struct AppConfig {
     pub stt_engine: String,
     pub local_model: String,
     pub stt_server_url: String,
+    /// Base URL of a locally running faster-whisper-server / Speaches / whisper.cpp server.
+    pub faster_whisper_url: String,
+    /// Model id the local server should use (empty = server default).
+    pub faster_whisper_model: String,
 
     // Secrets are held in memory as plaintext and encrypted via DPAPI on Windows before writing to disk.
     #[serde(skip)]
@@ -330,6 +334,8 @@ pub struct AppConfig {
     pub deepgram_api_key: String,
     #[serde(skip)]
     pub ai_api_key: String,
+    #[serde(skip)]
+    pub faster_whisper_api_key: String,
 
     // Persisted protected fields (or plaintext fallback off-Windows)
     #[serde(default)]
@@ -338,6 +344,8 @@ pub struct AppConfig {
     pub deepgram_api_key_protected: String,
     #[serde(default)]
     pub ai_api_key_protected: String,
+    #[serde(default)]
+    pub faster_whisper_api_key_protected: String,
 
     // Audio DSP
     pub noise_gate: f32,
@@ -429,12 +437,16 @@ impl Default for AppConfig {
             stt_engine: "local_whisper".to_string(),
             local_model: "tiny".to_string(),
             stt_server_url: "http://127.0.0.1:8080/v1/audio/transcriptions".to_string(),
+            faster_whisper_url: "http://127.0.0.1:8000".to_string(),
+            faster_whisper_model: "Systran/faster-whisper-small".to_string(),
             groq_api_key: String::new(),
             deepgram_api_key: String::new(),
             ai_api_key: String::new(),
+            faster_whisper_api_key: String::new(),
             groq_api_key_protected: String::new(),
             deepgram_api_key_protected: String::new(),
             ai_api_key_protected: String::new(),
+            faster_whisper_api_key_protected: String::new(),
             noise_gate: 0.002,
             gain: 1.0,
             auto_gain: true,
@@ -490,9 +502,27 @@ impl AppConfig {
         }
         if !matches!(
             self.stt_engine.as_str(),
-            "local_whisper" | "groq_cloud" | "deepgram" | "openai_stt"
+            "local_whisper" | "groq_cloud" | "deepgram" | "openai_stt" | "faster_whisper"
         ) {
             self.stt_engine = "local_whisper".to_string();
+        }
+        // Local faster-whisper server: keep the URL/`model` sane so a stray whitespace or a missing
+        // scheme never turns every dictation into a DNS error.
+        self.faster_whisper_url = self.faster_whisper_url.trim().trim_end_matches('/').to_string();
+        if self.faster_whisper_url.is_empty() {
+            self.faster_whisper_url = "http://127.0.0.1:8000".to_string();
+        } else if !self.faster_whisper_url.contains("://") {
+            self.faster_whisper_url = format!("http://{}", self.faster_whisper_url);
+        }
+        if self.faster_whisper_url.chars().count() > 200 {
+            self.faster_whisper_url = self.faster_whisper_url.chars().take(200).collect();
+        }
+        self.faster_whisper_model = self.faster_whisper_model.trim().to_string();
+        if self.faster_whisper_model.is_empty() {
+            self.faster_whisper_model = "Systran/faster-whisper-small".to_string();
+        }
+        if self.faster_whisper_model.chars().count() > 120 {
+            self.faster_whisper_model = self.faster_whisper_model.chars().take(120).collect();
         }
         if !matches!(
             self.local_model.as_str(),
@@ -693,6 +723,13 @@ impl AppConfig {
                 self.ai_api_key = plain;
             }
         }
+        if !self.faster_whisper_api_key_protected.is_empty() {
+            if let Ok(plain) =
+                win_integration::dpapi_unprotect_string(&self.faster_whisper_api_key_protected)
+            {
+                self.faster_whisper_api_key = plain;
+            }
+        }
         if self.encrypt_history && !self.history_protected.is_empty() {
             if let Ok(json_str) = win_integration::dpapi_unprotect_string(&self.history_protected) {
                 if let Ok(items) = serde_json::from_str::<Vec<HistoryItem>>(&json_str) {
@@ -718,6 +755,12 @@ impl AppConfig {
             String::new()
         } else {
             win_integration::dpapi_protect_string(self.ai_api_key.trim()).unwrap_or_default()
+        };
+        disk.faster_whisper_api_key_protected = if self.faster_whisper_api_key.trim().is_empty() {
+            String::new()
+        } else {
+            win_integration::dpapi_protect_string(self.faster_whisper_api_key.trim())
+                .unwrap_or_default()
         };
         if self.encrypt_history {
             if let Ok(raw) = serde_json::to_string(&self.history) {
@@ -799,9 +842,11 @@ impl ConfigStore {
         portable.groq_api_key.clear();
         portable.deepgram_api_key.clear();
         portable.ai_api_key.clear();
+        portable.faster_whisper_api_key.clear();
         portable.groq_api_key_protected.clear();
         portable.deepgram_api_key_protected.clear();
         portable.ai_api_key_protected.clear();
+        portable.faster_whisper_api_key_protected.clear();
         portable.history.clear();
         portable.history_protected.clear();
         portable.window_geometry = None;
