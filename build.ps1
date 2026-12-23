@@ -36,6 +36,15 @@ $CargoArgs = @()
 if ($NoLocalWhisper) {
     $CargoArgs += "--no-default-features"
 }
+# GPU (Vulkan) inference: CI installs the Vulkan SDK and sets VOICETYPER_GPU=1, so the published
+# installer carries the Vulkan engine and falls back to the CPU on machines without a usable GPU.
+if ($env:VOICETYPER_GPU -eq "1") {
+    Write-Host "==> GPU build enabled (cargo feature gpu-vulkan)" -ForegroundColor Cyan
+    if (-not $env:VULKAN_SDK) {
+        throw "VOICETYPER_GPU=1 but VULKAN_SDK is not set"
+    }
+    $CargoArgs += @("--features", "gpu-vulkan")
+}
 
 if (-not $SkipTests) {
     Write-Host "==> Running cargo test" -ForegroundColor Cyan
@@ -48,6 +57,35 @@ Write-Host "==> Running cargo build --release" -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
 
 $ExePath = Join-Path $Root "target\release\$($Meta.exe_name)"
+
+# GPU builds link vulkan-1.dll at load time. Bundling the SDK's redistributable loader next to the
+# exe keeps VoiceTyper startable on machines where no graphics driver installed the system copy;
+# without a usable GPU/driver whisper.cpp simply falls back to the CPU.
+$VulkanLoaderPath = ""
+if ($env:VOICETYPER_GPU -eq "1") {
+    # The loader's location differs between SDK releases: usually Bin., sometimes deeper in the
+    # tree, and any machine with a graphics driver also has a system copy. Try all of them before
+    # shipping without it (which would make the exe unrunnable where the system copy is missing).
+    $LoaderCandidates = @()
+    if ($env:VULKAN_LOADER) { $LoaderCandidates += $env:VULKAN_LOADER }
+    if ($env:VULKAN_SDK) {
+        $LoaderCandidates += (Join-Path $env:VULKAN_SDK "Bin\vulkan-1.dll")
+        $LoaderCandidates += (Join-Path $env:VULKAN_SDK "Bin32\vulkan-1.dll")
+        $DeepHit = Get-ChildItem -Path $env:VULKAN_SDK -Recurse -Filter "vulkan-1.dll" -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+        if ($DeepHit) { $LoaderCandidates += $DeepHit }
+    }
+    $LoaderCandidates += (Join-Path $env:SystemRoot "System32\vulkan-1.dll")
+    $LoaderCandidates += (Join-Path $env:SystemRoot "SysWOW64\vulkan-1.dll")
+    $LoaderSource = $LoaderCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if ($LoaderSource) {
+        Copy-Item $LoaderSource (Join-Path $Root "target\release\vulkan-1.dll") -Force
+        $VulkanLoaderPath = $LoaderSource
+        Write-Host "  [OK] Bundled Vulkan loader ($LoaderSource)"
+    } else {
+        Write-Host "  [WARN] vulkan-1.dll not found (SDK: $env:VULKAN_SDK) - relying on the system loader" -ForegroundColor Yellow
+    }
+}
 if (-not (Test-Path $ExePath)) {
     throw "Expected executable not found: $ExePath"
 }
@@ -128,6 +166,9 @@ Write-Host "  [OK] LocalAppData config & log verified with 0 errors"
 $DistDir = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 Copy-Item $ExePath (Join-Path $DistDir $Meta.exe_name) -Force
+if ($VulkanLoaderPath) {
+    Copy-Item $VulkanLoaderPath (Join-Path $DistDir "vulkan-1.dll") -Force
+}
 
 if (-not $SkipInstaller) {
     $Iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
@@ -157,6 +198,7 @@ if (-not $SkipInstaller) {
         "/DAppUninstallName=$($Meta.uninstall_name)" `
         "/DAppDataDirName=$($Meta.data_dir_name)" `
         "/DOutputBaseName=$($Meta.installer_base_name)" `
+        "/DVulkanLoaderPath=$VulkanLoaderPath" `
         (Join-Path $Root "installer\VoiceTyper.iss")
     if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
 
@@ -178,7 +220,7 @@ if (-not $SkipInstaller) {
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: podglad rozpoznawania na zywo w HUD, gotowe szablony profili aplikacji, automatyczna propozycja lzejszego modelu po benchmarku. Wczesniej (2.5.0): korekta AI w tle, profile per-aplikacja, samouczacy sie slownik osobisty. (2.4.0): model Whisper wczytywany w tle, kwantyzowane modele Q5 z presetami, cofanie ostatniego dyktowania, diagnostyka RTF."
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: silnik Vulkan (GPU) z automatycznym powrotem do CPU, podglad rozpoznawania na zywo w HUD, gotowe szablony profili aplikacji. Wczesniej (2.6.0): podglad zdania na zywo, szablony profili, propozycja lzejszego modelu. (2.5.0): korekta AI w tle, profile per-aplikacja."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 

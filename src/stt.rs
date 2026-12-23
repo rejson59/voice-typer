@@ -91,6 +91,9 @@ pub const MODEL_PRESETS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// `true` when this binary was compiled with Vulkan support (`--features gpu-vulkan`).
+pub const GPU_SUPPORT: bool = cfg!(feature = "gpu-vulkan");
+
 /// Cheapest installed model, used for the live partial-transcript preview.
 ///
 /// Prefers `tiny` (a few hundred milliseconds per second of audio), then the quantised `base`,
@@ -220,7 +223,11 @@ pub struct LocalWhisperRuntime {
 
 #[cfg(feature = "local-whisper")]
 impl LocalWhisperRuntime {
-    pub fn load(model_id: &str) -> Result<Self, String> {
+    /// Load a model, honouring the "używaj GPU" switch.
+    ///
+    /// `use_gpu` is only meaningful in a `gpu-vulkan` build; whisper.cpp itself falls back to the
+    /// CPU when no Vulkan device is usable, so a failed GPU init is never fatal.
+    pub fn load_with_preference(model_id: &str, prefer_gpu: bool) -> Result<Self, String> {
         let path = model_file_path(model_id);
         if !path.is_file() {
             return Err(format!(
@@ -230,11 +237,10 @@ impl LocalWhisperRuntime {
         let path_str = path
             .to_str()
             .ok_or_else(|| "Ścieżka do modelu zawiera nieprawidłowe znaki UTF-8.".to_string())?;
-        let ctx = whisper_rs::WhisperContext::new_with_params(
-            path_str,
-            whisper_rs::WhisperContextParameters::default(),
-        )
-        .map_err(|e| format!("Nie udało się wczytać modelu Whisper ({model_id}): {e}"))?;
+        let mut params = whisper_rs::WhisperContextParameters::default();
+        params.use_gpu(prefer_gpu && GPU_SUPPORT);
+        let ctx = whisper_rs::WhisperContext::new_with_params(path_str, params)
+            .map_err(|e| format!("Nie udało się wczytać modelu Whisper ({model_id}): {e}"))?;
         Ok(Self {
             model_id: model_id.to_string(),
             ctx,
@@ -830,7 +836,10 @@ pub fn transcribe_samples(
                     .map(|rt| rt.model_id() != cfg.local_model)
                     .unwrap_or(true);
                 if needs_reload {
-                    *local_runtime = Some(LocalWhisperRuntime::load(&cfg.local_model)?);
+                    *local_runtime = Some(LocalWhisperRuntime::load_with_preference(
+                        &cfg.local_model,
+                        cfg.prefer_gpu,
+                    )?);
                 }
                 let rt = local_runtime
                     .as_ref()

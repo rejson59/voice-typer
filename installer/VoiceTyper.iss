@@ -40,6 +40,11 @@
 #ifndef IconSourcePath
   #define IconSourcePath "..\assets\voicetyper.ico"
 #endif
+; Vulkan loader bundled with GPU builds: machines without a graphics driver installed may not have
+; vulkan-1.dll system-wide, and the exe links against it. Redistributable per the LunarG SDK license.
+#ifndef VulkanLoaderPath
+  #define VulkanLoaderPath ""
+#endif
 
 [Setup]
 AppId={#AppIdValue}
@@ -81,6 +86,9 @@ Name: "autostart"; Description: "Uruchamiaj {#AppName} automatycznie po zalogowa
 [Files]
 Source: "{#ExeSourcePath}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#IconSourcePath}"; DestDir: "{app}\assets"; Flags: ignoreversion
+#if VulkanLoaderPath != ""
+Source: "{#VulkanLoaderPath}"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#AppShortcutName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; WorkingDir: "{app}"

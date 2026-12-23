@@ -370,6 +370,8 @@ pub struct AppConfig {
 
     /// Show a live partial transcript in the HUD while speaking (local Whisper only).
     pub live_partial_preview: bool,
+    /// Use the GPU (Vulkan build) when the machine has one; ignored on CPU-only builds.
+    pub prefer_gpu: bool,
 
     /// Per-application overrides (format mode, AI Polish, extra AI instruction).
     pub app_profiles: Vec<AppProfile>,
@@ -454,6 +456,7 @@ impl Default for AppConfig {
             ai_base_url: DEFAULT_OLLAMA_URL.to_string(),
             ai_custom_model: "qwen2.5:7b".to_string(),
             live_partial_preview: true,
+            prefer_gpu: true,
             app_profiles: Vec::new(),
             learned_words: Vec::new(),
             ai_extra_instruction: String::new(),

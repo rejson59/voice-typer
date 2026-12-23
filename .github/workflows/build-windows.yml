@@ -51,6 +51,48 @@ jobs:
           }
           Write-Host "Metadata & docs syntax verified (v$($meta.version))"
 
+      - name: Install Vulkan SDK (GPU Whisper inference)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # whisper-rs compiles whisper.cpp with GGML_VULKAN=1; that needs the headers plus glslc.
+          # One binary serves every machine: whisper.cpp falls back to the CPU at runtime when the
+          # driver exposes no usable device, so the installer is not split per hardware.
+          choco install vulkan-sdk -y --no-progress
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Vulkan SDK installation failed - cannot produce the GPU build"
+            exit 1
+          }
+          $sdk = Get-ChildItem "C:\VulkanSDK" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) {
+            Write-Host "::error::Vulkan SDK directory not found after installation"
+            exit 1
+          }
+          Write-Host "Vulkan SDK: $($sdk.FullName)"
+          "VULKAN_SDK=$($sdk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$($sdk.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "VOICETYPER_GPU=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # The loader is bundled next to the exe, so its location must be known up front. It sits in
+          # the SDK's Bin folder on some releases, deeper in the tree on others, or in System32.
+          $candidates = @()
+          $candidates += Join-Path $sdk.FullName "Bin\vulkan-1.dll"
+          $candidates += Join-Path $sdk.FullName "Bin32\vulkan-1.dll"
+          $candidates += Join-Path $env:SystemRoot "System32\vulkan-1.dll"
+          $loader = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $loader) {
+            $loader = Get-ChildItem -Path $sdk.FullName -Recurse -Filter "vulkan-1.dll" -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if ($loader) {
+            Write-Host "Vulkan loader: $loader"
+            "VULKAN_LOADER=$loader" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+            $found = (Get-ChildItem -Path $sdk.FullName -Recurse -Filter "*.dll" -ErrorAction SilentlyContinue |
+              Select-Object -First 12 -ExpandProperty FullName) -join "; "
+            Write-Host "::warning::vulkan-1.dll not found; installer will use the system loader. SDK dlls: $found"
+          }
+
       - name: Run Rust unit & integration tests (zero warnings enforced)
         shell: pwsh
         run: |
@@ -161,6 +203,7 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - **GPU przez Vulkan (2.7.0):** instalator niesie silnik Vulkan — model Whisper liczy się na karcie graficznej (NVIDIA/AMD/Intel), a bez GPU, sterownika lub VRAM whisper.cpp sam wraca do CPU, więc jeden instalator obsługuje każdy komputer. Loader `vulkan-1.dll` jest dołączony obok exe. Tryb pracy i przełącznik w *System -> Diagnostyka wydajności*.
           - **Podgląd rozpoznawania na żywo (2.6.0):** HUD pokazuje rosnące zdanie w trakcie mówienia — najlżejszy pobrany model (`tiny`, 2 wątki) rozpoznaje ostatnie ~4 s mowy co ~0,9 s. To **wyłącznie podgląd**: do dokumentu trafia tekst po pauzie, a tempo zwalnia automatycznie, gdy komputer nie nadąża. Przełącznik w *Panel → Podgląd tekstu w HUD*.
           - **Gotowe szablony profili (2.6.0):** Slack/Teams/Discord, poczta, edytor kodu/terminal — wybór z listy zamiast ręcznego wpisywania nazw procesów.
           - **Automatyczna propozycja modelu (2.6.0):** po benchmarku 10 s aplikacja proponuje `small-q5_1` lub `base-q5_1`, jeśli obecny model nie nadąża za mową; jedno kliknięcie przełącza i wczytuje model w tle.
