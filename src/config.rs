@@ -484,7 +484,12 @@ impl AppConfig {
                 .filter(|p| !p.is_empty())
                 .collect::<Vec<_>>()
                 .join(", ");
-            profile.instruction = profile.instruction.trim().take(240).to_string();
+            profile.instruction = profile
+                .instruction
+                .trim()
+                .chars()
+                .take(240)
+                .collect::<String>();
         }
 
         // Personal dictionary: trimmed, deduplicated (case-insensitive), capped and never empty.
