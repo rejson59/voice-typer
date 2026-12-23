@@ -1,0 +1,38 @@
+version: 2
+
+# Dependency hygiene: VoiceTyper ships a signed desktop installer, so an unreviewed crate bump is a
+# release risk. Weekly PRs, grouped so patch/minor noise arrives as one review instead of twenty.
+updates:
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      patch-and-minor:
+        applies-to: version-updates
+        update-types:
+          - patch
+          - minor
+    ignore:
+      # whisper-rs pins whisper.cpp through whisper-rs-sys; a major bump needs a manual audio test.
+      - dependency-name: "whisper-rs"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "whisper-rs-sys"
+        update-types: ["version-update:semver-major"]
+      # egui/eframe majors always need UI work; keep them out of the automated queue.
+      - dependency-name: "egui"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eframe"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "chore(ci)"
