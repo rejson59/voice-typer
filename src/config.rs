@@ -222,6 +222,33 @@ pub struct AppProfile {
     /// Extra instruction for the AI correction, e.g. „pisz zwięźle, bez emoji”.
     #[serde(default)]
     pub instruction: String,
+    /// Domain terms injected into the speech model's initial prompt for this app,
+    /// comma-separated (e.g. `VoiceTyper, kryptonim Atlas, Lotos-7`).
+    ///
+    /// Per-app because the same sound means different things in different windows: a repository
+    /// name in the editor, a client's surname in mail. Without the hint Whisper happily writes
+    /// what it thinks it heard.
+    #[serde(default)]
+    pub terms: String,
+}
+
+/// Splits a comma-separated term list into clean, deduplicated terms for the speech prompt.
+pub fn parse_term_list(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in raw.split(',') {
+        let term = part.trim();
+        if term.is_empty() || term.chars().count() > 40 {
+            continue;
+        }
+        if out.iter().any(|existing| existing.eq_ignore_ascii_case(term)) {
+            continue;
+        }
+        out.push(term.to_string());
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
 }
 
 /// Case-insensitive glob match with `*` wildcards (no `?`, no character classes).
@@ -300,6 +327,7 @@ pub fn profile_templates() -> Vec<AppProfile> {
             format_mode: Some(FormatMode::Plain),
             ai_polish: Some(true),
             instruction: "Pisz krótko i konkretnie, bez emoji i bez list punktowanych.".to_string(),
+            terms: "Slack, Teams, Discord".to_string(),
         },
         AppProfile {
             name: "Poczta (Outlook / Gmail)".to_string(),
@@ -308,6 +336,7 @@ pub fn profile_templates() -> Vec<AppProfile> {
             format_mode: Some(FormatMode::Plain),
             ai_polish: Some(true),
             instruction: "Stosuj pełne, uprzejme zdania i poprawną interpunkcję.".to_string(),
+            terms: String::new(),
         },
         AppProfile {
             name: "Edytor kodu (VS Code / Terminal)".to_string(),
@@ -317,6 +346,7 @@ pub fn profile_templates() -> Vec<AppProfile> {
             ai_polish: Some(false),
             instruction: "Zachowaj dokładne nazwy techniczne, nie zmieniaj wielkości liter w kodzie."
                 .to_string(),
+            terms: "commit, rebase, null, None".to_string(),
         },
     ]
 }
@@ -408,6 +438,12 @@ pub struct AppConfig {
     /// Use the GPU (Vulkan build) when the machine has one; ignored on CPU-only builds.
     pub prefer_gpu: bool,
 
+    /// Terms from the matched application profile, injected into the speech prompt.
+    ///
+    /// Transient: recomputed from the foreground window for every dictation, never persisted.
+    #[serde(skip)]
+    pub profile_terms: Vec<String>,
+
     /// Per-application overrides (format mode, AI Polish, extra AI instruction).
     pub app_profiles: Vec<AppProfile>,
 
@@ -496,6 +532,7 @@ impl Default for AppConfig {
             ai_custom_model: "qwen2.5:7b".to_string(),
             live_partial_preview: true,
             prefer_gpu: true,
+            profile_terms: Vec::new(),
             app_profiles: Vec::new(),
             learned_words: Vec::new(),
             ai_extra_instruction: String::new(),
@@ -660,6 +697,8 @@ impl AppConfig {
                 .chars()
                 .take(240)
                 .collect::<String>();
+            // Terms: normalized to "a, b, c" so the field round-trips predictably.
+            profile.terms = parse_term_list(&profile.terms).join(", ");
         }
 
         // Personal dictionary: trimmed, deduplicated (case-insensitive), capped and never empty.
@@ -734,7 +773,10 @@ impl AppConfig {
     /// Context words handed to the recogniser (Whisper initial prompt / cloud hints): the user's
     /// replacements plus everything learned into the personal dictionary.
     pub fn stt_context_terms(&self) -> Vec<String> {
-        let mut terms: Vec<String> = self.replacements.values().cloned().collect();
+        // Profile terms come first: they are the most specific hint for the current window, and the
+        // prompt builder truncates from the end.
+        let mut terms: Vec<String> = self.profile_terms.clone();
+        terms.extend(self.replacements.values().cloned());
         terms.extend(self.learned_words.iter().cloned());
         terms
     }
@@ -753,6 +795,7 @@ impl AppConfig {
     pub fn with_profile_applied(&self, process: &str) -> AppConfig {
         let mut cfg = self.clone();
         cfg.ai_extra_instruction.clear();
+        cfg.profile_terms.clear();
         if let Some(profile) = self.profile_for(process) {
             if let Some(mode) = profile.format_mode {
                 cfg.format_mode = mode;
@@ -761,6 +804,7 @@ impl AppConfig {
                 cfg.ai_polish = polish;
             }
             cfg.ai_extra_instruction = profile.instruction.trim().to_string();
+            cfg.profile_terms = parse_term_list(&profile.terms);
         }
         cfg
     }
@@ -1118,6 +1162,7 @@ mod tests {
                 format_mode: Some(FormatMode::Bullets),
                 ai_polish: Some(true),
                 instruction: "Pisz krótko, bez emoji.".to_string(),
+                terms: String::new(),
             },
             AppProfile {
                 name: "Wyłączony".to_string(),
@@ -1126,6 +1171,7 @@ mod tests {
                 format_mode: Some(FormatMode::Code),
                 ai_polish: None,
                 instruction: String::new(),
+                terms: String::new(),
             },
         ];
 
@@ -1260,6 +1306,51 @@ mod tests {
         let bad = r#"{"format": 99, "app": "VoiceTyper"}"#;
         assert!(cfg.import_settings_bundle_json(bad).is_err());
         assert!(cfg.import_settings_bundle_json("nie json").is_err());
+    }
+
+    #[test]
+    fn profile_terms_are_injected_into_the_speech_prompt() {
+        let mut cfg = AppConfig::default();
+        cfg.app_profiles = vec![AppProfile {
+            name: "Edytor".to_string(),
+            processes: "code.exe".to_string(),
+            enabled: true,
+            terms: " VoiceTyper , , kryptonim Atlas,VoiceTyper ,Lotos-7 ".to_string(),
+            ..AppProfile::default()
+        }];
+        cfg.replacements
+            .insert("zastepca".to_string(), "Zastępca".to_string());
+
+        let applied = cfg.with_profile_applied("code.exe");
+        // Trimmed, deduplicated case-insensitively, empty fragments dropped.
+        assert_eq!(applied.profile_terms, vec!["VoiceTyper", "kryptonim Atlas", "Lotos-7"]);
+
+        let terms = applied.stt_context_terms();
+        // Profile terms come first, then the personal dictionary.
+        assert_eq!(terms.first().map(String::as_str), Some("VoiceTyper"));
+        assert!(terms.iter().any(|t| t == "Lotos-7"));
+        assert!(terms.iter().any(|t| t == "Zastępca"));
+        // A window with no matching profile gets no extra terms.
+        assert!(cfg.with_profile_applied("notepad.exe").profile_terms.is_empty());
+    }
+
+    #[test]
+    fn profile_terms_are_capped_and_sanitized() {
+        let raw = (1..=20)
+            .map(|i| format!("term{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(parse_term_list(&raw).len(), 12);
+        assert!(parse_term_list(&"x".repeat(41)).is_empty());
+        let mut cfg = AppConfig::default();
+        cfg.app_profiles = vec![AppProfile {
+            name: " P ".to_string(),
+            processes: "a.exe".to_string(),
+            terms: " a ,  a  , b ".to_string(),
+            ..AppProfile::default()
+        }];
+        cfg.sanitize();
+        assert_eq!(cfg.app_profiles[0].terms, "a, b");
     }
 
     #[test]

@@ -875,6 +875,24 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                     if resp.changed() {
                         changed = true;
                     }
+                    let terms_resp = ui.add(
+                        TextEdit::singleline(&mut profile.terms)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Terminy tej aplikacji, po przecinku (trafiają do promptu modelu)"),
+                    );
+                    if terms_resp.changed() {
+                        changed = true;
+                    }
+                    if !profile.terms.trim().is_empty() {
+                        let count = crate::config::parse_term_list(&profile.terms).len();
+                        ui.label(
+                            RichText::new(format!(
+                                "{count} termin(ów) trafi do promptu przy dyktowaniu w tej aplikacji."
+                            ))
+                            .size(11.4)
+                            .color(p.text_muted),
+                        );
+                    }
                 });
             ui.add_space(6.0);
         }
@@ -894,6 +912,7 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                     format_mode: None,
                     ai_polish: None,
                     instruction: String::new(),
+                    terms: String::new(),
                 });
                 changed = true;
             }
@@ -907,18 +926,36 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                         }
                     }
                 });
-            let last_app = ctrl.pending_app_process.clone();
+            let last_app = ctrl.pending_app_process.trim().to_lowercase();
             if !last_app.is_empty() {
                 if secondary_button(ui, p, &format!("Dodaj dla „{last_app}”")).clicked() {
-                    ctrl.store.data.app_profiles.push(AppProfile {
-                        name: last_app.trim_end_matches(".exe").to_string(),
-                        processes: last_app.clone(),
-                        enabled: true,
-                        format_mode: None,
-                        ai_polish: None,
-                        instruction: String::new(),
-                    });
-                    changed = true;
+                    let already = ctrl
+                        .store
+                        .data
+                        .app_profiles
+                        .iter()
+                        .any(|existing| existing.processes.to_lowercase().contains(&last_app));
+                    if already {
+                        ctrl.set_banner(
+                            format!("Profil dla {last_app} już istnieje — edytuj go powyżej."),
+                            BannerKind::Info,
+                        );
+                    } else {
+                        ctrl.store.data.app_profiles.push(AppProfile {
+                            name: last_app.trim_end_matches(".exe").to_string(),
+                            processes: last_app.clone(),
+                            enabled: true,
+                            format_mode: None,
+                            ai_polish: None,
+                            instruction: String::new(),
+                            terms: String::new(),
+                        });
+                        ctrl.set_banner(
+                            format!("Dodano profil dla {last_app} — uzupełnij terminy i format."),
+                            BannerKind::Success,
+                        );
+                        changed = true;
+                    }
                 }
             }
         });

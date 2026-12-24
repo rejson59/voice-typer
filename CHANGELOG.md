@@ -4,6 +4,20 @@ Wszystkie istotne zmiany w projekcie. Format luźno oparty o [Keep a Changelog](
 wersjonowanie według [SemVer](https://semver.org/lang/pl/). Każde wydanie ma numer builda
 (`vX.Y.Z-build.N`) — updater oferuje nowszy build także w obrębie tej samej wersji semantycznej.
 
+## [2.12.0] — kontekst per aplikacja
+
+### Dodane
+- `AppProfile.terms`: lista terminów (max 12, po 40 znaków) wstrzykiwana do promptu modelu **przed**
+  słownikiem osobistym, wyłącznie gdy okno pasuje do profilu. Trzymana w polu przejściowym
+  (`profile_terms`, `#[serde(skip)]`), więc nigdy nie trafia do pliku konfiguracji jako stan.
+- `parse_term_list()`: normalizacja listy (trim, dedupe bez względu na wielkość liter, limity).
+- Pole „Terminy tej aplikacji" w edytorze profilu z licznikiem terminów, które faktycznie wejdą do promptu.
+- Szablony profili mają przykładowe terminy (Slack/Teams/Discord, `commit`/`rebase` dla edytora).
+
+### Poprawione
+- „Dodaj dla <aplikacja>" tworzył duplikaty przy każdym kliknięciu; teraz sprawdza istniejące profile,
+  normalizuje nazwę procesu do małych liter i pokazuje banner z wynikiem.
+
 ## [2.11.0] — podpisywanie kodu
 
 ### Dodane
