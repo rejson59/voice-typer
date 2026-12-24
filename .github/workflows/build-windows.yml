@@ -132,6 +132,15 @@ jobs:
 
       - name: Build optimized Release .exe, verify PE/icon/mutex & create Inno Setup installer
         shell: pwsh
+        # Code signing is optional: without these secrets build.ps1 ships unsigned binaries and logs
+        # a SKIP line, so PRs from forks and local builds keep working.
+        env:
+          AZURE_TS_ENDPOINT: ${{ secrets.AZURE_TS_ENDPOINT }}
+          AZURE_TS_ACCOUNT: ${{ secrets.AZURE_TS_ACCOUNT }}
+          AZURE_TS_CERT_PROFILE: ${{ secrets.AZURE_TS_CERT_PROFILE }}
+          AZURE_TS_DLIB_DIR: ${{ secrets.AZURE_TS_DLIB_DIR }}
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           $ErrorActionPreference = "Continue"
           $output = & powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -SkipTests 2>&1
@@ -260,6 +269,7 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - **Podpisywanie kodu (2.11.0):** gotowy pipeline Authenticode (Azure Trusted Signing albo certyfikat PFX) — podpis exe przed pakowaniem, timestamp i `signtool verify` przerywający build przy złym podpisie. Bez sekretów build działa jak dotąd; instrukcja w `SIGNING.md`.
           - **Jakość wydania (2.10.0):** `Cargo.lock` w repozytorium + `--locked` (powtarzalne buildy), Dependabot dla crate'ów i akcji GitHub, doradczy `cargo clippy` i `cargo audit` w CI, publiczny `CHANGELOG.md`. Bez zmian w zachowaniu aplikacji.
           - **Wygody codzienne (2.9.0):** pobieranie modeli Ollamy jednym kliknięciem (`ollama pull` w tle), **test klucza Groq** przy polu klucza, przenośny eksport/import słownika i profili (JSON bez kluczy, import scala bez usuwania) oraz **Kopiuj diagnostykę** (wersja, silnik, RTF, ostatnie wpisy logu do schowka).
           - **Silnik faster-whisper-server (2.8.0):** dyktowanie przez lokalny serwer HTTP (`faster-whisper-server`, Speaches, whisper.cpp server) — GPU po stronie serwera, bez drugiego stosu w instalatorze. Auto-detekcja portów 8000/8001/8080, test połączenia z listą modeli, obsługa `/v1/audio/transcriptions` i `/inference`, opcjonalny klucz w DPAPI.

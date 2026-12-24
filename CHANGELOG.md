@@ -4,6 +4,20 @@ Wszystkie istotne zmiany w projekcie. Format luźno oparty o [Keep a Changelog](
 wersjonowanie według [SemVer](https://semver.org/lang/pl/). Każde wydanie ma numer builda
 (`vX.Y.Z-build.N`) — updater oferuje nowszy build także w obrębie tej samej wersji semantycznej.
 
+## [2.11.0] — podpisywanie kodu
+
+### Dodane
+- `scripts/sign-file.ps1`: podpisywanie Authenticode w dwóch wariantach — Azure Trusted Signing
+  (klucz w HSM, certyfikat krótkoterminowy odnawiany automatycznie) i certyfikat PFX z sekretów.
+- Exe jest podpisywany **przed** spakowaniem do instalatora, każdy podpis ma timestamp, a
+  `signtool verify /pa` przerywa build, gdy podpis jest niepoprawny.
+- `SIGNING.md`: instrukcja konfiguracji obu wariantów, tabela sekretów, weryfikacja u siebie.
+- Nowy przełącznik `build.ps1 -SkipSign` dla buildów lokalnych.
+
+### Uwaga
+Bez ustawionych sekretów build zachowuje się dokładnie jak wcześniej (pliki niepodpisane, log
+zawiera `[SKIP] Brak konfiguracji podpisu`).
+
 ## [2.10.0] — higiena wydania
 
 ### Dodane

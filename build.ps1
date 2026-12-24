@@ -3,7 +3,8 @@
 param(
     [switch]$SkipInstaller,
     [switch]$SkipTests,
-    [switch]$NoLocalWhisper
+    [switch]$NoLocalWhisper,
+    [switch]$SkipSign
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,6 +103,13 @@ if (-not (Test-Path $ExePath)) {
 
 $ExeSizeMb = [Math]::Round((Get-Item $ExePath).Length / 1MB, 2)
 Write-Host "==> Built $ExePath ($ExeSizeMb MB)" -ForegroundColor Green
+
+# Sign before packaging: the installer must carry the signed executable, otherwise SmartScreen flags
+# the installed app even when the setup itself is signed. Without signing secrets this is a no-op.
+if (-not $SkipSign) {
+    & (Join-Path $Root "scripts\sign-file.ps1") -FilePath $ExePath
+    if ($LASTEXITCODE -ne 0) { throw "Podpisywanie exe nie powiodlo sie (kod $LASTEXITCODE)" }
+}
 
 # 1. Verify PE Subsystem == Windows GUI (2) — no stray console window
 $Bytes = [System.IO.File]::ReadAllBytes($ExePath)
@@ -213,6 +221,10 @@ if (-not $SkipInstaller) {
     if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
 
     $SetupExe = Join-Path $DistDir "$($Meta.installer_base_name).exe"
+    if (-not $SkipSign) {
+        & (Join-Path $Root "scripts\sign-file.ps1") -FilePath $SetupExe
+        if ($LASTEXITCODE -ne 0) { throw "Podpisywanie instalatora nie powiodlo sie (kod $LASTEXITCODE)" }
+    }
     $SetupHash = (Get-FileHash -Path $SetupExe -Algorithm SHA256).Hash.ToLowerInvariant()
     $BinHash = (Get-FileHash -Path (Join-Path $DistDir $Meta.exe_name) -Algorithm SHA256).Hash.ToLowerInvariant()
     $SetupSize = (Get-Item $SetupExe).Length
@@ -230,7 +242,7 @@ if (-not $SkipInstaller) {
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: powtarzalne buildy (Cargo.lock + --locked), Dependabot, doradczy clippy i cargo audit, CHANGELOG. Wczesniej (2.9.0): Ollama pull, test klucza Groq, eksport/import slownika i profili, kopiuj diagnostyke."
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: opcjonalne podpisywanie kodu (Azure Trusted Signing lub PFX), powtarzalne buildy, Dependabot, clippy i audit. Wczesniej (2.10.0): Cargo.lock + --locked. (2.9.0): Ollama pull, test klucza Groq, eksport i import slownika."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 
