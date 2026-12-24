@@ -1,10 +1,10 @@
 {
   "name": "VoiceTyper",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "build": 0,
   "download_url": "https://github.com/rejson59/voice-typer/releases/latest/download/VoiceTyper-Setup.exe",
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
-  "published_at": "2026-12-14T23:00:00Z",
-  "notes": "VoiceTyper 2.10.0: powtarzalne buildy (Cargo.lock w repo i --locked), Dependabot dla crate'ow i GitHub Actions, doradczy clippy i cargo audit w CI oraz CHANGELOG. Bez zmian w zachowaniu aplikacji. Wczesniej (2.9.0): Ollama pull, test klucza Groq, eksport/import slownika i profili, kopiuj diagnostyke."
+  "published_at": "2026-12-15T00:30:00Z",
+  "notes": "VoiceTyper 2.11.0: gotowy pipeline podpisywania kodu (Azure Trusted Signing lub certyfikat PFX), podpis exe przed pakowaniem do instalatora, weryfikacja signtool i dokumentacja SIGNING.md. Bez ustawionych sekretow build dziala jak dotad (pliki niepodpisane). Wczesniej (2.10.0): Cargo.lock, Dependabot, clippy."
 }

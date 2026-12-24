@@ -565,6 +565,14 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
+              <strong>v2.11.0 · Podpis</strong>
+              <span>Bez „Nieznanego wydawcy”</span>
+            </div>
+            <h3>Gotowość na podpis cyfrowy</h3>
+            <p>Pipeline Authenticode jest w repo i czeka na certyfikat: <code>scripts/sign-file.ps1</code> obsługuje <strong>Azure Trusted Signing</strong> (klucz zostaje w HSM, certyfikat odnawiany automatycznie — dokładnie to, czego oczekuje SmartScreen) oraz klasyczny <strong>certyfikat PFX</strong> z sekretów. Exe podpisujemy <em>przed</em> pakowaniem do instalatora, każdy podpis ma timestamp, a <code>signtool verify /pa</code> przerywa build przy złym podpisie. Konfiguracja krok po kroku jest w <code>SIGNING.md</code>; bez sekretów wszystko działa jak dotąd.</p>
+          </article>
+          <article class="changelog-card">
+            <div class="changelog-card-head">
               <strong>v2.10.0 · Jakość</strong>
               <span>Powtarzalne buildy</span>
             </div>
