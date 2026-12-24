@@ -242,7 +242,7 @@ if (-not $SkipInstaller) {
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: opcjonalne podpisywanie kodu (Azure Trusted Signing lub PFX), powtarzalne buildy, Dependabot, clippy i audit. Wczesniej (2.10.0): Cargo.lock + --locked. (2.9.0): Ollama pull, test klucza Groq, eksport i import slownika."
+        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: terminy per aplikacja w promptcie modelu, samouczacy sie slownik z korekt w dokumencie, tygodniowy raport zaoszczedzonego czasu, podpisywanie kodu, powtarzalne buildy z Cargo.lock. Wczesniej (2.11.0): podpisywanie kodu. (2.10.0): Cargo.lock + --locked."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 

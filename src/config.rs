@@ -106,6 +106,46 @@ impl Default for AiProvider {
     }
 }
 
+/// Per-ISO-week totals (dictations + words) for the "this week" summary on the dashboard.
+///
+/// Resets lazily when the local ISO week rolls over — no background task needed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WeeklyStats {
+    /// ISO week id such as `2026-W50` (local timezone).
+    pub week_id: String,
+    pub dictations: u64,
+    pub words: u64,
+}
+
+impl WeeklyStats {
+    /// Local ISO week id, e.g. `2026-W50`.
+    fn current_id() -> String {
+        let now = chrono::Local::now();
+        let iso = now.iso_week();
+        format!("{}-W{:02}", iso.year(), iso.week())
+    }
+
+    /// Reset the counters when the current ISO week differs from the stored one.
+    pub fn ensure_fresh(&mut self) {
+        let id = Self::current_id();
+        if self.week_id != id {
+            self.week_id = id;
+            self.dictations = 0;
+            self.words = 0;
+        }
+    }
+
+    /// Conservative time-saved estimate for this week (~130 WPM dictation vs ~40 WPM typing).
+    pub fn estimated_saved_minutes(&self) -> f64 {
+        let w = self.words as f64;
+        (w / 40.0 - w / 130.0).max(0.0)
+    }
+
+    pub fn format_saved_time(&self) -> String {
+        format_minutes_saved(self.estimated_saved_minutes())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindowGeometry {
     pub x: f32,
@@ -121,6 +161,18 @@ pub struct HistoryItem {
     pub timestamp: i64,
     #[serde(default)]
     pub engine: String,
+}
+
+/// Shared minutes-saved formatting ("3 s", "1.5 min", "1 h 12 min").
+fn format_minutes_saved(mins: f64) -> String {
+    if mins < 1.0 {
+        format!("{} s", (mins * 60.0).round() as u64)
+    } else if mins < 60.0 {
+        format!("{:.1} min", mins)
+    } else {
+        let total_m = mins.round() as u64;
+        format!("{} h {} min", total_m / 60, total_m % 60)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -144,6 +196,9 @@ pub struct UsageStats {
     pub benchmark_rtf: Option<f32>,
     #[serde(default)]
     pub benchmark_at: Option<i64>,
+    /// Per-ISO-week rollup used by the "this week" summary on the dashboard.
+    #[serde(default)]
+    pub weekly: WeeklyStats,
 }
 
 impl UsageStats {
@@ -191,15 +246,7 @@ impl UsageStats {
     }
 
     pub fn format_saved_time(&self) -> String {
-        let mins = self.estimated_saved_minutes();
-        if mins < 1.0 {
-            format!("{} s", (mins * 60.0).round() as u64)
-        } else if mins < 60.0 {
-            format!("{:.1} min", mins)
-        } else {
-            let total_m = mins.round() as u64;
-            format!("{} h {} min", total_m / 60, total_m % 60)
-        }
+        format_minutes_saved(self.estimated_saved_minutes())
     }
 }
 
@@ -222,6 +269,10 @@ pub struct AppProfile {
     /// Extra instruction for the AI correction, e.g. „pisz zwięźle, bez emoji”.
     #[serde(default)]
     pub instruction: String,
+    /// Comma-separated terms injected into the speech prompt (highest-priority hints) —
+    /// e.g. `Slack, Teams, Discord` for a chat profile. Persisted with the profile.
+    #[serde(default)]
+    pub terms: String,
 }
 
 /// Case-insensitive glob match with `*` wildcards (no `?`, no character classes).
@@ -290,6 +341,27 @@ impl Default for SettingsBundle {
     }
 }
 
+/// Splits a free-form term list ("Kubernetes, Grzegorz, Slack") into clean, deduplicated,
+/// bounded terms ready to feed the recogniser. Never returns more than 12 terms; any single
+/// term longer than 40 characters is dropped.
+pub fn parse_term_list(raw: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim().to_string();
+        if trimmed.is_empty() || trimmed.chars().count() > 40 {
+            continue;
+        }
+        if seen.insert(trimmed.to_lowercase()) {
+            out.push(trimmed);
+            if out.len() >= 12 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// Ready-made profiles so nobody has to type `slack.exe, *teams*` by hand.
 pub fn profile_templates() -> Vec<AppProfile> {
     vec![
@@ -300,6 +372,7 @@ pub fn profile_templates() -> Vec<AppProfile> {
             format_mode: Some(FormatMode::Plain),
             ai_polish: Some(true),
             instruction: "Pisz krótko i konkretnie, bez emoji i bez list punktowanych.".to_string(),
+            terms: "Slack, Teams, Discord".to_string(),
         },
         AppProfile {
             name: "Poczta (Outlook / Gmail)".to_string(),
@@ -308,6 +381,7 @@ pub fn profile_templates() -> Vec<AppProfile> {
             format_mode: Some(FormatMode::Plain),
             ai_polish: Some(true),
             instruction: "Stosuj pełne, uprzejme zdania i poprawną interpunkcję.".to_string(),
+            terms: String::new(),
         },
         AppProfile {
             name: "Edytor kodu (VS Code / Terminal)".to_string(),
@@ -317,6 +391,7 @@ pub fn profile_templates() -> Vec<AppProfile> {
             ai_polish: Some(false),
             instruction: "Zachowaj dokładne nazwy techniczne, nie zmieniaj wielkości liter w kodzie."
                 .to_string(),
+            terms: "commit, rebase, null, None".to_string(),
         },
     ]
 }
@@ -415,6 +490,11 @@ pub struct AppConfig {
     #[serde(skip)]
     pub ai_extra_instruction: String,
 
+    /// Speech-prompt terms derived from the matching profile — never persisted, filled in
+    /// by [`AppConfig::with_profile_applied`] before the recogniser reads the config.
+    #[serde(skip)]
+    pub profile_terms: Vec<String>,
+
     /// Personal dictionary learned from the user's own typing: fed to the recogniser as context
     /// words and excluded from autocorrection.
     pub learned_words: Vec<String>,
@@ -496,6 +576,7 @@ impl Default for AppConfig {
             ai_custom_model: "qwen2.5:7b".to_string(),
             live_partial_preview: true,
             prefer_gpu: true,
+            profile_terms: Vec::new(),
             app_profiles: Vec::new(),
             learned_words: Vec::new(),
             ai_extra_instruction: String::new(),
@@ -660,6 +741,7 @@ impl AppConfig {
                 .chars()
                 .take(240)
                 .collect::<String>();
+            profile.terms = parse_term_list(&profile.terms).join(", ");
         }
 
         // Personal dictionary: trimmed, deduplicated (case-insensitive), capped and never empty.
@@ -731,11 +813,16 @@ impl AppConfig {
         }
     }
 
-    /// Context words handed to the recogniser (Whisper initial prompt / cloud hints): the user's
-    /// replacements plus everything learned into the personal dictionary.
+    /// Context words handed to the recogniser (Whisper initial prompt / cloud hints): the
+    /// profile terms (most specific, highest priority), then the user's replacements, then
+    /// everything learned into the personal dictionary.
     pub fn stt_context_terms(&self) -> Vec<String> {
-        let mut terms: Vec<String> = self.replacements.values().cloned().collect();
+        let mut terms: Vec<String> = self.profile_terms.clone();
+        terms.extend(self.replacements.values().cloned());
         terms.extend(self.learned_words.iter().cloned());
+        // One place, one spelling: dedupe case-insensitively, keeping the profile-first order.
+        let mut seen = std::collections::HashSet::new();
+        terms.retain(|t| seen.insert(t.to_lowercase()));
         terms
     }
 
@@ -753,6 +840,7 @@ impl AppConfig {
     pub fn with_profile_applied(&self, process: &str) -> AppConfig {
         let mut cfg = self.clone();
         cfg.ai_extra_instruction.clear();
+        cfg.profile_terms.clear();
         if let Some(profile) = self.profile_for(process) {
             if let Some(mode) = profile.format_mode {
                 cfg.format_mode = mode;
@@ -761,6 +849,7 @@ impl AppConfig {
                 cfg.ai_polish = polish;
             }
             cfg.ai_extra_instruction = profile.instruction.trim().to_string();
+            cfg.profile_terms = parse_term_list(&profile.terms);
         }
         cfg
     }
@@ -794,6 +883,13 @@ impl AppConfig {
         if let Some(ms) = latency_ms {
             self.stats.last_latency_ms = Some(ms);
         }
+        self.stats.weekly.ensure_fresh();
+        self.stats.weekly.dictations = self.stats.weekly.dictations.saturating_add(1);
+        self.stats.weekly.words = self
+            .stats
+            .weekly
+            .words
+            .saturating_add(trimmed.split_whitespace().count() as u64);
         if self.history_enabled {
             self.history.insert(
                 0,
@@ -1118,6 +1214,7 @@ mod tests {
                 format_mode: Some(FormatMode::Bullets),
                 ai_polish: Some(true),
                 instruction: "Pisz krótko, bez emoji.".to_string(),
+                terms: String::new(),
             },
             AppProfile {
                 name: "Wyłączony".to_string(),
@@ -1126,6 +1223,7 @@ mod tests {
                 format_mode: Some(FormatMode::Code),
                 ai_polish: None,
                 instruction: String::new(),
+                terms: String::new(),
             },
         ];
 
@@ -1212,6 +1310,88 @@ mod tests {
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
         let _ = fs::remove_dir_all(path2.parent().unwrap());
+    }
+
+    #[test]
+    fn profile_terms_are_injected_into_the_speech_prompt() {
+        let mut cfg = AppConfig::default();
+        cfg.replacements.insert("rast".to_string(), "Rust".to_string());
+        cfg.learned_words = vec!["Kubernetes".to_string()];
+        cfg.app_profiles = vec![AppProfile {
+            name: "Czat".to_string(),
+            processes: "slack.exe".to_string(),
+            enabled: true,
+            format_mode: None,
+            ai_polish: None,
+            instruction: String::new(),
+            terms: "Slack, Teams, Discord".to_string(),
+        }];
+
+        let applied = cfg.with_profile_applied("slack.exe");
+        let terms = applied.stt_context_terms();
+        // Profile terms come FIRST — they are the most specific hint for this window.
+        assert_eq!(terms[0..3], ["Slack", "Teams", "Discord"]);
+        assert!(terms.iter().any(|t| t == "Rust"));
+        assert!(terms.iter().any(|t| t == "Kubernetes"));
+
+        // Profile terms never leak into windows that do not match the profile.
+        let notepad = cfg.with_profile_applied("notepad.exe");
+        assert!(notepad.profile_terms.is_empty());
+        assert!(notepad
+            .stt_context_terms()
+            .iter()
+            .all(|t| !matches!(t.as_str(), "Slack" | "Teams" | "Discord")));
+    }
+
+    #[test]
+    fn profile_terms_are_capped_and_sanitized() {
+        // Dedupe is case-insensitive and the first occurrence's spelling wins.
+        let raw = "Slack, Teams, Discord, slack, SILENCE, Gambol";
+        let terms = parse_term_list(raw);
+        assert_eq!(terms, vec!["Slack", "Teams", "Discord", "SILENCE", "Gambol"]);
+
+        // Terms over 40 characters are dropped.
+        let long_term = "a".repeat(41);
+        let raw = format!("Slack, {long_term}, Gambol");
+        assert_eq!(parse_term_list(&raw), vec!["Slack", "Gambol"]);
+
+        // Only 12 terms survive the cap.
+        let mut ids = Vec::new();
+        for i in 0..15 {
+            ids.push(format!("word{i}"));
+        }
+        let raw = ids.join(", ");
+        assert_eq!(parse_term_list(&raw).len(), 12);
+
+        // sanitize() normalizes profile.terms to a compact "a, b, c" form.
+        let mut cfg = AppConfig::default();
+        cfg.app_profiles = vec![AppProfile {
+            name: "X".to_string(),
+            processes: "x.exe".to_string(),
+            enabled: true,
+            format_mode: None,
+            ai_polish: None,
+            instruction: String::new(),
+            terms: "a,  a  , b, c, d, e, f, g, h, i, j, k, l, m".to_string(),
+        }];
+        cfg.sanitize();
+        assert_eq!(
+            cfg.app_profiles[0].terms,
+            "a, b, c, d, e, f, g, h, i, j, k, l"
+        );
+    }
+
+    #[test]
+    fn weekly_stats_roll_over_and_estimate_saved_time() {
+        let mut cfg = AppConfig::default();
+        cfg.record_dictation("jedno dwa trzy cztery pięć sześć", "local_whisper", None);
+        assert_eq!(cfg.stats.weekly.dictations, 1);
+        assert_eq!(cfg.stats.weekly.words, 6);
+        let weekly_min = cfg.stats.weekly.estimated_saved_minutes();
+        assert!(weekly_min > 0.0);
+        // The week id reflects the current ISO week.
+        assert!(!cfg.stats.weekly.week_id.is_empty());
+        assert!(cfg.stats.weekly.week_id.contains('-'));
     }
 
     #[test]

@@ -645,6 +645,7 @@ impl AppController {
                 return;
             }
             clipboard::type_text_unicode(&text);
+            crate::autocorrect::note_injection(&text);
             self.last_sentence_len = text.chars().count();
             self.last_typed_text = text;
             self.hud_confirm_until = Some((
@@ -1467,6 +1468,7 @@ impl AppController {
         let new_text = format!("{}{}", self.last_insert_prefix, polished);
         clipboard::send_backspaces(self.last_sentence_len);
         clipboard::type_text_unicode(&new_text);
+        crate::autocorrect::note_injection(&new_text);
         self.last_sentence_len = new_text.chars().count();
         self.last_typed_text = new_text;
         self.last_dictated_text = polished.to_string();
@@ -1706,6 +1708,7 @@ impl AppController {
                         };
                         let to_type = format!("{prefix}{text}");
                         clipboard::type_text_unicode(&to_type);
+                        crate::autocorrect::note_injection(&to_type);
                         self.last_sentence_len = to_type.chars().count();
                         self.last_typed_text = to_type.clone();
                         self.undo_taken_back = None;
@@ -1749,6 +1752,7 @@ impl AppController {
                     );
                     if !rewritten.is_empty() {
                         clipboard::type_text_unicode(&rewritten);
+                        crate::autocorrect::note_injection(&rewritten);
                         self.last_typed_text = rewritten.clone();
                         self.undo_taken_back = None;
                         self.last_dictated_text = rewritten.clone();
@@ -2387,6 +2391,7 @@ fn insert_live_phrase(
         let prefix = live_join_prefix(inserted, &text);
         let to_type = format!("{prefix}{text}");
         clipboard::type_text_unicode(&to_type);
+        crate::autocorrect::note_injection(&to_type);
         typed = to_type.chars().count();
         inserted.push_str(&to_type);
     }

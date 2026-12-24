@@ -2,7 +2,7 @@ use crate::ai_polish::{
     test_groq_key, validate_ai_base_url, DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_COMPAT_URL,
     GROQ_POLISH_MODELS,
 };
-use crate::config::{profile_templates, AiProvider, AppProfile, FormatMode};
+use crate::config::{parse_term_list, profile_templates, AiProvider, AppProfile, FormatMode};
 use crate::controller::{AppController, BannerKind};
 use crate::stt::{self, LOCAL_MODELS};
 use crate::theme::Palette;
@@ -875,6 +875,27 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                     if resp.changed() {
                         changed = true;
                     }
+                    ui.add_space(6.0);
+                    let terms_resp = ui.add(
+                        TextEdit::singleline(&mut profile.terms)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Terminy tej aplikacji, po przecinku …"),
+                    );
+                    if terms_resp.changed() {
+                        changed = true;
+                    }
+                    {
+                        let terms_count = parse_term_list(&profile.terms).len();
+                        if terms_count > 0 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{terms_count} terminów wejdzie do promptu (największy priorytet)"
+                                ))
+                                .size(10.6)
+                                .color(p.text_muted),
+                            );
+                        }
+                    }
                 });
             ui.add_space(6.0);
         }
@@ -894,6 +915,7 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                     format_mode: None,
                     ai_polish: None,
                     instruction: String::new(),
+                    terms: String::new(),
                 });
                 changed = true;
             }
@@ -910,15 +932,38 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
             let last_app = ctrl.pending_app_process.clone();
             if !last_app.is_empty() {
                 if secondary_button(ui, p, &format!("Dodaj dla „{last_app}”")).clicked() {
-                    ctrl.store.data.app_profiles.push(AppProfile {
-                        name: last_app.trim_end_matches(".exe").to_string(),
-                        processes: last_app.clone(),
-                        enabled: true,
-                        format_mode: None,
-                        ai_polish: None,
-                        instruction: String::new(),
-                    });
-                    changed = true;
+                    let app_name = last_app.trim().to_lowercase();
+                    let already_exists = ctrl
+                        .store
+                        .data
+                        .app_profiles
+                        .iter()
+                        .any(|p| p.matches_process(&app_name));
+                    if already_exists {
+                        ctrl.set_banner(
+                            format!(
+                                "Profil dla „{last_app}” już istnieje — wpisz terminy i edytuj go w edytorze powyżej."
+                            ),
+                            BannerKind::Info,
+                        );
+                    } else {
+                        ctrl.store.data.app_profiles.push(AppProfile {
+                            name: app_name.trim_end_matches(".exe").to_string(),
+                            processes: app_name,
+                            enabled: true,
+                            format_mode: None,
+                            ai_polish: None,
+                            instruction: String::new(),
+                            terms: String::new(),
+                        });
+                        changed = true;
+                        ctrl.set_banner(
+                            format!(
+                                "Dodano profil dla „{last_app}” — uzupełnij terminy w edytorze."
+                            ),
+                            BannerKind::Success,
+                        );
+                    }
                 }
             }
         });

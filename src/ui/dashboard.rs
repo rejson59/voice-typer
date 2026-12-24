@@ -447,12 +447,15 @@ pub fn show(
         card_frame(p).show(&mut cols[1], |ui| {
             ui.set_width(ui.available_width());
             card_title(ui, p, "Statystyki lokalne");
+            // Roll the weekly counters over if the ISO week rolled while the app was idle.
+            ctrl.store.data.stats.weekly.ensure_fresh();
             let s = &ctrl.store.data.stats;
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 stat_chip(ui, p, "Dyktowania", &s.total_dictations.to_string());
                 stat_chip(ui, p, "Słowa", &s.total_words.to_string());
                 stat_chip(ui, p, "Zaoszczędzono", &s.format_saved_time());
+                stat_chip(ui, p, "Ten tydzień", &s.weekly.format_saved_time());
                 stat_chip(
                     ui,
                     p,
@@ -463,6 +466,16 @@ pub fn show(
                 );
             });
             ui.add_space(12.0);
+            ui.label(
+                RichText::new(format!(
+                    "Ten tydzień: {d} dyktowań · {w} słów · zaoszczędzono ~{t}",
+                    d = s.weekly.dictations,
+                    w = s.weekly.words,
+                    t = s.weekly.format_saved_time(),
+                ))
+                .size(12.0)
+                .color(p.text_secondary),
+            );
             ui.label(
                 RichText::new(format!(
                     "Skrót dyktowania: {}  •  Edycja AI zaznaczenia: {}",
