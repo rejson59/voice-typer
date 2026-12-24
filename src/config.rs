@@ -119,10 +119,11 @@ pub struct WeeklyStats {
 
 impl WeeklyStats {
     /// Local ISO week id, e.g. `2026-W50`.
+    ///
+    /// Uses the `%o-W%V` formats, which always produce the ISO-8601 week stamp on any
+    /// supported chrono version.
     fn current_id() -> String {
-        let now = chrono::Local::now();
-        let iso = now.iso_week();
-        format!("{}-W{:02}", iso.year(), iso.week())
+        chrono::Local::now().format("%o-W%V").to_string()
     }
 
     /// Reset the counters when the current ISO week differs from the stored one.
