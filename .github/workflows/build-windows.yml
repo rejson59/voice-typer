@@ -269,6 +269,7 @@ jobs:
           Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
 
           ### Najważniejsze cechy
+          - **Terminy per aplikacja (2.12.0):** każdy profil może dodać własne terminy (repozytoria, nazwiska, kryptonimy) wstrzykiwane do promptu modelu przed słownikiem osobistym — podpowiedź działa tylko w pasującym oknie. Do tego nauka z korekt tekstu wstawianego przez aplikację oraz tygodniowy raport „zaoszczędzono” na dashboardzie.
           - **Podpisywanie kodu (2.11.0):** gotowy pipeline Authenticode (Azure Trusted Signing albo certyfikat PFX) — podpis exe przed pakowaniem, timestamp i `signtool verify` przerywający build przy złym podpisie. Bez sekretów build działa jak dotąd; instrukcja w `SIGNING.md`.
           - **Jakość wydania (2.10.0):** `Cargo.lock` w repozytorium + `--locked` (powtarzalne buildy), Dependabot dla crate'ów i akcji GitHub, doradczy `cargo clippy` i `cargo audit` w CI, publiczny `CHANGELOG.md`. Bez zmian w zachowaniu aplikacji.
           - **Wygody codzienne (2.9.0):** pobieranie modeli Ollamy jednym kliknięciem (`ollama pull` w tle), **test klucza Groq** przy polu klucza, przenośny eksport/import słownika i profili (JSON bez kluczy, import scala bez usuwania) oraz **Kopiuj diagnostykę** (wersja, silnik, RTF, ostatnie wpisy logu do schowka).

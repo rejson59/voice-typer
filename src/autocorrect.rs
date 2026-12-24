@@ -16,6 +16,7 @@
 use crate::config::AutocorrectMode;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Frequency-ordered Polish words (30 000 most common forms).
 const PL_DICT: &str = include_str!("../assets/dict/pl.txt");
@@ -546,6 +547,84 @@ struct Learning {
 
 const LEARN_MAX_ENTRIES: usize = 512;
 
+/// How long the most recent injection is "warm" for learning corrections made in documents.
+const INJECTION_WINDOW_SECS: u64 = 30;
+/// Corrections of our own inserted text are tiny: allow edits of at most this many characters
+/// (insert / delete / replace) to classify a typed word as a correction of our text.
+const CORRECTION_EDIT_DISTANCE: usize = 2;
+
+/// Words of the most recent injection (dictation / AI polish / AI edit), stored for the
+/// learning-from-corrections fast path. Rebuilt every injection, so it never grows.
+static RECENT_INJECTION: OnceLock<Mutex<Option<(Instant, HashSet<String>)>>> = OnceLock::new();
+
+/// Splits inserted text into lowercased word parts for the correction fast path.
+fn parse_injected_words(text: &str) -> HashSet<String> {
+    text.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphabetic()).to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Called by the controller every time the app inserts text into a document (dictation,
+/// AI polish in the background, AI edit, undo of a dictation).
+pub fn note_injection(text: &str) {
+    let words = parse_injected_words(text);
+    if words.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = RECENT_INJECTION
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    {
+        *guard = Some((Instant::now(), words));
+    }
+}
+
+/// Bounded Levenshtein distance: returns true when `a` and `b` can be made equal with at most
+/// `CORRECTION_EDIT_DISTANCE` insert/delete/replace operations. Both words are short
+/// (at most two dozen characters), so a full DP is fine.
+fn edit_distance_at_most_two(a: &str, b: &str) -> bool {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (la, lb) = (a.len(), b.len());
+    if la.abs_diff(lb) > CORRECTION_EDIT_DISTANCE {
+        return false;
+    }
+    let mut prev: Vec<usize> = (0..=lb).collect();
+    for i in 1..=la {
+        let mut curr = vec![0usize; lb + 1];
+        curr[0] = i;
+        for j in 1..=lb {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            curr[j] = (curr[j - 1] + 1).min(prev[j] + 1).min(prev[j - 1] + cost);
+        }
+        prev = curr;
+    }
+    prev[lb] <= CORRECTION_EDIT_DISTANCE
+}
+
+/// Is the typed word a correction of our own inserted text? A correction must be:
+/// - typed within [`INJECTION_WINDOW_SECS`] after the last injection,
+/// - NOT part of the inserted text (otherwise it is just the user re-reading/typing our words),
+/// - a near-match (at most 2 edits) of some inserted word — that is how the user fixes our text
+///   without re-typing the whole sentence.
+fn is_correction_of_injection(key: &str) -> bool {
+    let guard = match RECENT_INJECTION.get_or_init(|| Mutex::new(None)).lock() {
+        Ok(g) => g,
+        Err(_) => return false,
+    };
+    let Some((at, words)) = guard.as_ref() else {
+        return false;
+    };
+    if at.elapsed() > Duration::from_secs(INJECTION_WINDOW_SECS) {
+        return false;
+    }
+    if words.contains(&key.to_lowercase()) {
+        return false;
+    }
+    words.iter().any(|w| edit_distance_at_most_two(&key.to_lowercase(), w))
+}
+
 static LEARNING: OnceLock<Mutex<Learning>> = OnceLock::new();
 
 fn learning() -> &'static Mutex<Learning> {
@@ -588,6 +667,7 @@ pub fn observe_typed_word(raw: &str) {
         return;
     }
     let key = word.to_lowercase();
+    let correction = is_correction_of_injection(&key);
     let Ok(mut guard) = learning().lock() else {
         return;
     };
@@ -599,6 +679,11 @@ pub fn observe_typed_word(raw: &str) {
     }
     let entry = guard.counts.entry(key).or_insert_with(|| (0, word.to_string()));
     entry.0 = entry.0.saturating_add(1);
+    if correction && entry.0 < 3 {
+        // A correction made in a document over our own text is a deliberate signal — offer it
+        // right away instead of waiting for three independent sightings.
+        entry.0 = 3;
+    }
 }
 
 /// Words the user accepted — they are never offered again.
@@ -1151,6 +1236,46 @@ mod tests {
             .iter()
             .all(|c| !c.word.eq_ignore_ascii_case("kubernetes")));
         update_personal_words(&[]);
+    }
+
+    #[test]
+    fn corrections_of_our_own_injection_are_offered_immediately() {
+        // Injected text and a one-character correction typed right after it:
+        // the word is unknown to the dictionaries, differs from the injection by one edit
+        // and must jump straight to the offer threshold (3) instead of waiting for 3× sightings.
+        note_injection("krakow jest wielka sado");
+        observe_typed_word("krakows");
+        let found = learned_candidates(3, 50)
+            .into_iter()
+            .find(|c| c.word == "krakows");
+        assert!(found.is_some(), "correction of our own injection must be offered right away");
+
+        // A word that IS part of the injection is not a correction — it keeps the normal
+        // 3-occurrence path and must not appear after a single sighting. Uses a fresh word
+        // so no other test can have bumped its count first.
+        note_injection("vectorium xxx");
+        observe_typed_word("vectorium");
+        assert!(learned_candidates(3, 50).iter().all(|c| c.word != "vectorium"));
+
+        // A word that is neither in the injection nor near-edit of anything inside it must
+        // stay on the normal path too.
+        note_injection("vectorium xxx");
+        observe_typed_word("zenoxle");
+        assert!(learned_candidates(3, 50).iter().all(|c| c.word != "zenoxle"));
+    }
+
+    #[test]
+    fn edit_distance_is_bounded_and_exact() {
+        assert!(edit_distance_at_most_two("krakows", "krakow"));
+        assert!(edit_distance_at_most_two("krakow", "krakows"));
+        assert!(edit_distance_at_most_two("kubernetes", "kubernetes"));
+        assert!(edit_distance_at_most_two("abc", "ab"));
+        // Length difference over the bound cannot match.
+        assert!(!edit_distance_at_most_two("abc", "abcdef"));
+        // 3+ edits cannot match.
+        assert!(!edit_distance_at_most_two("abcxyz", "xyzabc"));
+        assert!(!edit_distance_at_most_two("krakowski", "krakow"));
+        assert!(edit_distance_at_most_two("krakowski", "krakowska"));
     }
 
     #[test]

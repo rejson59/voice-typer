@@ -4,6 +4,28 @@ Wszystkie istotne zmiany w projekcie. Format luźno oparty o [Keep a Changelog](
 wersjonowanie według [SemVer](https://semver.org/lang/pl/). Każde wydanie ma numer builda
 (`vX.Y.Z-build.N`) — updater oferuje nowszy build także w obrębie tej samej wersji semantycznej.
 
+## [2.12.0] — kontekst per aplikacja i nauka z korekt
+
+### Dodane
+- `AppProfile.terms`: lista terminów (max 12, po 40 znaków) wstrzykiwana do promptu modelu
+  **przed** słownikiem osobistym, wyłącznie gdy okno pasuje do profilu. `profile_terms` (stan
+  przejściowy) trafia do `stt_context_terms()` jako pierwsza kategoria — podpowiedź działa tylko
+  w pasującym oknie. `parse_term_list()` normalizuje tekst (trim, dedupe bez wielkości liter, limity).
+- Pole **Terminy** w edytorze profilu z licznikiem, ile terminów realnie wejdzie do promptu.
+- Szablony profili mają przykładowe terminy (Slack/Teams → `Slack, Teams, Discord`; edytor →
+  `commit, rebase, null, None`).
+- Nauka z korekt w dokumentach: słowo, które zostaje wpisane jako korekta wstawionego przez aplikację
+  tekstu (w ciągu 30 s od wstawienia, bez powinowactwa do słownika), trafia do zatwierdzenia od razu
+  zamiast czekać na trzy niezależne wystąpienia. Wynik brzmi: poprawka wstawionego przez aplikację
+  tekstu jest zapamiętywana natychmiast.
+- Tygodniowy raport „Zaoszczędzono" na dashboardzie: chip „Ten tydzień" + rozpiska (dyktowania,
+  słowa, oszczędność czasu) liczone na bieżący tydzień ISO, z lazy reset po tygodniu przeminiętym.
+
+### Poprawione
+- „Dodaj dla <aplikacja>” tworzył duplikaty przy każdym kliknięciu. Teraz sprawdza istniejące
+  profile (po dopasowaniu po nazwie procesu), wyświetla banner `Info` gdy profil istnieje, a przy
+  dodaniu informuje, żeby uzupełnić terminy w edytorze.
+
 ## [2.11.0] — podpisywanie kodu
 
 ### Dodane

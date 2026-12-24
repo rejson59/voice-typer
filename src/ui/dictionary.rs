@@ -219,7 +219,7 @@ fn show_snippets(ui: &mut Ui, ctrl: &mut AppController, p: Palette, st: &mut Dic
         card_title(ui, p, "Samouczący się słownik osobisty");
         ui.label(
             RichText::new(
-                "VoiceTyper zapamiętuje słowa, które piszesz z klawiatury, a których nie zna żaden słownik (nazwy firm, bibliotek, nazwiska). Po trzech wystąpieniach proponuje je tutaj: zatwierdzone trafiają do podpowiedzi dla rozpoznawania mowy (Whisper lepiej usłyszy „Kubernetes” niż „kubernet”) i są wykluczone z autokorekty.",
+                "VoiceTyper zapamiętuje słowa, które piszesz z klawiatury, a których nie zna żaden słownik (nazwy firm, bibliotek, nazwiska). Po trzech wystąpieniach proponuje je tutaj — a gdy naprawiasz tekst wstawiony przez aplikację (np. przycinasz słowo w dokumencie), takie słowo przychodzi do zatwierdzenia od razu, przy pierwszym wystąpieniu. Zatwierdzone trafiają do podpowiedzi dla rozpoznawania mowy (Whisper lepiej usłyszy „Kubernetes” niż „kubernet”) i są wykluczone z autokorekty.",
             )
             .size(12.0)
             .color(p.text_muted),
