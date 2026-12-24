@@ -1330,7 +1330,9 @@ mod tests {
         let applied = cfg.with_profile_applied("slack.exe");
         let terms = applied.stt_context_terms();
         // Profile terms come FIRST — they are the most specific hint for this window.
-        assert_eq!(terms[0..3], ["Slack", "Teams", "Discord"]);
+        assert_eq!(terms.first().map(String::as_str), Some("Slack"));
+        assert_eq!(terms.get(1).map(String::as_str), Some("Teams"));
+        assert_eq!(terms.get(2).map(String::as_str), Some("Discord"));
         assert!(terms.iter().any(|t| t == "Rust"));
         assert!(terms.iter().any(|t| t == "Kubernetes"));
 
@@ -1348,12 +1350,15 @@ mod tests {
         // Dedupe is case-insensitive and the first occurrence's spelling wins.
         let raw = "Slack, Teams, Discord, slack, SILENCE, Gambol";
         let terms = parse_term_list(raw);
-        assert_eq!(terms, vec!["Slack", "Teams", "Discord", "SILENCE", "Gambol"]);
+        assert_eq!(
+            terms.join(", "),
+            "Slack, Teams, Discord, SILENCE, Gambol"
+        );
 
         // Terms over 40 characters are dropped.
         let long_term = "a".repeat(41);
         let raw = format!("Slack, {long_term}, Gambol");
-        assert_eq!(parse_term_list(&raw), vec!["Slack", "Gambol"]);
+        assert_eq!(parse_term_list(&raw).join(", "), "Slack, Gambol");
 
         // Only 12 terms survive the cap.
         let mut ids = Vec::new();
