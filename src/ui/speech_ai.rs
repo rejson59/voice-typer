@@ -17,7 +17,7 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
         ui,
         p,
         "Mowa i AI",
-        "Wybierz lokalny silnik Whisper offline lub chmurę oraz skonfiguruj korektę AI (Groq / lokalna Ollama / OpenAI-compatible).",
+        "Chmura Groq jako pierwszy wybór (jak klawiatura GoBart) albo lokalne silniki offline (Whisper / faster-whisper-server). Nadaj im tryb korekcji AI (Groq / lokalna Ollama / OpenAI-compatible).",
     );
 
     let mut changed = false;
@@ -31,28 +31,31 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
             ui,
             p,
             "Aktywny silnik",
-            "Lokalny Whisper działa w 100% offline na CPU. Preset faster-whisper-server używa GPU przez serwer uruchomiony na Twoim komputerze.",
+            "Chmura Groq (whisper-large-v3-turbo) jest szybka i dobra — plus ok. 1 s odpowiedzi i zero dużych plików na dysku. Offline 100% zawsze możesz mieć lokalny Whisper lub własny serwer STT.",
             |ui| {
-                let current_label = match ctrl.store.data.stt_engine.as_str() {
-                    "groq_cloud" => "Groq Whisper Cloud",
-                    "deepgram" => "Deepgram Nova-3 Cloud",
-                    "openai_stt" => "Serwer OpenAI-compatible STT",
-                    "faster_whisper" => "faster-whisper-server (lokalny)",
-                    _ => "Lokalny Whisper (offline)",
-                };
+                let current_label = stt::stt_engine_short_label(&ctrl.store.data.stt_engine);
                 egui::ComboBox::from_id_salt("stt_engine_combo")
                     .selected_text(current_label)
                     .width(240.0)
                     .show_ui(ui, |ui| {
-                        for (id, label) in [
-                            ("local_whisper", "Lokalny Whisper (offline)"),
-                            ("groq_cloud", "Groq Whisper Cloud"),
-                            ("deepgram", "Deepgram Nova-3 Cloud"),
-                            ("openai_stt", "Serwer OpenAI-compatible STT"),
-                            ("faster_whisper", "faster-whisper-server (lokalny)"),
+                        for (id, label, recommended) in [
+                            ("groq_cloud", "Groq Whisper Cloud", true),
+                            ("deepgram", "Deepgram Nova-3 Cloud", false),
+                            ("openai_stt", "Serwer OpenAI-compatible STT", false),
+                            ("faster_whisper", "faster-whisper-server (lokalny)", false),
+                            ("local_whisper", "Lokalny Whisper (offline)", false),
                         ] {
                             let sel = ctrl.store.data.stt_engine == id;
-                            if ui.selectable_label(sel, label).clicked() && !sel {
+                            let text = if recommended {
+                                format!("★ {label} (zalecany)")
+                            } else {
+                                label.to_string()
+                            };
+                            if ui
+                                .selectable_label(sel, RichText::new(text).size(12.6))
+                                .clicked()
+                                && !sel
+                            {
                                 ctrl.store.data.stt_engine = id.to_string();
                                 changed = true;
                             }
@@ -247,6 +250,61 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                 .size(12.0)
                 .color(p.text_muted),
         );
+        // Offline-as-spare: when a cloud engine is active, say so plainly and let the user
+        // one-click everything that is installed.
+        let cloud_active = ctrl.store.data.stt_engine != "local_whisper";
+        let (installed_count, installed_bytes) = stt::installed_models_usage();
+        if cloud_active && installed_count > 0 {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Chmura jest aktywna — offline nie służy już dyktowaniu. Zainstalowane lokalne modele zajmują {:.0} MB ({} plików).",
+                        installed_bytes as f64 / 1_048_576.0,
+                        installed_count
+                    ))
+                    .size(11.8)
+                    .color(p.warning),
+                );
+                let now = chrono::Utc::now().timestamp() as u64;
+                let armed = ctrl.model_purge_armed
+                    && ctrl.model_purge_armed_ts > 0
+                    && now.saturating_sub(ctrl.model_purge_armed_ts) < 60;
+                let purge_label = if armed {
+                    format!("Zatwierdź usunięcie ({:.0} MB)", installed_bytes as f64 / 1_048_576.0)
+                } else {
+                    "Usuń wszystkie lokalne modele".to_string()
+                };
+                if secondary_button(ui, p, &purge_label).clicked() {
+                    if armed {
+                        let (removed, removed_bytes) = stt::delete_all_local_models();
+                        ctrl.model_purge_armed = false;
+                        ctrl.model_purge_armed_ts = 0;
+                        if removed > 0 {
+                            ctrl.set_banner(
+                                format!(
+                                    "Usunięto {removed} lokalnych modeli ({:.1} MB). Dyktowanie działa wyłącznie w chmurze — lokalne modele wrócą po ponownym ich pobraniu.",
+                                    removed_bytes as f64 / 1_048_576.0
+                                ),
+                                BannerKind::Info,
+                            );
+                        } else {
+                            ctrl.set_banner("Nie znaleziono usuwalnych modeli.".to_string(), BannerKind::Info);
+                        }
+                    } else {
+                        ctrl.model_purge_armed = true;
+                        ctrl.model_purge_armed_ts = now;
+                        ctrl.set_banner(
+                            "Kliknij ponownie, aby usunąć wszystkie lokalne modele. Pliki zostaną usunięte bezzwrotnie.",
+                            BannerKind::Warning,
+                        );
+                    }
+                }
+            });
+            ui.add_space(6.0);
+        } else if !cloud_active && installed_count == 0 {
+            ui.label(RichText::new("Brak zainstalowanych modeli — pobierz jeden (przyciskiem „Pobierz” poniżej) lub przełącz się na chmurę do dyktowania natychmiast.").size(11.2).color(p.text_muted));
+        }
         ui.label(
             RichText::new(
                 "Jak wybrać: „Szybkość” (Base Q5) działa nawet 4× szybciej niż mowa, \
@@ -405,6 +463,9 @@ pub fn show(ui: &mut Ui, ctrl: &mut AppController, p: Palette) {
                                     .inner
                                     .clicked()
                                 {
+                                    // Taking a local model implies using it — offline intent.
+                                    ctrl.store.data.stt_engine = "local_whisper".to_string();
+                                    changed = true;
                                     ctrl.start_model_download(spec.id);
                                 }
                             }

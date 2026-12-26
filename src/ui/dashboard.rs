@@ -94,7 +94,7 @@ pub fn show(
                 )
             }
         } else {
-            format!("Aktywny silnik STT: {}", ctrl.store.data.stt_engine)
+            format!("Aktywny silnik STT: {}", stt::stt_engine_short_label(&ctrl.store.data.stt_engine))
         };
         ui.label(RichText::new(engine_desc).size(12.5).color(p.text_secondary));
 

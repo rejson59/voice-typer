@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VoiceTyper — Lokalne dyktowanie głosem dla Windows 10/11</title>
-  <meta name="description" content="Natywna aplikacja w Rust dla Windows 10/11 do lokalnego dyktowania głosem po polsku i angielsku. Offline Whisper GGML, lokalna Ollama AI, pływający HUD, zasobnik Windows i zero chmury.">
+  <meta name="description" content="Natywna aplikacja w Rust dla Windows 10/11 do dyktowania głosem po polsku i angielsku. Chmura Groq Whisper Cloud (whisper-large-v3-turbo) jako pierwszy wybór — jak dyktowanie w klawiaturach mobilnych, ~1 s odpowiedzi; offline Whisper GGML i lokalny serwer STT jako ścieżki boczne. Pływający HUD, zasobnik Windows.">
   <meta name="theme-color" content="#111316">
   <link rel="canonical" href="https://rejson59.github.io/voice-typer/">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -13,7 +13,7 @@
   <meta property="og:locale" content="pl_PL">
   <meta property="og:site_name" content="VoiceTyper">
   <meta property="og:title" content="VoiceTyper — Dyktuj po polsku tam, gdzie piszesz">
-  <meta property="og:description" content="Natywna aplikacja w Rust dla Windows 10/11 do lokalnego dyktowania offline (Whisper GGML + lokalna Ollama AI). Pływający HUD, zasobnik systemowy, zero chmury, licencja MIT.">
+  <meta property="og:description" content="Natywna aplikacja w Rust dla Windows 10/11 do dyktowania głosem — chmura Groq Whisper Cloud (~1 s, whisper-large-v3-turbo) albo offline Whisper GGML. Pływający HUD, zasobnik systemowy, licencja MIT.">
   <meta property="og:url" content="https://rejson59.github.io/voice-typer/">
   <meta property="og:image" content="https://rejson59.github.io/voice-typer/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -21,7 +21,7 @@
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="VoiceTyper — Lokalne dyktowanie głosem dla Windows">
-  <meta name="twitter:description" content="Pisanie na żywo słowo po słowie po polsku i angielsku. 100% offline w pamięci RAM, bez subskrypcji i kont.">
+  <meta name="twitter:description" content="Pisanie na żywo słowo po słowie po polsku i angielsku. Chmura Groq (whisper-large-v3-turbo) jako pierwszy wybór, offline Whisper GGML jako ścieżka boczna.">
   <meta name="twitter:image" content="https://rejson59.github.io/voice-typer/og-image.png">
 
   <script>
@@ -450,8 +450,8 @@
               <p>Strumień z mikrofonu jest przetwarzany wyłącznie w buforach RAM i natychmiast czyszczony po transkrypcji. Pliki dźwiękowe nie są tworzone nawet tymczasowo.</p>
             </div>
             <div class="privacy-item">
-              <h3>Domyślnie 100% offline</h3>
-              <p>Po instalacji model <code>tiny</code> działa zupełnie bez sieci. Tryby chmurowe (Groq / Deepgram) są wyłączone domyślnie i wymagają świadomego podania własnego klucza API.</p>
+              <h3>Offline do wyboru</h3>
+              <p>Silnik rozpoznawania wybierasz wprost: chmura Groq (whisper-large-v3-turbo, zalecana) albo offline 100% — lokalny Whisper GGML albo własny serwer STT. Tryby chmurowe wymagają świadomego podania własnego klucza API.</p>
             </div>
             <div class="privacy-item">
               <h3>Szyfrowanie Windows DPAPI</h3>
@@ -563,6 +563,14 @@
         </div>
 
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
+          <article class="changelog-card">
+            <div class="changelog-card-head">
+              <strong>v2.13.0 · Chmura</strong>
+              <span>Jak GoBart</span>
+            </div>
+            <h3>Chmura jako pierwszy wybór — jak GoBart</h3>
+            <p>Silnik <strong>Groq Whisper Cloud</strong> (whisper-large-v3-turbo) jest teraz pierwszą i wyróżnioną opcją STT — jak dyktowanie w klawiaturze GoBart: ok. 1 s odpowiedzi, wysoka jakość polszczyzny i zero dużych plików na dysku. Offline zostaje pierwszą ścieżką boczną (lokalny Whisper z własną kwantyzacją, własny serwer STT). Przy silniku chmurowym karta lokalnych modeli pokazuje łącznie zajmowaną objętość i pozwala <strong>usunąć wszystkie pliki jednym kliknięciem</strong> (dwukrotne kliknięcie jako potwierdzenie). Onboarding pyta teraz, czy chcesz chmurę (zalecane), czy offline.</p>
+          </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
               <strong>v2.12.0 · Kontekst</strong>

@@ -212,6 +212,11 @@ pub struct AppController {
     pub model_dl_bytes: u64,
     pub model_dl_total: u64,
     pub model_dl_cancel: Arc<AtomicBool>,
+    /// `true` right after the user pressed "Usuń wszystkie lokalne modele" — the button flips
+    /// into a confirmation state and the purge runs on the next click.
+    pub model_purge_armed: bool,
+    /// Timestamp (unix second) of the armed button click, used to expire stale confirms.
+    pub model_purge_armed_ts: u64,
 
     // AI model discovery
     pub discovered_ai_models: Vec<String>,
@@ -317,6 +322,8 @@ impl AppController {
             model_dl_bytes: 0,
             model_dl_total: 0,
             model_dl_cancel: Arc::new(AtomicBool::new(false)),
+            model_purge_armed: false,
+            model_purge_armed_ts: 0,
             discovered_ai_models: Vec::new(),
             ai_discover_status: String::new(),
             ollama_pull_in_flight: false,

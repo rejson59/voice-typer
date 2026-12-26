@@ -138,6 +138,55 @@ pub fn delete_local_model(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Short human-readable label for a configured STT engine.
+pub fn stt_engine_short_label(engine: &str) -> &'static str {
+    match engine {
+        "groq_cloud" => "Groq Whisper Cloud ★",
+        "deepgram" => "Deepgram Nova-3 Cloud",
+        "openai_stt" => "Serwer OpenAI-compatible STT",
+        "faster_whisper" => "faster-whisper-server (lokalny)",
+        _ => "Lokalny Whisper (offline)",
+    }
+}
+
+/// Number of installed local models and their total size in bytes.
+///
+/// A model counts as installed when the file exists and is larger than the sanity threshold
+/// (> 1 MB), so a partially downloaded `.bin.part` never inflates the numbers.
+pub fn installed_models_usage() -> (usize, u64) {
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    for spec in LOCAL_MODELS {
+        if let Ok(meta) = fs::metadata(model_file_path(spec.id)) {
+            if meta.len() > 1_000_000 {
+                count += 1;
+                bytes += meta.len();
+            }
+        }
+    }
+    (count, bytes)
+}
+
+/// Deletes every installed local model, returning the number of files removed and their
+/// combined size in bytes. Failures are reported but never abort the loop silently: the
+/// returned tuple counts only what was actually removed.
+pub fn delete_all_local_models() -> (usize, u64) {
+    let mut removed = 0usize;
+    let mut removed_bytes = 0u64;
+    for spec in LOCAL_MODELS {
+        let path = model_file_path(spec.id);
+        if let Ok(meta) = fs::metadata(&path) {
+            if meta.len() > 1_000_000 {
+                if fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                    removed_bytes += meta.len();
+                }
+            }
+        }
+    }
+    (removed, removed_bytes)
+}
+
 /// Download a GGML Whisper model to `%LOCALAPPDATA%\VoiceTyper\models\` atomically with progress.
 pub fn download_local_model<F>(
     id: &str,

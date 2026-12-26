@@ -4,6 +4,14 @@ Wszystkie istotne zmiany w projekcie. Format luźno oparty o [Keep a Changelog](
 wersjonowanie według [SemVer](https://semver.org/lang/pl/). Każde wydanie ma numer builda
 (`vX.Y.Z-build.N`) — updater oferuje nowszy build także w obrębie tej samej wersji semantycznej.
 
+## [2.13.0] — chmura jako pierwszy wybór
+
+### Dodane
+- **Groq Whisper Cloud na pierwszym miejscu** w ustawieniach STT (whisper-large-v3-turbo — jak dyktowanie w klawiaturach mobilnych: ok. 1 s odpowiedzi, duża jakość polszczyzny, zero dużych plików na dysku). Lokalne opcje STT (whisper.cpp, faster-whisper-server) zostają w menu jako ścieżki boczne, a Offline dalej jest wyraźnie wyróżnione.
+- **Pierwsza konfiguracja (onboarding)** — nowy krok wyboru silnika: jedno naciśnięcie, wybierz chmurę Groq (zalecane) albo offline z pobraniem lokalnego modelu; klucz Groq uzupełnisz w ustawieniach Mowa i AI.
+- **Dysk bez dużych plików** — przy aktywnym silniku chmurowym karta lokalnych modeli pokazuje łączną zajmowaną objętość (plików / MB) i oferuje **usunięcie wszystkich jednym kliknięciem** (dwukrotne kliknięcie jako potwierdzenie), tak żeby lokalne modele nie wisiały na komputerze po przejściu na chmurę.
+- Pobieranie lokalnego modelu przełącza silnik na offline (offline intent) — tak żeby nie było rozbieżnych sygnałów po instalacji.
+
 ## [2.12.0] — kontekst per aplikacja i nauka z korekt
 
 ### Dodane

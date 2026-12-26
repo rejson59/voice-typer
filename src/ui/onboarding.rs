@@ -10,6 +10,8 @@ pub struct OnboardingState {
     pub open: bool,
     pub step: usize,
     pub sandbox_text: String,
+    /// Engine the user picked in the STT step ("groq_cloud" or "local_whisper").
+    pub chosen: Option<String>,
 }
 
 pub fn show_modal(
@@ -27,7 +29,7 @@ pub fn show_modal(
         .resizable(false)
         .title_bar(false)
         .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .fixed_size(egui::vec2(540.0, 410.0))
+        .fixed_size(egui::vec2(540.0, 480.0))
         .frame(
             Frame::none()
                 .fill(p.bg_surface)
@@ -131,18 +133,50 @@ pub fn show_modal(
                 }
                 1 => {
                     ui.label(
-                        RichText::new("2. Lokalny model rozpoznawania mowy (100% offline)")
+                        RichText::new("2. Silnik rozpoznawania mowy")
                             .size(14.5)
                             .strong()
                             .color(p.text_primary),
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("Pobierz rekomendowany model Whisper Small dla języka polskiego (466 MB) albo lekki Whisper Tiny (75 MB). Możesz to zmienić później w Mowa i AI.")
+                        RichText::new("Chmura Groq (whisper-large-v3-turbo) daje dyktowanie jak w klawiaturze GoBart — ~1 s odpowiedzi, wysoka jakość i zero dużych modeli na dysku. Wymagane: połączenie z internetem i klucz Groq (darmowy w console.groq.com), uzupełnisz go w ustawieniach Mowa i AI.")
                             .size(12.5)
                             .color(p.text_secondary),
                     );
                     ui.add_space(14.0);
+
+                    // Cloud — the recommended default
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new("★ Groq Whisper Cloud (zalecany)")
+                                .size(13.2)
+                                .strong()
+                                .color(p.accent),
+                        );
+                        if secondary_button(ui, p, "Użyj chmurowego silnika").clicked() {
+                            ctrl.store.data.stt_engine = "groq_cloud".to_string();
+                            st.chosen = Some("groq_cloud".to_string());
+                        }
+                    });
+                    if st.chosen.as_deref() == Some("groq_cloud") {
+                        ui.label(
+                            RichText::new("✓ Chmura wybrana — klucz Groq uzupełnisz w Mowa i AI. Nie potrzebujesz lokalnych modeli.")
+                                .size(11.8)
+                                .color(p.success),
+                        );
+                    }
+
+                    ui.add_space(10.0);
+
+                    // Offline — the always-available fallback
+                    ui.label(
+                        RichText::new("Offline — pobierz lokalny model Whisper (opcjonalnie)")
+                            .size(12.5)
+                            .strong()
+                            .color(p.text_secondary),
+                    );
+                    ui.add_space(6.0);
 
                     for id in ["small", "tiny"] {
                         let spec = stt::find_model_spec(id);
@@ -167,6 +201,8 @@ pub fn show_modal(
                                     .inner
                                     .clicked()
                                 {
+                                    ctrl.store.data.stt_engine = "local_whisper".to_string();
+                                    st.chosen = Some("local_whisper".to_string());
                                     ctrl.start_model_download(id);
                                 }
                             });
