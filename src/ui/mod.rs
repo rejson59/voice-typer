@@ -110,6 +110,7 @@ impl VoiceTyperApp {
                 open: open_onboarding,
                 step: 0,
                 sandbox_text: String::new(),
+                chosen: None,
             },
         }
     }
