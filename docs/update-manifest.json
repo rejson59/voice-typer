@@ -6,5 +6,5 @@
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
   "published_at": "2026-12-24T03:40:00Z",
-  "notes": "VoiceTyper 2.13.0: chmura Groq jako pierwszy wybór (whisper-large-v3-turbo, ~1 s, zero dużych plików), usunięcie lokalnych modeli jednym kliknięciem, onboarding z wyborem silnika. Wczesniej (2.12.0): terminy per aplikacja, nauka z korekt, tygodniowy raport."
+  "notes": "VoiceTyper 2.13.0: Groq Cloud as the first choice (whisper-large-v3-turbo, ~1 s, no large files on disk), one-click removal of local models, onboarding with engine selection. Earlier (2.12.0): per-app terms, learning from corrections, weekly time-saved report."
 }

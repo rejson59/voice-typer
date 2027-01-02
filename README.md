@@ -1,80 +1,262 @@
-# VoiceTyper (Rust · Windows 10/11)
+# VoiceTyper
 
-**Minimalistyczna, komercyjnej jakości aplikacja desktopowa do lokalnego dyktowania głosem dla Windows 10/11, napisana w całości w języku Rust.**
+**Native, offline-first voice dictation for Windows 10/11 — written entirely in Rust.**
 
-- Strona główna i pobieranie: **https://rejson59.github.io/voice-typer/**
-- Manifest aktualizacji (JSON): **https://rejson59.github.io/voice-typer/update-manifest.json**
-- Najnowsze wydanie: **https://github.com/rejson59/voice-typer/releases/latest**
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/rejson59/voice-typer/blob/main/LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/rejson59/voice-typer)](https://github.com/rejson59/voice-typer/releases/latest)
+[![CI: Windows build & tests](https://github.com/rejson59/voice-typer/actions/workflows/build-windows.yml/badge.svg)](https://github.com/rejson59/voice-typer/actions/workflows/build-windows.yml)
+[![Rust](https://img.shields.io/badge/language-Rust-orange?logo=rust)](https://www.rust-lang.org/)
+[![Downloads](https://img.shields.io/github/downloads/rejson59/voice-typer/total)](https://github.com/rejson59/voice-typer/releases)
 
----
+VoiceTyper is a lightweight system-tray application that types what you say — live — into any
+Windows program. It is a single native Rust executable: no Electron, no WebView2, no Python, no
+runtime subscription, and no console window. It is designed to run comfortably on modest hardware
+without a GPU.
 
-## Najważniejsze cechy
-
-- **100% natywny Rust (`VoiceTyper.exe`)** — błyskawiczny start, minimalne zużycie pamięci RAM, brak Pythona, brak Electrona, brak WebView2 i brak okna konsoli (`windows_subsystem = "windows"`).
-- **Jedno źródło prawdy (`product.json`)** — nazwa produktu, `AppId`, GUID instalatora, wersja, wydawca, prawa autorskie, katalogi danych, nazwa skrótu, mutex i adresy URL pochodzą z jednego pliku `product.json` konsumowanego przez `build.rs`, aplikację, `build.ps1` i `installer/VoiceTyper.iss`.
-- **Autorski, minimalistyczny interfejs** — neutralna paleta barw z wysokim kontrastem i jednym stonowanym akcentem, tryb **Ciemny / Jasny / Systemowy Windows** (reaguje natychmiast na zmianę motywu systemu, zero białego rozbłysku przy starcie), pełne skalowanie DPI (`PerMonitorV2` 100% / 125% / 150% / 200%).
-- **Własny pasek tytułu z natywnym Windows Aero Snap** — ikona i nazwa programu, płynne przeciąganie, dwuklik maksymalizacji, krawędzie zmiany rozmiaru, cienie i zaokrąglone narożniki DWM oraz przyciski minimalizacji/maksymalizacji/zamknięcia.
-- **Zasobnik systemowy Windows (Tray) i pływający HUD** — osadzona wielorozmiarowa ikona `.ico` (16×16, 32×32, 48×48, 256×256) z dynamiczną kropką stanu (nagrywanie/przetwarzanie), menu kontekstowe, cichy start w tle oraz niekradnący fokusu pływający HUD u dołu monitora z poziomem głosu na żywo.
-- **Dyktowanie na żywo (live) i kopie zapasowe** — zdania pojawiają się w aktywnym oknie już w trakcie mówienia, przy naturalnych pauzach (regulowana czułość 0,4–2,0 s), w ścisłej kolejności chronologicznej i bez przerywania nagrywania; długie wypowiedzi są dzielone na okna ciszy (bez gubienia pierwszych zdań) i wklejane przez schowek z natychmiastowym przywróceniem jego zawartości. Dodatkowo: opcjonalne automatyczne zatrzymywanie po ciszy (VAD Auto-Stop w trybie Przełącznik), tryb kodu, metryka zaoszczędzonego czasu oraz bezpieczny eksport/import kopii konfiguracji JSON (bez kluczy API).
-- **Dyktowanie zawsze w wybranym języku** — Whisper dostaje polski kontekst startowy i blokadę języka, więc szum nie zamienia dyktowania w duńskie czy angielskie zdania; fragmenty w obcym języku oraz halucynacje napisów są pomijane, cisza jest wycinana przed transkrypcją, a gdy model nie nadąża za mową, aplikacja sama to zgłasza.
-- **Korekta AI, która nie tłumaczy** — odpowiedź modelu ma budżet 9 s (po nim wpisywany jest tekst z rozpoznawania mowy), a odpowiedź przetłumaczona, streszczająca lub odmowna jest odrzucana. Lokalny model jest wczytywany raz po starcie i trzymany w pamięci (keep_alive 30 min).
-- **Autokorekta pisania w każdej aplikacji** — działa jak autokorekta w klawiaturze telefonu: po spacji VoiceTyper sam dodaje brakujące polskie znaki („slowo” → „słowo”, „dzien” → „dzień”), poprawia przestawione litery („neiodpowiedniej” → „nieodpowiedniej”) i — opcjonalnie — pojedyncze literówki. Słowniki 30 000 form polskich i 20 000 angielskich są wkompilowane w `.exe`, więc działa w 100% offline; pola haseł, terminale i menedżery haseł są zawsze pomijane, listę „nie poprawiaj tego słowa” prowadzi się w panelu, a każda poprawka pojawia się w pigułce HUD.
-- **Szybkość: model w pamięci, presety i pomiar RTF (2.4.0)** — wybrany model Whisper jest wczytywany w tle zaraz po starcie (i po zmianie modelu), więc pierwsze dyktowanie nie czeka 2–5 s na odczyt pliku; zakładka *Mowa i AI* pokazuje status „Model w pamięci”. Nowe kwantyzowane modele **Base Q5** (57 MB) i **Small Q5** (190 MB) są ~3× szybsze od pełnych, a presety **Szybkość / Zbalansowany / Jakość** ustawiają silnik i model jednym kliknięciem. W *System* → *Diagnostyka wydajności* widać RTF (ile sekund pracy kosztuje sekunda mowy), czasy STT/AI ostatniego dyktowania, średnią kroczącą oraz **benchmark 10 s**.
-- **Terminy per aplikacja (2.12.0)** — każdy profil może nieść własne terminy (nazwy repozytoriów, nazwiska klientów, kryptonimy), które trafiają do promptu modelu *przed* słownikiem osobistym — tylko w oknie, które pasuje do profilu. Szablony profili przychodzą z gotowymi przykładami, a **„Dodaj dla <aplikacja>”** nie tworzy już duplikatów.
-- **Nauka z korekt w dokumentach (2.12.0)** — gdy poprawisz w dokumencie tekst wstawiony przez aplikację (np. naprawisz słowo w mailu po wykonaniu dyktowania), takie słowo przychodzi do zatwierdzenia **od razu**, przy pierwszym wystąpieniu, zamiast czekać na trzy hasła.
-- **Tygodniowy raport „zaoszczędzono" (2.12.0)** — statystyki na dashboardzie pokazują nowy chip „Ten tydzień" z zaoszczędzoną kwotą czasu (przy ~130 WPM dyktowania vs ~40 WPM pisania) oraz rozpiskę dyktowań i słów za bieżący tydzień ISO.
-- **Chmura jako pierwszy wybór (2.13.0)** — chmura **Groq Whisper Cloud** (whisper-large-v3-turbo) jest teraz pierwszą i wyróżnioną opcją STT — jak dyktowanie w klawiaturze GoBart: ok. 1 s odpowiedzi (vs 2–20 s na CPU), wysoka jakość polszczyzny i zero dużych plików na dysku. Offline zostaje pierwszą ścieżką boczną: silnik lokalny z własną kwantyzacją, **lokalny serwer STT** (faster-whisper-server/Speaches/whisper.cpp) i **lokalny Whisper**. Przy silniku chmurowym karta lokalnych modeli pokazuje łącznie zajęte miejsce i pozwala **usunąć wszystkie pliki jednym kliknięciem** (dwukrotne kliknięcie jako potwierdzenie). Onboarding pyta teraz, czy chcesz chmurę (zalecane), czy offline.
-- **Podpisywanie kodu (2.11.0)** — pipeline Authenticode jest gotowy: `scripts/sign-file.ps1` obsługuje **Azure Trusted Signing** (klucz w HSM, certyfikat odnawiany automatycznie) i klasyczny **certyfikat PFX**. Exe jest podpisywany *przed* pakowaniem do instalatora, każdy podpis ma timestamp, a `signtool verify /pa` przerywa build przy złym podpisie. Bez sekretów build działa jak dotąd — instrukcja w [SIGNING.md](SIGNING.md).
-- **Jakość wydania (2.10.0)** — `Cargo.lock` jest w repozytorium, a każdy build używa `--locked`, więc wersje zależności nie zmieniają się „przy okazji"; Dependabot pilnuje crate'ów i akcji GitHub (major `egui`/`whisper-rs` świadomie poza automatem), a `cargo clippy` i `cargo audit` raportują w CI w trybie doradczym. Historia zmian: [CHANGELOG.md](CHANGELOG.md).
-- **Wygody codzienne (2.9.0)** — pobieranie brakującego modelu Ollamy jednym kliknięciem (`ollama pull` w tle, okno zostaje responsywne, lista modeli odświeża się sama), **test klucza Groq** przy samym polu klucza (zapytanie o listę modeli, zero audio), **przenośny eksport/import słownika i profili** (JSON bez kluczy, statystyk i historii; import scala i niczego nie usuwa) oraz **Kopiuj diagnostykę** — wersja, silnik, RTF i ostatnie 40 wpisów logu w schowku, gotowe do wklejenia w zgłoszeniu.
-- **Silnik faster-whisper-server (2.8.0)** — dyktowanie przez lokalny serwer HTTP (`faster-whisper-server`, Speaches, whisper.cpp server): GPU po stronie serwera, zero drugiego stosu w instalatorze. Adres bazowy wystarczy (ścieżka `/v1/audio/transcriptions` albo `/inference` dobierana automatycznie), przycisk **Wykryj serwer** przeskanuje porty 8000/8001/8080, a **Sprawdź połączenie** pokaże listę modeli. Klucz API opcjonalny, szyfrowany DPAPI.
-- **GPU przez Vulkan (2.7.0)** — instalator zawiera silnik Vulkan: model liczy się na karcie graficznej (NVIDIA/AMD/Intel), a bez karty, sterownika lub przy braku VRAM whisper.cpp **sam wraca do CPU**. Obok exe jedzie `vulkan-1.dll`, więc start nie zależy od systemowej kopii loadera. Tryb pracy i przełącznik „Używaj GPU (Vulkan)” są w *System → Diagnostyka wydajności*.
-- **Podgląd rozpoznawania na żywo (2.6.0)** — pływający HUD pokazuje rosnące zdanie w trakcie mówienia: najlżejszy pobrany model (`tiny`, 2 wątki) rozpoznaje ostatnie ~4 s mowy co ~0,9 s i wyświetla wynik **tylko jako podgląd** — do dokumentu nadal trafia tekst po pauzie, więc pomyłka podglądu nigdy nie wpada do maila. Tempo adaptacyjnie zwalnia, gdy komputer nie nadąża (RTF > 0,33).
-- **Gotowe szablony profili (2.6.0)** — Slack/Teams/Discord, poczta (Outlook/Gmail) i edytor kodu/terminal jednym wyborem z listy; każdy szablon ma już ustawiony format, AI Polish i instrukcję dla modelu, a potem można go dowolnie edytować.
-- **Automatyczna propozycja modelu (2.6.0)** — po benchmarku 10 s aplikacja porównuje RTF z wagą modelu: jeśli Large v3 Turbo potrzebuje ponad 1,2 s pracy na sekundę mowy, proponuje `base-q5_1`, a przy 0,6–1,2 s — `small-q5_1`. Wystarczy jedno kliknięcie w *System → Diagnostyka wydajności*.
-- **Korekta AI w tle (2.5.0)** — rozpoznany tekst jest wpisywany natychmiast, a model poprawia go chwilę później (zamiast trzymać Cię 1–9 s bez tekstu na ekranie). Przepisanie następuje tylko wtedy, gdy kursor wciąż stoi na końcu wstawionego zdania: wystarczy jeden klawisz, zmiana okna albo cofnięcie dyktowania, aby Twoje zmiany miały pierwszeństwo.
-- **Profile aplikacji (2.5.0)** — inny format, inne AI Polish i własne wymagania dla modelu w każdym programie. Profil dopasowuje się po nazwie procesu okna (`slack.exe`, `*teams*`, `code.exe`), a przycisk „Dodaj dla…” tworzy go od razu dla aplikacji, w której ostatnio dyktowałeś.
-- **Samouczący się słownik osobisty (2.5.0)** — VoiceTyper zapamiętuje słowa pisane z klawiatury, których nie zna żaden słownik (nazwy firm, bibliotek, nazwiska). Po trzech wystąpieniach proponuje je w zakładce *Słownik*; zatwierdzone trafiają do podpowiedzi dla rozpoznawania mowy (Whisper z większym prawdopodobieństwem usłyszy „Kubernetes” niż „kubernet”) i są wykluczone z autokorekty.
-- **HUD z podglądem tekstu (2.5.0)** — pływający pasek pokazuje ostatnio rozpoznane słowa na żywo (dwie linie zamiast jednej), więc widać, że dyktowanie działa, jeszcze przed przełączeniem się do okna docelowego.
-- **Cofnij ostatnie dyktowanie (`Ctrl+Alt+Backspace`)** — jeden skrót zabiera z dokumentu ostatnio wstawiony tekst; drugie naciśnięcie wpisuje go ponownie, już bez korekty AI. Skrót zmienisz w *System* → *Globalne skróty klawiszowe* (Ctrl+Alt+Backspace, Ctrl+Shift+Backspace, Ctrl+Alt+Z, Ctrl+Shift+Z, Ctrl+Alt+U). Domyślnie nie jest to `Ctrl+Alt+Z`, bo na polskim układzie programisty `AltGr+Z` wpisuje „ż”, a Windows raportuje AltGr właśnie jako Ctrl+Alt.
-- **Kanał wydań Stabilne / Testowe** — ustawienie w *System* jest teraz naprawdę podłączone do aktualizatora: kanał *Stabilne* pomija wydania oznaczone jako pre-release, a *Testowe* pokazuje je świadomie; zmiana kanału natychmiast uruchamia sprawdzenie aktualizacji.
-- **Blokada wielu instancji (Single Instance)** — Win32 named mutex (`CreateMutexW`); ponowne uruchomienie przywraca i wysuwa istniejące okno na wierzch zamiast otwierać duplikat.
-- **Konfiguracja i geometria okna w `%LOCALAPPDATA%\VoiceTyper`** — atomowy zapis (`*.tmp` → `sync_all` → podmiana), bezpieczny fallback przy uszkodzonym JSON, zapamiętywanie pozycji/wymiarów/maksymalizacji z bezpiecznym przywracaniem na widoczny monitor po zmianie ekranów lub DPI, oraz szyfrowanie Windows DPAPI dla kluczy API i opcjonalnej historii.
-- **Rotowane logi błędów w `%LOCALAPPDATA%\VoiceTyper\logs\voicetyper.log`** — daty/godziny, kontekst operacji, automatyczna redakcja sekretów/kluczy API, panic hook oraz wygodne przyciski otwierania pliku/folderu logów w *System*.
-- **Lokalne rozpoznawanie mowy i AI**:
-  - Chmura **Groq Whisper Cloud** (whisper-large-v3-turbo) + opcjonalne **Deepgram Nova-3** / własny serwer OpenAI-compatible; offline **Whisper GGML** (`tiny`, `base`, `base-q5_1`, `small`, `small-q5_1`, `large-v3-turbo-q5`) lub własny serwer STT (`faster-whisper-server` / Speaches / whisper.cpp),
-  - Korekta **AI Polish** i głosowa edycja zaznaczenia **`F10`** z **lokalną Ollamą** (auto-wykrywanie modeli), serwerem **OpenAI-compatible** (LM Studio / OpenRouter) lub Groq Cloud,
-  - Słownik zamian, komendy głosowe PL/EN oraz wieloliniowe **szablony głosowe (Snippets)** ze zmiennymi `{data}`, `{data_pl}`, `{godzina}`, `{rok}`, `{schowek}`,
-  - Offline **transkrypcja plików audio** (WAV, MP3, FLAC, OGG, M4A, AAC, MP4 — czysty Rust `hound` + `symphonia`, bez FFmpeg) z eksportem do `.txt`, `.md` i napisów `.srt`.
-- **Wbudowany aktualizator z weryfikacją SHA-256** — obsługuje manifest JSON oraz GitHub Releases API, pobiera instalator w tle z postępem, obowiązkowo weryfikuje kryptograficzną sumę SHA-256 przed instalacją i uruchamia instalator po potwierdzeniu użytkownika.
+- **Website & download:** <https://rejson59.github.io/voice-typer/>
+- **Latest release:** <https://github.com/rejson59/voice-typer/releases/latest>
+- **Update manifest (JSON):** <https://rejson59.github.io/voice-typer/update-manifest.json>
 
 ---
 
-## Budowanie i weryfikacja na Windows
+## Why VoiceTyper exists
 
-Wymagania do kompilacji ze źródeł: Rust (`rustup` / `cargo` stable MSVC), LLVM/CMake (dla lokalnego `whisper-rs`), opcjonalnie Inno Setup 6 (`ISCC.exe`) do zbudowania instalatora.
+Most dictation tools are either heavy Electron wrappers that consume hundreds of megabytes of RAM,
+or cloud services that require a monthly subscription and a permanent internet connection.
+VoiceTyper takes a different path:
+
+- **Native Rust, tiny footprint.** A single `VoiceTyper.exe` (~6 MB installer) with no console
+  window, no .NET/Python runtime and no background services. It starts fast and stays out of the way.
+- **Built for weak hardware.** The local Whisper engine is CPU-friendly (quantized `base-q5_1` /
+  `small-q5_1` models), and the UI transparently falls back to a software GPU adapter, so a low-end
+  laptop, a headless VM or an RDP session is a first-class target.
+- **Local-first, cloud-optional.** Dictate fully offline with an embedded Whisper model, or choose a
+  fast cloud engine (Groq, Deepgram, any OpenAI-compatible server) when you want ~1 s responses.
+  Nothing is forced on you.
+- **Free and open source (MIT).** No accounts, no telemetry, no paywall.
+
+---
+
+## Features
+
+### Dictation engine
+
+- **Live dictation into any application.** Finished sentences are recognised and typed into the
+  focused window at natural pauses (pause threshold adjustable from 0.35 to 2.5 s, 0.7 s by
+  default), in strict chronological order, without interrupting recording and without waiting for
+  you to stop talking.
+- **Reliable long dictation.** Long utterances are split on silence windows (no lost first sentences),
+  and pasted through the clipboard with the previous clipboard content restored instantly.
+- **Global push-to-talk.** A configurable global hotkey (default `F9`), an optional toggle mode, and
+  multi-key combinations. `Ctrl+Alt+Backspace` undoes the last dictation (press again to re-insert it
+  without AI polish).
+- **Live preview HUD.** A focus-free floating bar at the bottom of the monitor shows the growing
+  sentence and a live input-level meter. The preview never reaches your document — only the final
+  text after a pause is typed.
+- **Forced language.** Whisper receives a Polish starting context and a language lock, so background
+  noise does not turn your dictation into Danish or English; foreign-language fragments and empty
+  results are discarded, and silence is trimmed before transcription.
+- **Offline media transcription.** Drag-and-drop WAV, MP3, FLAC, OGG, M4A, AAC or MP4 files and export
+  timestamped transcripts to `.txt`, `.md` or `.srt` subtitles — decoded in pure Rust (`hound` +
+  `symphonia`, no FFmpeg).
+
+### Speech engines (choose per workflow)
+
+- **Cloud:** Groq Whisper Cloud (`whisper-large-v3-turbo`, ~1 s responses), Deepgram Nova-3, or any
+  OpenAI-compatible endpoint.
+- **Local server:** `faster-whisper-server`, Speaches or a `whisper.cpp` server over HTTP — GPU on the
+  server side, no second runtime in the installer. Auto-detects ports 8000/8001/8080 and probes both
+  `/v1/audio/transcriptions` and `/inference`.
+- **Local Whisper GGML:** `tiny`, `base`, `base-q5_1`, `small`, `small-q5_1`, `large-v3-turbo-q5`,
+  loaded once into memory and kept warm (30 min keep-alive) so the first dictation never waits for a
+  model file.
+- **GPU via Vulkan:** the installer bundles the Vulkan engine and `vulkan-1.dll`; whisper.cpp uses the
+  GPU when a compatible device exists and automatically falls back to the CPU otherwise — one
+  installer for every machine.
+- **Performance presets & diagnostics.** Speed / Balanced / Quality presets switch engine and model in
+  one click; the System tab shows real-time factor (RTF), last STT/AI timings, a rolling average and
+  a 10 s benchmark that recommends a lighter model when the current one cannot keep up with speech.
+
+### Writing assistance
+
+- **Typing autocorrect in every app.** Works like a phone keyboard: on each space it restores missing
+  Polish diacritics (`slowo` → `słowo`, `dzien` → `dzień`), fixes swapped letters
+  (`neiodpowiedniej` → `nieodpowiedniej`) and optionally single-letter typos. 30 000 Polish and
+  20 000 English word forms are compiled into the `.exe`, so it works 100 % offline. Password fields,
+  terminals and password managers are always skipped, and an ignore list is editable in the UI.
+- **AI Polish that does not translate.** The recognised text is typed immediately; an optional AI
+  model polishes it in the background (9 s budget). A translated, summarised or refused answer is
+  rejected, and rewriting only happens while the cursor is still at the end of the inserted sentence.
+- **Voice AI editing (`F10`).** Select text in any app, hold `F10` and say e.g. “shorten to two
+  sentences” or “translate to English”. Works with local Ollama, LM Studio / any OpenAI-compatible
+  server, or Groq Cloud.
+- **Self-learning personal dictionary.** Words you type that no dictionary knows (company names,
+  libraries, surnames) are proposed after repeated use; approved words improve speech recognition
+  context and are excluded from autocorrect.
+- **Per-application profiles.** Each profile carries its own format, AI-polish settings, model
+  instruction and up to 12 context terms, matched by window process name (with `*` wildcards).
+- **Voice snippets & commands.** Multi-line templates with `{date}`, `{date_pl}`, `{time}`, `{year}`
+  and `{clipboard}` variables, plus PL/EN editing commands.
+
+### Platform integration
+
+- **Windows system tray & single instance.** A multi-size `.ico` (16/32/48/256 px) with a live status
+  dot, tray menu, silent start in the background, and a Win32 named mutex so a second launch restores
+  the existing window instead of opening a duplicate.
+- **Custom title bar with native Aero Snap**, dark / light / Windows-system theme that reacts instantly
+  (no white flash at startup), and full `PerMonitorV2` DPI scaling (100 / 125 / 150 / 200 %).
+- **Reliable storage.** Config and window geometry live in `%LOCALAPPDATA%\VoiceTyper` with atomic
+  writes (`*.tmp` → `sync_all` → replace), safe fallback on corrupt JSON, and geometry clamped back to
+  a visible monitor after display or DPI changes.
+- **Security.** API keys are encrypted with Windows DPAPI, logs are rotated and automatically redact
+  secrets, and configuration export/import never contains keys.
+
+### Updates
+
+- **Built-in updater with mandatory SHA-256 verification.** It reads a JSON update manifest or the
+  GitHub Releases API, downloads the installer in the background with progress, and cryptographically
+  verifies the SHA-256 digest before installing. Stable and beta release channels are wired to real
+  pre-release filtering, and a rebuild of the same semantic version is offered when newer.
+
+---
+
+## Installation
+
+### Option A — Download the ready-made installer (recommended)
+
+1. Go to [GitHub Releases](https://github.com/rejson59/voice-typer/releases/latest) and download
+   `VoiceTyper-Setup.exe` (or grab it from the
+   [project website](https://rejson59.github.io/voice-typer/)).
+2. Run the installer. It is a per-user install (no administrator rights required) that adds a Start
+   menu entry, optional desktop shortcut, optional autostart and a full uninstaller.
+3. Start VoiceTyper. On first run the onboarding asks whether you want the cloud engine (recommended)
+   or a fully offline local model, and the tray icon appears.
+
+The installed application checks for updates in the background and verifies every download against
+`SHA256SUMS.txt` before installing.
+
+### Option B — Build from source
+
+Requirements: Rust stable (MSVC toolchain via `rustup`), LLVM/CMake for the local `whisper-rs`
+engine, and optionally Inno Setup 6 (`ISCC.exe`) to build the installer.
 
 ```powershell
-# Pełny build release + testy + weryfikacja PE/VersionInfo/ikony/single-instance + instalator Inno Setup:
+# Full release build + tests + PE/VersionInfo/icon/single-instance verification + Inno Setup installer:
 .\build.ps1
 
-# Sam build release i weryfikacja bez Inno Setup:
+# Release build and verification without Inno Setup:
 .\build.ps1 -SkipInstaller
 ```
 
-Gotowe artefakty:
-- `target\release\VoiceTyper.exe` — zoptymalizowany plik wykonywalny z osadzoną ikoną `.ico`, pełnym `VersionInfo` i manifestem DPI `PerMonitorV2`
-- `dist\VoiceTyper-Setup.exe` — per-user instalator Windows (Menu Start, opcjonalnie Pulpit, Autostart, pełny deinstalator)
-- `dist\SHA256SUMS.txt` oraz `dist\update-manifest.json` — kryptograficzne sumy SHA-256 i manifest aktualizacji
+Or with Cargo directly:
 
-## Licencja
+```powershell
+cargo test --locked          # unit & integration tests
+cargo build --release --locked
+```
 
-MIT — zobacz [LICENSE](LICENSE).
+Artifacts:
 
-## Migracja z wersji 1.x (Python, build 85 i starsze)
+- `target\release\VoiceTyper.exe` — optimised executable with embedded `.ico`, full `VersionInfo`
+  and a `PerMonitorV2` DPI manifest.
+- `dist\VoiceTyper-Setup.exe` — per-user Windows installer (Start menu, optional desktop shortcut,
+  autostart, full uninstaller).
+- `dist\SHA256SUMS.txt` and `dist\update-manifest.json` — cryptographic hashes and update manifest.
 
-Stara linia 1.x nie potrafi sama przeskoczyć na 2.x: jej okno „Aktualizacje” domyślnie używa **kanału testowego**, w którym najnowsze wydanie to `build 82`, a szybkie aktualizacje pobierały pliki `.py` z gałęzi `main` (dziś zawiera ona wyłącznie kod Rust). Aby przejść na obecną wersję:
+To build without the local Whisper engine (cloud/server only), use `.\build.ps1 -NoLocalWhisper`.
+To add Vulkan GPU inference, build with the `gpu-vulkan` Cargo feature.
 
-1. W starej aplikacji ustaw **Kanał wydań → Stabilne** i kliknij **„Sprawdź aktualizacje”** — powinno zaproponować `2.3.x` (build 114 lub nowszy).
-2. Jeśli nie, pobierz `VoiceTyper-Setup.exe` ze strony projektu albo z najnowszego wydania GitHub i uruchom instalator.
-3. Odinstaluj starą wersję 1.0.0 (Ustawienia → Aplikacje → VoiceTyper), aby dwie kopie nie walczyły o `F9`. Konfiguracja ze starej wersji nie jest przenoszona.
+---
+
+## Quick start
+
+| Action | Default shortcut |
+|---|---|
+| Push-to-talk dictation | `F9` (configurable) |
+| Voice AI editing of the selection | `F10` |
+| Undo the last dictation | `Ctrl+Alt+Backspace` |
+
+All shortcuts are editable under **System → Global hotkeys**. `Ctrl+Alt+Z` is deliberately not the
+default undo shortcut: on the Polish programmer layout `AltGr+Z` types `ż`, and Windows reports
+`AltGr` as `Ctrl+Alt`.
+
+The first run offers a choice between the Groq cloud engine (fast, requires a free API key) and a
+local offline model (downloaded once). Everything can be changed later under **Speech & AI**.
+
+---
+
+## Architecture overview
+
+VoiceTyper is a single native binary with a small, focused module layout (`src/`):
+
+```
+microphone (cpal)
+      │
+      ▼
+audio capture ──► silence/VAD windows ──► STT engine abstraction
+                                            │
+              ┌─────────────────────────────┼──────────────────────────────┐
+              ▼                             ▼                              ▼
+   local Whisper GGML              HTTP server (faster-whisper-      cloud (Groq / Deepgram /
+   (whisper-rs, CPU/Vulkan)        server / Speaches / whisper.cpp)  OpenAI-compatible)
+                                            │
+                                            ▼
+                              post-processing (punctuation, fillers, spacing)
+                                            │
+                                            ▼
+                              output: Win32 SendInput / clipboard (restored)
+                                            │
+                                            ▼
+                              optional background AI polish (Ollama / OpenAI-compatible / Groq)
+```
+
+- **Audio** (`audio.rs`) captures via `cpal`, applies noise gate / gain, and splits speech on silence
+  so long dictation stays reliable.
+- **Transcription** (`stt.rs`) is an engine abstraction over local GGML models and HTTP endpoints.
+- **Output** (`clipboard.rs`, `win_integration.rs`) types Unicode through Win32 `SendInput` and uses
+  clipboard pasting only when needed, always restoring the previous clipboard content.
+- **UI** (`ui/`, `hud.rs`) is built with `egui`/`eframe`; the floating HUD and tray live outside the
+  main window.
+- **Single source of truth:** `product.json` drives the product name, AppId, installer GUID,
+  version, publisher, data directory, mutex and URLs, and is consumed by `build.rs`, the application
+  and `installer/VoiceTyper.iss`.
+- **Updates** (`updater.rs`) fetch the manifest or GitHub Releases, download in the background and
+  enforce a SHA-256 match before the installer is launched.
+- **CI** (`.github/workflows/build-windows.yml`) builds, runs `cargo test`, checks PE subsystem /
+  VersionInfo / icon / single-instance behaviour, optionally signs with Authenticode, and publishes
+  a tagged release with `SHA256SUMS.txt` and `update-manifest.json`.
+
+---
+
+## Privacy & data
+
+- Local engines process audio entirely on your machine; nothing is uploaded.
+- API keys are stored with Windows DPAPI encryption and are redacted from logs.
+- Configuration export/import produces JSON without keys, statistics or history.
+- There is no telemetry and no account system.
+
+---
+
+## Contributing
+
+Contributions are welcome — bug reports, feature requests, documentation improvements and pull
+requests. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, how to run the
+tests, and the issue/PR workflow.
+
+## License
+
+VoiceTyper is released under the [MIT License](LICENSE).
+
+---
+
+## Migrating from 1.x (Python)
+
+The legacy 1.x line cannot upgrade itself to 2.x: its updater defaults to the beta channel and
+expects `.py` files that no longer exist on `main`. To move to the current version:
+
+1. In the old app, set **Release channel → Stable** and click **Check for updates** — it should
+   offer a 2.x build.
+2. If that fails, download `VoiceTyper-Setup.exe` from the
+   [latest release](https://github.com/rejson59/voice-typer/releases/latest) and run the installer.
+3. Uninstall the old 1.0.0 (Settings → Apps → VoiceTyper) so the two copies do not compete for `F9`.
+   Configuration from 1.x is not migrated.
