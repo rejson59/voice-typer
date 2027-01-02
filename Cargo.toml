@@ -37,7 +37,7 @@ hound = "3.5"
 symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aac", "isomp4"] }
 rfd = "0.15"
 png = "0.17"
-whisper-rs = { version = "0.13", optional = true }
+whisper-rs = { version = "0.16", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
