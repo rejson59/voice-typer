@@ -98,7 +98,7 @@ Name: "{autodesktop}\{#AppShortcutName}"; Filename: "{app}\{#AppExeName}"; IconF
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "Uruchom {#AppName} teraz"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName} now"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\assets"
@@ -113,7 +113,7 @@ begin
     DataDir := ExpandConstant('{localappdata}\{#AppDataDirName}');
     if DirExists(DataDir) then
     begin
-      if MsgBox('Czy usunąć również zapisane ustawienia, historię i pobrane modele z folderu ' + DataDir + '?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      if MsgBox('Also delete the saved settings, history and downloaded models from the folder ' + DataDir + '?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       begin
         DelTree(DataDir, True, True, True);
       end;

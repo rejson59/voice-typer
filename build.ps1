@@ -108,7 +108,7 @@ Write-Host "==> Built $ExePath ($ExeSizeMb MB)" -ForegroundColor Green
 # the installed app even when the setup itself is signed. Without signing secrets this is a no-op.
 if (-not $SkipSign) {
     & (Join-Path $Root "scripts\sign-file.ps1") -FilePath $ExePath
-    if ($LASTEXITCODE -ne 0) { throw "Podpisywanie exe nie powiodlo sie (kod $LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) { throw "EXE signing failed (code $LASTEXITCODE)" }
 }
 
 # 1. Verify PE Subsystem == Windows GUI (2) — no stray console window
@@ -223,7 +223,7 @@ if (-not $SkipInstaller) {
     $SetupExe = Join-Path $DistDir "$($Meta.installer_base_name).exe"
     if (-not $SkipSign) {
         & (Join-Path $Root "scripts\sign-file.ps1") -FilePath $SetupExe
-        if ($LASTEXITCODE -ne 0) { throw "Podpisywanie instalatora nie powiodlo sie (kod $LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) { throw "Installer signing failed (code $LASTEXITCODE)" }
     }
     $SetupHash = (Get-FileHash -Path $SetupExe -Algorithm SHA256).Hash.ToLowerInvariant()
     $BinHash = (Get-FileHash -Path (Join-Path $DistDir $Meta.exe_name) -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -242,7 +242,7 @@ if (-not $SkipInstaller) {
         sha256       = $SetupHash
         size_bytes   = $SetupSize
         published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        notes        = "Natywne wydanie VoiceTyper $($Meta.version) (build $BuildNumber) w Rust dla Windows x64: chmura Groq (whisper-large-v3-turbo) jako pierwszy wybor - jak dyktowanie w klawiaturach mobilnych (GoBart): ~1 s odpowiedzi, zero duzych plikow na dysku; usuniecie lokalnych modeli jednym kliknieciem; onboarding z wyborem silnika. Wczesniejszy 2.12.0: terminy per aplikacja w promptcie modelu, nauka z korekt, tygodniowy raport zaoszczedzonego czasu. (2.11.0): podpisywanie kodu. (2.10.0): Cargo.lock + --locked."
+        notes        = "Native VoiceTyper $($Meta.version) (build $BuildNumber) release written in Rust for Windows x64: Groq Cloud (whisper-large-v3-turbo) as the first choice - like dictation in mobile keyboards (GoBart): ~1 s response, no large files on disk; one-click removal of local models; onboarding with engine selection. Earlier 2.12.0: per-app terms in the model prompt, learning from corrections, weekly time-saved report. (2.11.0): code signing. (2.10.0): Cargo.lock + --locked."
     }
     $ManifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $DistDir "update-manifest.json") -Encoding UTF8
 

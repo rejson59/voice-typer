@@ -65,7 +65,7 @@ jobs:
             Measure-Object).Count
           Write-Host "Clippy warnings: $warnings"
           if ($warnings -gt 0) {
-            Write-Host "::warning::$warnings ostrzezen clippy (tryb doradczy, log w clippy-report.txt)"
+            Write-Host "::warning::$warnings clippy warnings (advisory mode, log in clippy-report.txt)"
           }
 
       - name: Install Vulkan SDK (GPU Whisper inference)
@@ -210,14 +210,14 @@ jobs:
           if (Test-Path Cargo.lock) {
             & git add Cargo.lock
             if ((& git status --porcelain Cargo.lock)) {
-              & git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: dodaj Cargo.lock (powtarzalne buildy) [skip ci]"
+              & git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: add Cargo.lock (reproducible builds) [skip ci]"
               & git push
-              Write-Host "Cargo.lock zacommitowany"
+              Write-Host "Cargo.lock committed"
             } else {
-              Write-Host "Cargo.lock bez zmian"
+              Write-Host "Cargo.lock unchanged"
             }
           } else {
-            Write-Host "::warning::Cargo.lock nie powstal - build nie jest powtarzalny"
+            Write-Host "::warning::Cargo.lock was not produced - build is not reproducible"
           }
 
       - name: Install cargo-audit
@@ -234,7 +234,7 @@ jobs:
           if (-not (Test-Path Cargo.lock)) { & cargo generate-lockfile }
           & cargo audit
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "::warning::cargo audit znalazl podatne zaleznosci - zaplanuj aktualizacje"
+            Write-Host "::warning::cargo audit found vulnerable dependencies - schedule an update"
           }
 
       - name: Upload Windows release artifacts
@@ -266,42 +266,42 @@ jobs:
           $manifestObj.download_url = "https://github.com/$($meta.repo_slug)/releases/download/$tag/$($meta.installer_base_name).exe"
           $manifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path dist/update-manifest.json -Encoding UTF8
           $notes = @"
-          Natywne wydanie **$($meta.name) v$($meta.version)** napisane w całości w języku **Rust** dla Windows 10/11 (x64).
+          Native **$($meta.name) v$($meta.version)** release written entirely in **Rust** for Windows 10/11 (x64).
 
-          ### Najważniejsze cechy
-          - **Chmura jako pierwszy wybór (2.13.0):** Groq Whisper Cloud (whisper-large-v3-turbo) na pierwszym miejscu — jak dyktowanie w klawiaturach mobilnych: ~1 s odpowiedzi, zero dużych plików na dysku. Przy aktywnym silniku chmurowym karta lokalnych modeli pozwala usunąć wszystkie jednym kliknięciem; onboarding pyta, czy chcesz chmurę (zalecane), czy offline.
-          - **Terminy per aplikacja (2.12.0):** każdy profil może dodać własne terminy (repozytoria, nazwiska, kryptonimy) wstrzykiwane do promptu modelu przed słownikiem osobistym — podpowiedź działa tylko w pasującym oknie. Do tego nauka z korekt tekstu wstawianego przez aplikację oraz tygodniowy raport „zaoszczędzono” na dashboardzie.
-          - **Podpisywanie kodu (2.11.0):** gotowy pipeline Authenticode (Azure Trusted Signing albo certyfikat PFX) — podpis exe przed pakowaniem, timestamp i `signtool verify` przerywający build przy złym podpisie. Bez sekretów build działa jak dotąd; instrukcja w `SIGNING.md`.
-          - **Jakość wydania (2.10.0):** `Cargo.lock` w repozytorium + `--locked` (powtarzalne buildy), Dependabot dla crate'ów i akcji GitHub, doradczy `cargo clippy` i `cargo audit` w CI, publiczny `CHANGELOG.md`. Bez zmian w zachowaniu aplikacji.
-          - **Wygody codzienne (2.9.0):** pobieranie modeli Ollamy jednym kliknięciem (`ollama pull` w tle), **test klucza Groq** przy polu klucza, przenośny eksport/import słownika i profili (JSON bez kluczy, import scala bez usuwania) oraz **Kopiuj diagnostykę** (wersja, silnik, RTF, ostatnie wpisy logu do schowka).
-          - **Silnik faster-whisper-server (2.8.0):** dyktowanie przez lokalny serwer HTTP (`faster-whisper-server`, Speaches, whisper.cpp server) — GPU po stronie serwera, bez drugiego stosu w instalatorze. Auto-detekcja portów 8000/8001/8080, test połączenia z listą modeli, obsługa `/v1/audio/transcriptions` i `/inference`, opcjonalny klucz w DPAPI.
-          - **GPU przez Vulkan (2.7.0):** instalator niesie silnik Vulkan — model Whisper liczy się na karcie graficznej (NVIDIA/AMD/Intel), a bez GPU, sterownika lub VRAM whisper.cpp sam wraca do CPU, więc jeden instalator obsługuje każdy komputer. Loader `vulkan-1.dll` jest dołączony obok exe. Tryb pracy i przełącznik w *System -> Diagnostyka wydajności*.
-          - **Podgląd rozpoznawania na żywo (2.6.0):** HUD pokazuje rosnące zdanie w trakcie mówienia — najlżejszy pobrany model (`tiny`, 2 wątki) rozpoznaje ostatnie ~4 s mowy co ~0,9 s. To **wyłącznie podgląd**: do dokumentu trafia tekst po pauzie, a tempo zwalnia automatycznie, gdy komputer nie nadąża. Przełącznik w *Panel → Podgląd tekstu w HUD*.
-          - **Gotowe szablony profili (2.6.0):** Slack/Teams/Discord, poczta, edytor kodu/terminal — wybór z listy zamiast ręcznego wpisywania nazw procesów.
-          - **Automatyczna propozycja modelu (2.6.0):** po benchmarku 10 s aplikacja proponuje `small-q5_1` lub `base-q5_1`, jeśli obecny model nie nadąża za mową; jedno kliknięcie przełącza i wczytuje model w tle.
-          - **Korekta AI w tle (2.5.0):** rozpoznany tekst wpada natychmiast, a model poprawia go chwilę później — tylko jeśli kursor wciąż stoi na końcu wstawionego zdania (jeden klawisz albo zmiana okna anuluje przepisanie). W *Mowa i AI* jest przełącznik, a log `ai_polish_async` mówi, czy korekta została zastosowana.
-          - **Profile aplikacji (2.5.0):** inny format, AI Polish i własne wymagania dla modelu per program; dopasowanie po nazwie procesu okna z obsługą `*` (np. `*teams*`), przycisk „Dodaj dla…” bierze aplikację z ostatniego dyktowania.
-          - **Samouczący się słownik osobisty (2.5.0):** słowa nieznane słownikom, powtarzane w Twoim pisaniu, trafiają do zatwierdzenia i — po akceptacji — do kontekstu rozpoznawania mowy oraz listy wykluczeń autokorekty.
-          - **HUD z podglądem tekstu (2.5.0):** dwuliniowy pasek pokazuje ostatnio rozpoznane słowa na żywo; bez podglądu pozostaje kompaktowy.
-          - **Pakiet szybkości (2.4.0):** wybrany model Whisper jest wczytywany w tle zaraz po starcie i po zmianie modelu, więc pierwsze dyktowanie nie czeka już 2–5 s na odczyt pliku z dysku (status „Model w pamięci” w zakładce *Mowa i AI*).
-          - **Kwantyzowane modele i presety:** nowe `base-q5_1` (57 MB) i `small-q5_1` (190 MB) są ~3× szybsze od pełnych odpowiedników, a presety **Szybkość / Zbalansowany / Jakość** ustawiają silnik i model jednym kliknięciem.
-          - **Cofnij ostatnie dyktowanie:** skrót `Ctrl+Alt+Backspace` zabiera z dokumentu ostatnio wstawiony tekst, a drugie naciśnięcie wpisuje go ponownie — bez ponownej korekty AI. Skrót jest konfigurowalny.
-          - **Diagnostyka wydajności:** w zakładce *System* widać RTF (ile sekund pracy kosztuje sekunda mowy), czasy STT/AI, średnią kroczącą oraz przycisk benchmarku 10 s.
-          - **Kanał wydań działa:** ustawienie *Stabilne / Testowe* jest podłączone do aktualizatora — „Stabilne” pomija pre-releasy, „Testowe” je pokazuje, a zmiana kanału od razu uruchamia sprawdzenie.
-          - **Migracja z wersji 1.x (Python):** aktualizator przyjmuje teraz listę wydań GitHub (stare, domyślne źródło 1.x) i wybiera najnowsze *stabilne* wydanie, pomijając testy i szkice. Instrukcja: ustaw w starej wersji kanał **Stabilne**, kliknij „Sprawdź aktualizacje”, a jeśli to nie pomoże — pobierz instalator i odinstaluj starą wersję 1.0.0.
-          - Aktualizacje wykrywane w tle: kontrola co 30 minut i przy każdym otwarciu okna (nie tylko raz przy starcie), numer kompilacji w wersji i porównywanie przebudowań tej samej wersji, manifest pobierany z pominięciem cache CDN, powiadomienie HUD/baner o nowej wersji.
-          - Błyskawiczny start (~6 MB instalator), niskie zużycie pamięci i brak zewnętrznych środowisk uruchomieniowych (zero Pythona, zero WebView2).
-          - Dyktowanie zawsze w wybranym języku: polski kontekst startowy dla Whispera (koniec z duńskimi i angielskimi zdaniami z szumu), blokada fragmentów w obcym języku, wycinanie ciszy i pomijanie pustych okien.
-          - Korekta AI z budżetem 9 s: odpowiedź przetłumaczona, streszczająca lub odmowna jest odrzucana, a lokalny model jest wczytywany raz po starcie i trzymany w pamięci (keep_alive 30 min).
-          - Szybsze rozpoznawanie mowy: liczba wątków dobierana do rdzeni fizycznych, brak transkrypcji ciszy, ostrzeżenie, gdy model nie nadąża za mową.
-          - Autokorekta pisania w każdej aplikacji Windows: brakujące polskie znaki („slowo” → „słowo”, „dzien” → „dzień”), przestawione litery („neiodpowiedniej” → „nieodpowiedniej”) oraz opcjonalne literówki — z listą słów ignorowanych i pomijaniem pól haseł, terminali i menedżerów haseł.
-          - Dyktowanie na żywo: gotowe zdania są rozpoznawane i wpisywane w aktywnym oknie przy naturalnych pauzach, w ścisłej kolejności, bez czekania na koniec wypowiedzi.
-          - Niezawodne długie wypowiedzi: dzielenie nagrania na okna ciszy (Whisper bez kontekstu i bez gubienia pierwszych zdań) oraz wklejanie przez schowek z natychmiastowym przywróceniem jego zawartości.
-          - Niekradnący fokusu pływający pasek stanu podczas dyktowania (HUD) z licznikiem słów wpisanych na żywo, dynamiczna ikona stanu w zasobniku Windows i automatyczne zatrzymywanie po ciszy (VAD).
-          - Minimalistyczny interfejs (Ciemny / Jasny / Systemowy Windows) bez białego rozbłysku przy starcie + własny pasek tytułu z natywnym Aero Snap.
-          - Blokada wielu instancji (single instance mutex), atomowy zapis konfiguracji, bezpieczny eksport/import kopii JSON i rotowane logi w `%LOCALAPPDATA%\VoiceTyper`.
-          - Lokalny offline Whisper GGML, lokalna Ollama / OpenAI-compatible / Groq AI Polish & edycja `F10`, głosowe snippety ze zmiennymi, offline transkrypcja plików audio (WAV/MP3/FLAC/OGG/M4A → TXT/MD/SRT).
-          - Wbudowany aktualizator z obowiązkową weryfikacją integralności SHA-256.
+          ### Highlights
+          - **Cloud as the first choice (2.13.0):** Groq Whisper Cloud (whisper-large-v3-turbo) is now the first STT option — like dictation in mobile keyboards: ~1 s response, no large files on disk. When a cloud engine is active, the local models card can delete all local models in one click; onboarding asks whether you want the cloud (recommended) or offline.
+          - **Per-app terms (2.12.0):** each profile can add its own terms (repositories, surnames, codenames) injected into the model prompt before the personal dictionary — the hint only works in the matching window. Also: learning from corrections to app-inserted text and a weekly "time saved" report on the dashboard.
+          - **Code signing (2.11.0):** ready Authenticode pipeline (Azure Trusted Signing or a PFX certificate) — the exe is signed before packaging, with a timestamp, and `signtool verify` aborts the build on a bad signature. Without secrets the build behaves as before; see `SIGNING.md`.
+          - **Release hygiene (2.10.0):** `Cargo.lock` in the repository + `--locked` (reproducible builds), Dependabot for crates and GitHub Actions, advisory `cargo clippy` and `cargo audit` in CI, and a public `CHANGELOG.md`. No change in app behaviour.
+          - **Everyday conveniences (2.9.0):** one-click download of Ollama models (`ollama pull` in the background), **Groq key test** next to the key field, portable export/import of the dictionary and profiles (JSON without keys, merge import without deletion) and **Copy diagnostics** (version, engine, RTF, last log entries to the clipboard).
+          - **faster-whisper-server engine (2.8.0):** dictation through a local HTTP server (`faster-whisper-server`, Speaches, whisper.cpp server) — GPU on the server side, no second runtime in the installer. Auto-detection of ports 8000/8001/8080, connection test with a model list, support for `/v1/audio/transcriptions` and `/inference`, optional key in DPAPI.
+          - **GPU via Vulkan (2.7.0):** the installer carries the Vulkan engine — the Whisper model runs on the graphics card (NVIDIA/AMD/Intel), and without a GPU, driver or VRAM whisper.cpp falls back to the CPU itself, so one installer serves every machine. The `vulkan-1.dll` loader is bundled next to the exe. Compute mode and the toggle are in *System -> Performance diagnostics*.
+          - **Live recognition preview (2.6.0):** the HUD shows the growing sentence while you speak — the lightest downloaded model (`tiny`, 2 threads) recognises the last ~4 s of speech every ~0.9 s. This is **preview only**: text reaches the document after a pause, and the pace slows automatically when the computer cannot keep up. Toggle in *Panel -> Text preview in HUD*.
+          - **Ready-made profile templates (2.6.0):** Slack/Teams/Discord, email, code editor/terminal — pick from a list instead of typing process names.
+          - **Automatic model suggestion (2.6.0):** after the 10 s benchmark the app suggests `small-q5_1` or `base-q5_1` if the current model cannot keep up with speech; one click switches and loads the model in the background.
+          - **Background AI polish (2.5.0):** recognised text is typed immediately and the model corrects it a moment later — only if the cursor is still at the end of the inserted sentence (any key or a window change cancels the rewrite). The toggle is in *Speech & AI*, and the `ai_polish_async` log says whether the polish was applied.
+          - **Application profiles (2.5.0):** different format, AI Polish and per-app model instructions; matching by window process name with `*` support (e.g. `*teams*`), and an "Add for…" button that takes the app from your last dictation.
+          - **Self-learning personal dictionary (2.5.0):** words unknown to the dictionaries, repeated in your typing, go to approval and — once accepted — into the speech-recognition context and the autocorrect exclusion list.
+          - **HUD with text preview (2.5.0):** a two-line bar shows the last recognised words live; without the preview it stays compact.
+          - **Speed package (2.4.0):** the selected Whisper model is loaded in the background right after startup and after a model change, so the first dictation no longer waits 2–5 s for the file to be read from disk ("Model in memory" status in the *Speech & AI* tab).
+          - **Quantized models and presets:** the new `base-q5_1` (57 MB) and `small-q5_1` (190 MB) are ~3× faster than their full counterparts, and the **Speed / Balanced / Quality** presets set engine and model in one click.
+          - **Undo the last dictation:** the `Ctrl+Alt+Backspace` shortcut removes the last inserted text from the document, and pressing it again re-inserts it — without another AI polish. The shortcut is configurable.
+          - **Performance diagnostics:** the *System* tab shows RTF (how many seconds of work a second of speech costs), STT/AI timings, a rolling average and a 10 s benchmark button.
+          - **Release channels work:** the *Stable / Beta* setting is wired to the updater — "Stable" skips pre-releases, "Beta" shows them, and changing the channel immediately triggers a check.
+          - **Migration from 1.x (Python):** the updater now accepts the GitHub Releases list (the old default source for 1.x) and picks the newest *stable* release, skipping tests and drafts. Instructions: set the old version's channel to **Stable**, click "Check for updates", and if that does not help — download the installer and uninstall the old 1.0.0.
+          - Background update detection: checks every 30 minutes and whenever the window is opened (not only once at startup), the build number in the version and comparison of rebuilds of the same version, the manifest fetched with the CDN cache bypassed, and an HUD/banner notification about a new version.
+          - Fast startup (~6 MB installer), low memory usage and no external runtimes (zero Python, zero WebView2).
+          - Dictation always in the chosen language: Polish starting context for Whisper (no more Danish or English sentences from noise), blocking of foreign-language fragments, silence trimming and skipping of empty windows.
+          - AI polish with a 9 s budget: a translated, summarised or refused answer is rejected, and the local model is loaded once at startup and kept in memory (keep_alive 30 min).
+          - Faster speech recognition: thread count matched to physical cores, no transcription of silence, and a warning when the model cannot keep up with speech.
+          - Typing autocorrect in every Windows app: missing Polish diacritics ("slowo" -> "słowo", "dzien" -> "dzień"), swapped letters ("neiodpowiedniej" -> "nieodpowiedniej") and optional typos — with an ignore list and skipping of password fields, terminals and password managers.
+          - Live dictation: finished sentences are recognised and typed into the focused window at natural pauses, in strict order, without waiting for the end of the utterance.
+          - Reliable long utterances: splitting the recording on silence windows (Whisper without context and without losing the first sentences) and clipboard pasting with the previous clipboard content restored instantly.
+          - A focus-free floating status bar during dictation (HUD) with a live typed-word counter, a dynamic status icon in the Windows tray and automatic stop on silence (VAD).
+          - Minimalist interface (Dark / Light / Windows system) with no white flash at startup + a custom title bar with native Aero Snap.
+          - Single-instance lock, atomic configuration writes, safe JSON export/import and rotated logs in `%LOCALAPPDATA%\\VoiceTyper`.
+          - Local offline Whisper GGML, local Ollama / OpenAI-compatible / Groq AI Polish & `F10` editing, voice snippets with variables, offline audio transcription (WAV/MP3/FLAC/OGG/M4A -> TXT/MD/SRT).
+          - Built-in updater with mandatory SHA-256 integrity verification.
           "@
           gh release create $tag `
             dist/VoiceTyper-Setup.exe `
