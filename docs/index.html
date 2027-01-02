@@ -61,16 +61,16 @@
   </script>
 </head>
 <body>
-  <a class="skip-link" href="#main-content">Przejdź do treści</a>
+  <a class="skip-link" href="#main-content" data-i18n="a11y.skip">Przejdź do treści</a>
 
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand" href="#top" aria-label="VoiceTyper — strona główna">
+      <a class="brand" href="#top" aria-label="VoiceTyper — strona główna" data-i18n-aria="a11y.brandHome">
         <img class="brand-logo" src="favicon.svg" width="32" height="32" alt="">
         <span class="brand-name">VoiceTyper</span>
       </a>
 
-      <nav class="site-nav" aria-label="Nawigacja główna">
+      <nav class="site-nav" aria-label="Nawigacja główna" data-i18n-aria="a11y.mainNav">
         <a href="#funkcje" data-i18n="nav.features">Funkcje</a>
         <a href="#silniki" data-i18n="nav.engines">Silniki mowy</a>
         <a href="#prywatnosc" data-i18n="nav.privacy">Prywatność</a>
@@ -82,7 +82,7 @@
       <div class="header-actions">
         <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Switch language (PL / EN)" title="Switch language (PL / EN)">EN</button>
 
-        <button type="button" class="icon-button" id="theme-toggle" aria-label="Przełącz motyw kolorystyczny" title="Przełącz motyw (jasny / ciemny)">
+        <button type="button" class="icon-button" id="theme-toggle" aria-label="Przełącz motyw kolorystyczny" data-i18n-aria="a11y.theme" title="Przełącz motyw (jasny / ciemny)" data-i18n-title="a11y.themeTitle">
           <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"></circle>
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
@@ -98,7 +98,7 @@
             <polyline points="7 10 12 15 17 10"></polyline>
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
-          <span>Pobierz</span>
+          <span data-i18n="nav.download">Pobierz</span>
         </a>
       </div>
     </div>
@@ -112,7 +112,7 @@
             <span class="status-dot" aria-hidden="true"></span>
             <span>Windows 10 / 11 (64-bit)</span>
             <span class="sep" aria-hidden="true">·</span>
-            <span data-release-tag>Najnowsze wydanie</span>
+            <span data-release-tag data-i18n="release.latest">Najnowsze wydanie</span>
             <span class="sep" aria-hidden="true">·</span>
             <span>Open Source MIT</span>
           </div>
@@ -149,9 +149,9 @@
               <strong data-release-name>VoiceTyper-Setup.exe</strong>
             </span>
             <span class="sep" aria-hidden="true">·</span>
-            <span class="meta-item" data-release-size>Instalator per-user</span>
+            <span class="meta-item" data-release-size data-i18n="release.sizeFallbackHero">Instalator per-user</span>
             <span class="sep" aria-hidden="true">·</span>
-            <span class="meta-item" data-release-date>Zawsze najnowsza stabilna wersja</span>
+            <span class="meta-item" data-release-date data-i18n="release.dateFallbackHero">Zawsze najnowsza stabilna wersja</span>
             <span class="sep" aria-hidden="true">·</span>
             <a class="meta-link" data-sha-link href="https://github.com/rejson59/voice-typer/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>
           </div>
@@ -159,24 +159,24 @@
           <ul class="trust-list">
             <li>
               <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10.5 8 14.5 16 6"></polyline></svg>
-              Bez uprawnień administratora i bez Pythona
+              <span data-i18n="trust.noAdmin">Bez uprawnień administratora i bez Pythona</span>
             </li>
             <li>
               <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10.5 8 14.5 16 6"></polyline></svg>
-              Model offline <code>tiny</code> wbudowany w instalator
+              <span data-i18n-html="trust.offlineModel">Model offline <code>tiny</code> wbudowany w instalator</span>
             </li>
             <li>
               <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10.5 8 14.5 16 6"></polyline></svg>
-              Zero kont, subskrypcji i limitów dyktowania
+              <span data-i18n="trust.noAccounts">Zero kont, subskrypcji i limitów dyktowania</span>
             </li>
           </ul>
         </div>
 
-        <div class="hero-demo" aria-label="Interaktywny podgląd działania VoiceTyper">
-          <div class="demo-tabs" role="tablist" aria-label="Wybierz scenariusz demonstracji">
-            <button type="button" class="demo-tab is-active" role="tab" aria-selected="true" data-scenario="chat">Wiadomość</button>
-            <button type="button" class="demo-tab" role="tab" aria-selected="false" data-scenario="email">E-mail</button>
-            <button type="button" class="demo-tab" role="tab" aria-selected="false" data-scenario="rewrite">Edycja AI (F10)</button>
+        <div class="hero-demo" aria-label="Interaktywny podgląd działania VoiceTyper" data-i18n-aria="a11y.demoRegion">
+          <div class="demo-tabs" role="tablist" aria-label="Wybierz scenariusz demonstracji" data-i18n-aria="a11y.demoTabs">
+            <button type="button" class="demo-tab is-active" role="tab" aria-selected="true" data-scenario="chat" data-i18n="demo.tabChat">Wiadomość</button>
+            <button type="button" class="demo-tab" role="tab" aria-selected="false" data-scenario="email" data-i18n="demo.tabEmail">E-mail</button>
+            <button type="button" class="demo-tab" role="tab" aria-selected="false" data-scenario="rewrite" data-i18n="demo.tabRewrite">Edycja AI (F10)</button>
           </div>
 
           <div class="app-window">
@@ -185,12 +185,12 @@
                 <span></span><span></span><span></span>
               </div>
               <div class="window-title" id="demo-window-title">Komunikator · Aktywne pole tekstowe</div>
-              <button type="button" class="replay-btn" id="demo-replay" title="Odtwórz demonstrację ponownie">
+              <button type="button" class="replay-btn" id="demo-replay" title="Odtwórz demonstrację ponownie" data-i18n-title="demo.replayTitle">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="23 4 23 10 17 10"></polyline>
                   <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
                 </svg>
-                <span>Odtwórz</span>
+                <span data-i18n="demo.replay">Odtwórz</span>
               </button>
             </div>
 
@@ -206,7 +206,7 @@
           </div>
 
           <div class="floating-pill" id="demo-pill" data-state="listening">
-            <button type="button" class="pill-key" id="demo-key-btn" title="Kliknij, aby odtworzyć scenariusz">F9</button>
+            <button type="button" class="pill-key" id="demo-key-btn" title="Kliknij, aby odtworzyć scenariusz" data-i18n-title="demo.keyTitle">F9</button>
             <div class="pill-wave" aria-hidden="true">
               <span></span><span></span><span></span><span></span><span></span>
               <span></span><span></span><span></span><span></span>
@@ -222,22 +222,22 @@
 
     <section class="steps-section" aria-labelledby="steps-heading">
       <div class="container">
-        <h2 id="steps-heading" class="sr-only">Jak działa VoiceTyper w trzech krokach</h2>
+        <h2 id="steps-heading" class="sr-only" data-i18n="steps.heading">Jak działa VoiceTyper w trzech krokach</h2>
         <div class="steps-grid">
           <div class="step-item">
             <span class="step-num">01</span>
-            <h3>Przytrzymaj <kbd>F9</kbd></h3>
-            <p>Użyj klawisza, skrótu wieloklawiszowego (np. <kbd>Ctrl+Shift+Space</kbd>) albo bocznego przycisku myszy <kbd>X1</kbd>/<kbd>X2</kbd>. Możesz też włączyć tryb przełączania.</p>
+            <h3 data-i18n-html="steps.step1Title">Przytrzymaj <kbd>F9</kbd></h3>
+            <p data-i18n-html="steps.step1Desc">Użyj klawisza, skrótu wieloklawiszowego (np. <kbd>Ctrl+Shift+Space</kbd>) albo bocznego przycisku myszy <kbd>X1</kbd>/<kbd>X2</kbd>. Możesz też włączyć tryb przełączania.</p>
           </div>
           <div class="step-item">
             <span class="step-num">02</span>
-            <h3>Mów swobodnie</h3>
-            <p>Słowa pojawiają się na żywo w dowolnym polu tekstowym — w przeglądarce, Wordzie, Slacku czy edytorze kodu — już podczas mówienia.</p>
+            <h3 data-i18n="steps.step2Title">Mów swobodnie</h3>
+            <p data-i18n="steps.step2Desc">Słowa pojawiają się na żywo w dowolnym polu tekstowym — w przeglądarce, Wordzie, Slacku czy edytorze kodu — już podczas mówienia.</p>
           </div>
           <div class="step-item">
             <span class="step-num">03</span>
-            <h3>Puść — gotowe</h3>
-            <p>VoiceTyper domyka interpunkcję, usuwa powtórzenia na granicach zdań, przywraca głośność muzyki i cicho wraca do zasobnika.</p>
+            <h3 data-i18n="steps.step3Title">Puść — gotowe</h3>
+            <p data-i18n="steps.step3Desc">VoiceTyper domyka interpunkcję, usuwa powtórzenia na granicach zdań, przywraca głośność muzyki i cicho wraca do zasobnika.</p>
           </div>
         </div>
       </div>
@@ -246,9 +246,9 @@
     <section class="section" id="funkcje" aria-labelledby="features-heading">
       <div class="container">
         <div class="section-head">
-          <p class="eyebrow">Możliwości</p>
-          <h2 id="features-heading">Stworzony do codziennego pisania bez zacinania</h2>
-          <p class="section-desc">Każdy element — od przechwytywania dźwięku w pamięci po natywne wpisywanie znaków Unicode — zaprojektowano pod niskie opóźnienie i pełną kontrolę użytkownika.</p>
+          <p class="eyebrow" data-i18n="features.eyebrow">Możliwości</p>
+          <h2 id="features-heading" data-i18n="features.heading">Stworzony do codziennego pisania bez zacinania</h2>
+          <p class="section-desc" data-i18n="features.desc">Każdy element — od przechwytywania dźwięku w pamięci po natywne wpisywanie znaków Unicode — zaprojektowano pod niskie opóźnienie i pełną kontrolę użytkownika.</p>
         </div>
 
         <div class="bento-grid">
@@ -259,12 +259,12 @@
                 <line x1="12" y1="19" x2="20" y2="19"></line>
               </svg>
             </div>
-            <h3>Pisanie na żywo słowo po słowie</h3>
-            <p>W domyślnym trybie na żywo tekst pojawia się w aktywnym polu przez natywne Win32 <code>SendInput</code> (<code>KEYEVENTF_UNICODE</code>, opóźnienie &lt;1 ms) bez nadpisywania schowka. Stabilizacja <code>LocalAgreement</code> i zakładka audio 0,22 s eliminują migotanie oraz ucięte sylaby.</p>
+            <h3 data-i18n="feat.realtimeTitle">Pisanie na żywo słowo po słowie</h3>
+            <p data-i18n-html="feat.realtimeDesc">W domyślnym trybie na żywo tekst pojawia się w aktywnym polu przez natywne Win32 <code>SendInput</code> (<code>KEYEVENTF_UNICODE</code>, opóźnienie &lt;1 ms) bez nadpisywania schowka. Stabilizacja <code>LocalAgreement</code> i zakładka audio 0,22 s eliminują migotanie oraz ucięte sylaby.</p>
             <div class="feature-tags">
               <span>SendInput &lt;1 ms</span>
               <span>LocalAgreement</span>
-              <span>Auto-stop po ciszy</span>
+              <span data-i18n="tags.autoStop">Auto-stop po ciszy</span>
             </div>
           </article>
 
@@ -274,8 +274,8 @@
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
               </svg>
             </div>
-            <h3>Natywny Rust i lokalny Whisper GGML offline</h3>
-            <p>Aplikacja zajmuje zaledwie ~6 MB w instalatorze, startuje błyskawicznie bez ciężkich runtime'ów i uruchamia lokalne modele <strong>Whisper GGML</strong> (<code>tiny</code>, <code>base</code>, <code>small</code>, <code>large-v3-turbo-q5</code>) prosto w pamięci RAM.</p>
+            <h3 data-i18n="feat.nativeTitle">Natywny Rust i lokalny Whisper GGML offline</h3>
+            <p data-i18n-html="feat.nativeDesc">Aplikacja zajmuje zaledwie ~6 MB w instalatorze, startuje błyskawicznie bez ciężkich runtime'ów i uruchamia lokalne modele <strong>Whisper GGML</strong> (<code>tiny</code>, <code>base</code>, <code>small</code>, <code>large-v3-turbo-q5</code>) prosto w pamięci RAM.</p>
           </article>
 
           <article class="feature-card">
@@ -287,7 +287,7 @@
               </svg>
             </div>
             <h3 data-i18n="feat.liveTitle">Dyktowanie na żywo — zdania pojawiają się, gdy mówisz</h3>
-            <p data-i18n="feat.liveDesc">Gotowe zdania są rozpoznawane i wpisywane w aktywnym oknie przy naturalnych pauzach (czułość 0,4–2,0 s), w ścisłej kolejności i bez czekania na koniec wypowiedzi. Długie monologi są dzielone na okna ciszy, więc Whisper nigdy nie gubi początku, a wklejanie przez schowek natychmiast przywraca jego wcześniejszą zawartość.</p>
+            <p data-i18n="feat.liveDesc">Gotowe zdania są rozpoznawane i wpisywane w aktywnym oknie przy naturalnych pauzach (czułość 0,35–2,5 s), w ścisłej kolejności i bez czekania na koniec wypowiedzi. Długie monologi są dzielone na okna ciszy, więc Whisper nigdy nie gubi początku, a wklejanie przez schowek natychmiast przywraca jego wcześniejszą zawartość.</p>
           </article>
 
           <article class="feature-card">
@@ -307,7 +307,7 @@
                 <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
               </svg>
             </div>
-            <h3 data-i18n="feat.aiTitle">Głosowa edycja AI (<kbd>F10</kbd>) — także offline w Ollamie</h3>
+            <h3 data-i18n-html="feat.aiTitle">Głosowa edycja AI (<kbd>F10</kbd>) — także offline w Ollamie</h3>
             <p data-i18n="feat.aiDesc">Zaznacz tekst w dowolnym programie, przytrzymaj F10 i powiedz „skróć do dwóch zdań” lub „przetłumacz na angielski”. Działa z lokalną Ollamą (localhost), LM Studio / OpenAI-compatible albo Groq Cloud.</p>
           </article>
 
@@ -332,7 +332,7 @@
               </svg>
             </div>
             <h3 data-i18n="feat.snippetsTitle">Słownik, snippety głosowe i komendy</h3>
-            <p data-i18n="feat.snippetsDesc">Wieloliniowe szablony (np. „podpis formalny”, „notatka ze spotkania”) ze zmiennymi <code>{data}</code>, <code>{godzina}</code> i <code>{schowek}</code>, komendy edycji PL/EN oraz ochrona schowka.</p>
+            <p data-i18n-html="feat.snippetsDesc">Wieloliniowe szablony (np. „podpis formalny”, „notatka ze spotkania”) ze zmiennymi <code>{date}</code>, <code>{time}</code> i <code>{clipboard}</code>, komendy edycji PL/EN oraz ochrona schowka.</p>
           </article>
 
           <article class="feature-card feature-wide">
@@ -343,12 +343,12 @@
                 <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
               </svg>
             </div>
-            <h3>Dyktowanie na żywo, ergonomia zasobnika i aktualizacje w 2 sekundy</h3>
-            <p>VoiceTyper wpisuje gotowe zdania w trakcie mówienia (z licznikiem słów w pigułce HUD), nigdy nie gubi początku długiej wypowiedzi i wkleja tekst przez schowek z natychmiastowym przywróceniem jego zawartości. Do tego niekradnący fokusu pływający HUD ze wskaźnikiem poziomu głosu, dynamiczna ikona stanu w zasobniku Windows, auto-stop po ciszy (VAD), statystyki zaoszczędzonego czasu, bezpieczny eksport/import kopii konfiguracji JSON oraz weryfikowany aktualizator SHA-256.</p>
+            <h3 data-i18n="feat.trayTitle">Dyktowanie na żywo, ergonomia zasobnika i aktualizacje w 2 sekundy</h3>
+            <p data-i18n="feat.trayDesc">VoiceTyper wpisuje gotowe zdania w trakcie mówienia (z licznikiem słów w pigułce HUD), nigdy nie gubi początku długiej wypowiedzi i wkleja tekst przez schowek z natychmiastowym przywróceniem jego zawartości. Do tego niekradnący fokusu pływający HUD ze wskaźnikiem poziomu głosu, dynamiczna ikona stanu w zasobniku Windows, auto-stop po ciszy (VAD), statystyki zaoszczędzonego czasu, bezpieczny eksport/import kopii konfiguracji JSON oraz weryfikowany aktualizator SHA-256.</p>
             <div class="feature-tags">
               <span>Audio Ducking</span>
-              <span>Boczne przyciski myszy</span>
-              <span>Benchmark WER modeli</span>
+              <span data-i18n="tags.mouseButtons">Boczne przyciski myszy</span>
+              <span data-i18n="tags.werBenchmark">Benchmark WER modeli</span>
               <span>Auto-rollback</span>
             </div>
           </article>
@@ -359,76 +359,76 @@
     <section class="section section-alt" id="silniki" aria-labelledby="engines-heading">
       <div class="container">
         <div class="section-head">
-          <p class="eyebrow">Silniki rozpoznawania mowy</p>
-          <h2 id="engines-heading">Wybierz szybkość, dokładność i poziom prywatności</h2>
-          <p class="section-desc">Wszystkie lokalne silniki działają bez limitów i bez połączenia z siecią po pobraniu wag. W ustawieniach dostępny jest też wbudowany benchmark porównujący czas i WER na Twoim głosie.</p>
+          <p class="eyebrow" data-i18n="engines.eyebrow">Silniki rozpoznawania mowy</p>
+          <h2 id="engines-heading" data-i18n="engines.heading">Wybierz szybkość, dokładność i poziom prywatności</h2>
+          <p class="section-desc" data-i18n="engines.desc">Wszystkie lokalne silniki działają bez limitów i bez połączenia z siecią po pobraniu wag. W ustawieniach dostępny jest też wbudowany benchmark porównujący czas i WER na Twoim głosie.</p>
         </div>
 
         <div class="table-wrap">
           <table class="engines-table">
             <thead>
               <tr>
-                <th>Model / silnik</th>
-                <th>Tryb pracy</th>
-                <th>Szybkość</th>
-                <th>Jakość po polsku</th>
-                <th>Najlepszy do</th>
+                <th data-i18n="engines.thModel">Model / silnik</th>
+                <th data-i18n="engines.thMode">Tryb pracy</th>
+                <th data-i18n="engines.thSpeed">Szybkość</th>
+                <th data-i18n="engines.thQuality">Jakość po polsku</th>
+                <th data-i18n="engines.thBest">Najlepszy do</th>
               </tr>
             </thead>
             <tbody>
               <tr class="is-recommended">
                 <td>
                   <strong>Whisper Small (GGML)</strong>
-                  <span class="pill-tag pill-accent">Polecany</span>
-                  <div class="cell-sub">Natywny lokalny Whisper w Rust (466 MB)</div>
+                  <span class="pill-tag pill-accent" data-i18n="engines.recommended">Polecany</span>
+                  <div class="cell-sub" data-i18n="engines.row1Sub">Natywny lokalny Whisper w Rust (466 MB)</div>
                 </td>
-                <td><span class="badge-offline">100% offline</span></td>
-                <td>Szybki na CPU</td>
-                <td>Bardzo wysoka</td>
-                <td>Codzienne dyktowanie po polsku bez chmury i bez GPU</td>
+                <td><span class="badge-offline" data-i18n="engines.offline">100% offline</span></td>
+                <td data-i18n="engines.row1Speed">Szybki na CPU</td>
+                <td data-i18n="engines.row1Quality">Bardzo wysoka</td>
+                <td data-i18n="engines.row1Best">Codzienne dyktowanie po polsku bez chmury i bez GPU</td>
               </tr>
               <tr>
                 <td>
                   <strong>Whisper Tiny / Base (GGML)</strong>
-                  <span class="pill-tag">Ultralekki</span>
-                  <div class="cell-sub">75 MB / 142 MB · pobierane 1-klikiem do LocalAppData</div>
+                  <span class="pill-tag" data-i18n="engines.ultralight">Ultralekki</span>
+                  <div class="cell-sub" data-i18n="engines.row2Sub">75 MB / 142 MB · pobierane 1-klikiem do LocalAppData</div>
                 </td>
-                <td><span class="badge-offline">100% offline</span></td>
-                <td>Błyskawiczny</td>
-                <td>Dobra</td>
-                <td>Laptopy z małą ilością RAM i błyskawiczne notatki</td>
+                <td><span class="badge-offline" data-i18n="engines.offline">100% offline</span></td>
+                <td data-i18n="engines.row2Speed">Błyskawiczny</td>
+                <td data-i18n="engines.row2Quality">Dobra</td>
+                <td data-i18n="engines.row2Best">Laptopy z małą ilością RAM i błyskawiczne notatki</td>
               </tr>
               <tr>
                 <td>
                   <strong>Whisper Large v3 Turbo Q5</strong>
-                  <div class="cell-sub">547 MB · kwantyzowany model klasy studyjnej</div>
+                  <div class="cell-sub" data-i18n="engines.row3Sub">547 MB · kwantyzowany model klasy studyjnej</div>
                 </td>
-                <td><span class="badge-offline">100% offline</span></td>
-                <td>Średni / szybki</td>
-                <td>Najwyższa lokalnie</td>
-                <td>Długie transkrypcje plików audio i terminologia techniczna</td>
+                <td><span class="badge-offline" data-i18n="engines.offline">100% offline</span></td>
+                <td data-i18n="engines.row3Speed">Średni / szybki</td>
+                <td data-i18n="engines.row3Quality">Najwyższa lokalnie</td>
+                <td data-i18n="engines.row3Best">Długie transkrypcje plików audio i terminologia techniczna</td>
               </tr>
               <tr>
                 <td>
-                  <strong>Lokalna Ollama / OpenAI-compatible</strong>
-                  <span class="pill-tag">100% lokalne AI</span>
-                  <div class="cell-sub">Korekta AI Polish i edycja zaznaczenia F10 na localhost</div>
+                  <strong data-i18n="engines.row4Name">Lokalna Ollama / OpenAI-compatible</strong>
+                  <span class="pill-tag" data-i18n="engines.localAI">100% lokalne AI</span>
+                  <div class="cell-sub" data-i18n="engines.row4Sub">Korekta AI Polish i edycja zaznaczenia F10 na localhost</div>
                 </td>
-                <td><span class="badge-offline">Zero chmury</span></td>
-                <td>Zależy od modelu</td>
-                <td>Bardzo wysoka</td>
-                <td>Prywatne redagowanie tekstów bez wysyłania danych poza PC</td>
+                <td><span class="badge-offline" data-i18n="engines.noCloud">Zero chmury</span></td>
+                <td data-i18n="engines.row4Speed">Zależy od modelu</td>
+                <td data-i18n="engines.row4Quality">Bardzo wysoka</td>
+                <td data-i18n="engines.row4Best">Prywatne redagowanie tekstów bez wysyłania danych poza PC</td>
               </tr>
               <tr>
                 <td>
                   <strong>Groq Whisper / Deepgram Nova-3</strong>
-                  <span class="pill-tag">Opcjonalne BYOK</span>
-                  <div class="cell-sub">Własny klucz API szyfrowany Windows DPAPI</div>
+                  <span class="pill-tag" data-i18n="engines.byok">Opcjonalne BYOK</span>
+                  <div class="cell-sub" data-i18n="engines.row5Sub">Własny klucz API szyfrowany Windows DPAPI</div>
                 </td>
-                <td><span class="badge-cloud">Własny klucz API</span></td>
+                <td><span class="badge-cloud" data-i18n="engines.apiKey">Własny klucz API</span></td>
                 <td>~150–300 ms</td>
-                <td>Najwyższa</td>
-                <td>Ultraniski czas reakcji na bardzo słabym CPU</td>
+                <td data-i18n="engines.row5Quality">Najwyższa</td>
+                <td data-i18n="engines.row5Best">Ultraniski czas reakcji na bardzo słabym CPU</td>
               </tr>
             </tbody>
           </table>
@@ -440,27 +440,27 @@
       <div class="container">
         <div class="privacy-panel">
           <div class="privacy-intro">
-            <p class="eyebrow">Prywatność i bezpieczeństwo</p>
-            <h2 id="privacy-heading">Twój głos zostaje w pamięci RAM</h2>
-            <p>VoiceTyper powstał jako narzędzie prywatne z założenia — bez telemetrii, bez zakładania konta i bez wysyłania mikrofonu na cudze serwery.</p>
+            <p class="eyebrow" data-i18n="privacy.eyebrow">Prywatność i bezpieczeństwo</p>
+            <h2 id="privacy-heading" data-i18n="privacy.heading">Twój głos zostaje w pamięci RAM</h2>
+            <p data-i18n="privacy.intro">VoiceTyper powstał jako narzędzie prywatne z założenia — bez telemetrii, bez zakładania konta i bez wysyłania mikrofonu na cudze serwery.</p>
           </div>
 
           <div class="privacy-grid">
             <div class="privacy-item">
-              <h3>Audio nigdy nie trafia na dysk</h3>
-              <p>Strumień z mikrofonu jest przetwarzany wyłącznie w buforach RAM i natychmiast czyszczony po transkrypcji. Pliki dźwiękowe nie są tworzone nawet tymczasowo.</p>
+              <h3 data-i18n="privacy.item1Title">Audio nigdy nie trafia na dysk</h3>
+              <p data-i18n="privacy.item1Desc">Strumień z mikrofonu jest przetwarzany wyłącznie w buforach RAM i natychmiast czyszczony po transkrypcji. Pliki dźwiękowe nie są tworzone nawet tymczasowo.</p>
             </div>
             <div class="privacy-item">
-              <h3>Offline do wyboru</h3>
-              <p>Silnik rozpoznawania wybierasz wprost: chmura Groq (whisper-large-v3-turbo, zalecana) albo offline 100% — lokalny Whisper GGML albo własny serwer STT. Tryby chmurowe wymagają świadomego podania własnego klucza API.</p>
+              <h3 data-i18n="privacy.item2Title">Offline do wyboru</h3>
+              <p data-i18n="privacy.item2Desc">Silnik rozpoznawania wybierasz wprost: chmura Groq (whisper-large-v3-turbo, zalecana) albo offline 100% — lokalny Whisper GGML albo własny serwer STT. Tryby chmurowe wymagają świadomego podania własnego klucza API.</p>
             </div>
             <div class="privacy-item">
-              <h3>Szyfrowanie Windows DPAPI</h3>
-              <p>Opcjonalna historia dyktowań (którą możesz całkowicie wyłączyć) oraz opcjonalne klucze API są szyfrowane systemowym mechanizmem Windows DPAPI powiązanym z Twoim kontem.</p>
+              <h3 data-i18n="privacy.item3Title">Szyfrowanie Windows DPAPI</h3>
+              <p data-i18n="privacy.item3Desc">Opcjonalna historia dyktowań (którą możesz całkowicie wyłączyć) oraz opcjonalne klucze API są szyfrowane systemowym mechanizmem Windows DPAPI powiązanym z Twoim kontem.</p>
             </div>
             <div class="privacy-item">
-              <h3>Otwarty kod i sumy SHA-256</h3>
-              <p>Cały kod źródłowy oraz proces budowania instalatora w GitHub Actions są publiczne na licencji MIT. Każde wydanie publikuje zweryfikowany plik <code>SHA256SUMS.txt</code>.</p>
+              <h3 data-i18n="privacy.item4Title">Otwarty kod i sumy SHA-256</h3>
+              <p data-i18n-html="privacy.item4Desc">Cały kod źródłowy oraz proces budowania instalatora w GitHub Actions są publiczne na licencji MIT. Każde wydanie publikuje zweryfikowany plik <code>SHA256SUMS.txt</code>.</p>
             </div>
           </div>
         </div>
@@ -470,37 +470,37 @@
     <section class="section section-alt" id="pobierz" aria-labelledby="download-heading">
       <div class="container">
         <div class="section-head">
-          <p class="eyebrow">Pobieranie i instalacja</p>
-          <h2 id="download-heading">Natywna aplikacja w Rust — błyskawiczny start, zero ciężkich środowisk</h2>
-          <p class="section-desc">Samodzielny plik wykonywalny dla Windows 10/11 (x64) bez Pythona, bez Electrona i bez WebView2. Instaluje się wyłącznie w katalogu użytkownika (bez UAC) ze skrótem w Menu Start i pełnym deinstalatorem.</p>
+          <p class="eyebrow" data-i18n="download.eyebrow">Pobieranie i instalacja</p>
+          <h2 id="download-heading" data-i18n="download.heading">Natywna aplikacja w Rust — błyskawiczny start, zero ciężkich środowisk</h2>
+          <p class="section-desc" data-i18n="download.desc">Samodzielny plik wykonywalny dla Windows 10/11 (x64) bez Pythona, bez Electrona i bez WebView2. Instaluje się wyłącznie w katalogu użytkownika (bez UAC) ze skrótem w Menu Start i pełnym deinstalatorem.</p>
         </div>
 
         <div class="download-layout">
           <div class="download-card">
             <div class="download-card-head">
               <div>
-                <span class="pill-tag pill-success">Stabilne wydanie Windows (Rust)</span>
-                <h3 data-release-title>VoiceTyper v2.0.0 dla Windows (64-bit)</h3>
+                <span class="pill-tag pill-success" data-i18n="download.stableBadge">Stabilne wydanie Windows (Rust)</span>
+                <h3 data-release-title data-i18n="release.titleFallback">VoiceTyper dla Windows (64-bit)</h3>
               </div>
-              <div class="download-version" data-release-tag-short>v2.0.0</div>
+              <div class="download-version" data-release-tag-short>latest</div>
             </div>
 
             <dl class="release-facts">
               <div>
-                <dt>Plik instalatora</dt>
+                <dt data-i18n="download.factFile">Plik instalatora</dt>
                 <dd><code>VoiceTyper-Setup.exe</code></dd>
               </div>
               <div>
-                <dt>Rozmiar</dt>
-                <dd data-release-size>Lekka natywna binarka Rust</dd>
+                <dt data-i18n="download.factSize">Rozmiar</dt>
+                <dd data-release-size data-i18n="release.sizeFallbackCard">Lekka natywna binarka Rust</dd>
               </div>
               <div>
-                <dt>Data publikacji</dt>
-                <dd data-release-date>Najnowsze wydanie na GitHubie</dd>
+                <dt data-i18n="download.factDate">Data publikacji</dt>
+                <dd data-release-date data-i18n="release.dateFallbackCard">Najnowsze wydanie na GitHubie</dd>
               </div>
               <div>
-                <dt>Wymagania</dt>
-                <dd>Windows 10 / 11 (x64), mikrofon</dd>
+                <dt data-i18n="download.factRequirements">Wymagania</dt>
+                <dd data-i18n="download.requirements">Windows 10 / 11 (x64), mikrofon</dd>
               </div>
             </dl>
 
@@ -511,43 +511,43 @@
                   <polyline points="7 10 12 15 17 10"></polyline>
                   <line x1="12" y1="15" x2="12" y2="3"></line>
                 </svg>
-                <span>Pobierz VoiceTyper-Setup.exe</span>
+                <span data-i18n="download.button">Pobierz VoiceTyper-Setup.exe</span>
               </a>
             </div>
 
-            <p class="download-autoupdate" data-i18n="download.autoUpdate">Po instalacji VoiceTyper sam sprawdza nowe wydania w tle (co 30 minut i przy każdym otwarciu okna) i pokazuje dokładny numer kompilacji, np. „2.3.2 (build 114)”, w panelu bocznym oraz w zakładce System.</p>
+            <p class="download-autoupdate" data-i18n="download.autoUpdate">Po instalacji VoiceTyper sam sprawdza nowe wydania w tle (co 30 minut i przy każdym otwarciu okna) i pokazuje dokładny numer kompilacji, np. „2.13.0 (build 157)”, w panelu bocznym oraz w zakładce System.</p>
 
             <div class="download-links">
               <a data-sha-link href="https://github.com/rejson59/voice-typer/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>
-              <a href="update-manifest.json">Manifest aktualizacji (JSON)</a>
-              <a data-release-page-link href="https://github.com/rejson59/voice-typer/releases/latest" target="_blank" rel="noopener noreferrer">Opis wydania</a>
-              <a href="https://github.com/rejson59/voice-typer" target="_blank" rel="noopener noreferrer">Repozytorium GitHub</a>
+              <a href="update-manifest.json" data-i18n="download.linkManifest">Manifest aktualizacji (JSON)</a>
+              <a data-release-page-link href="https://github.com/rejson59/voice-typer/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="download.linkNotes">Opis wydania</a>
+              <a href="https://github.com/rejson59/voice-typer" target="_blank" rel="noopener noreferrer" data-i18n="download.linkRepo">Repozytorium GitHub</a>
             </div>
           </div>
 
           <div class="install-notes">
             <div class="note-card">
-              <h3>Instrukcja instalacji krok po kroku</h3>
-              <p><strong>1.</strong> Pobierz <code>VoiceTyper-Setup.exe</code> i uruchom instalator (nie wymaga uprawnień administratora).<br>
+              <h3 data-i18n="install.title">Instrukcja instalacji krok po kroku</h3>
+              <p data-i18n-html="install.steps"><strong>1.</strong> Pobierz <code>VoiceTyper-Setup.exe</code> i uruchom instalator (nie wymaga uprawnień administratora).<br>
               <strong>2.</strong> Instalator utworzy skrót w Menu Start i opcjonalnie na pulpicie oraz doda wpis do panelu odinstalowania Windows.<br>
               <strong>3.</strong> Przy pierwszym starcie 3-krokowy kreator skalibruje mikrofon i pobierze wybrany model Whisper offline do <code>%LOCALAPPDATA%\VoiceTyper\models</code>.<br>
               <strong>4.</strong> Przytrzymaj <kbd>F9</kbd> w dowolnym programie, aby dyktować.</p>
             </div>
 
             <div class="note-card" id="migracja">
-              <h3>Masz jeszcze wersję 1.0.0 (Python) i nie widzisz aktualizacji?</h3>
-              <p>Wersja <strong>1.x</strong> to poprzednia linia wydań (Python, ostatnia kompilacja to <strong>build 85</strong>). Jej okno „Aktualizacje” domyślnie patrzy na <em>kanał testowy</em>, w którym najnowsze wydanie to build 82 — dlatego pokazuje „Aktualna”. Aby przejść na obecną wersję (Rust 2.x):<br>
-              <strong>1.</strong> W starym oknie ustaw <strong>Kanał wydań → Stabilne</strong> i kliknij „Sprawdź aktualizacje”. Powinno pokazać <strong>2.3.x (build 114 lub nowszy)</strong>.<br>
+              <h3 data-i18n="migrate.title">Masz jeszcze wersję 1.0.0 (Python) i nie widzisz aktualizacji?</h3>
+              <p data-i18n-html="migrate.body">Wersja <strong>1.x</strong> to poprzednia linia wydań (Python, ostatnia kompilacja to <strong>build 85</strong>). Jej okno „Aktualizacje” domyślnie patrzy na <em>kanał testowy</em>, w którym najnowsze wydanie to build 82 — dlatego pokazuje „Aktualna”. Aby przejść na obecną wersję (Rust 2.x):<br>
+              <strong>1.</strong> W starym oknie ustaw <strong>Kanał wydań → Stabilne</strong> i kliknij „Sprawdź aktualizacje”. Powinno pokazać <strong>2.13.0 (build 157 lub nowszy)</strong>.<br>
               <strong>2.</strong> Jeśli tak się nie stanie, pobierz <code>VoiceTyper-Setup.exe</code> przyciskiem powyżej — instalator nowej wersji możesz uruchomić bezpośrednio.<br>
               <strong>3.</strong> Odinstaluj starą wersję 1.0.0 (Ustawienia → Aplikacje → VoiceTyper), żeby nie działały dwie kopie i nie walczyły o skrót <kbd>F9</kbd>. Ustawienia starej wersji nie są przenoszone — nowa ma własny kreator konfiguracji.</p>
             </div>
 
             <div class="note-card">
-              <h3>Weryfikacja integralności (PowerShell)</h3>
-              <p>Porównaj sumę kontrolną pobranego instalatora z oficjalnym <code>SHA256SUMS.txt</code> lub <code>update-manifest.json</code>:</p>
+              <h3 data-i18n="verify.title">Weryfikacja integralności (PowerShell)</h3>
+              <p data-i18n-html="verify.intro">Porównaj sumę kontrolną pobranego instalatora z oficjalnym <code>SHA256SUMS.txt</code> lub <code>update-manifest.json</code>:</p>
               <div class="code-box">
                 <code id="hash-command">Get-FileHash "$env:USERPROFILE\Downloads\VoiceTyper-Setup.exe" -Algorithm SHA256</code>
-                <button type="button" class="copy-btn" id="copy-hash-btn" aria-label="Kopiuj polecenie PowerShell">Kopiuj</button>
+                <button type="button" class="copy-btn" id="copy-hash-btn" aria-label="Kopiuj polecenie PowerShell" data-i18n-aria="verify.copyAria" data-i18n="verify.copy">Kopiuj</button>
               </div>
             </div>
           </div>
@@ -566,147 +566,147 @@
         <div class="changelog-grid" id="changelog-list" aria-live="polite">
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.13.0 · Chmura</strong>
-              <span>Jak GoBart</span>
+              <strong data-i18n="log.1.tag">v2.13.0 · Chmura</strong>
+              <span data-i18n="log.1.badge">Jak GoBart</span>
             </div>
-            <h3>Chmura jako pierwszy wybór — jak GoBart</h3>
-            <p>Silnik <strong>Groq Whisper Cloud</strong> (whisper-large-v3-turbo) jest teraz pierwszą i wyróżnioną opcją STT — jak dyktowanie w klawiaturze GoBart: ok. 1 s odpowiedzi, wysoka jakość polszczyzny i zero dużych plików na dysku. Offline zostaje pierwszą ścieżką boczną (lokalny Whisper z własną kwantyzacją, własny serwer STT). Przy silniku chmurowym karta lokalnych modeli pokazuje łącznie zajmowaną objętość i pozwala <strong>usunąć wszystkie pliki jednym kliknięciem</strong> (dwukrotne kliknięcie jako potwierdzenie). Onboarding pyta teraz, czy chcesz chmurę (zalecane), czy offline.</p>
+            <h3 data-i18n="log.1.title">Chmura jako pierwszy wybór — jak GoBart</h3>
+            <p data-i18n-html="log.1.body">Silnik <strong>Groq Whisper Cloud</strong> (whisper-large-v3-turbo) jest teraz pierwszą i wyróżnioną opcją STT — jak dyktowanie w klawiaturze GoBart: ok. 1 s odpowiedzi, wysoka jakość polszczyzny i zero dużych plików na dysku. Offline zostaje pierwszą ścieżką boczną (lokalny Whisper z własną kwantyzacją, własny serwer STT). Przy silniku chmurowym karta lokalnych modeli pokazuje łącznie zajmowaną objętość i pozwala <strong>usunąć wszystkie pliki jednym kliknięciem</strong> (dwukrotne kliknięcie jako potwierdzenie). Onboarding pyta teraz, czy chcesz chmurę (zalecane), czy offline.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.12.0 · Kontekst</strong>
-              <span>Per aplikacja</span>
+              <strong data-i18n="log.2.tag">v2.12.0 · Kontekst</strong>
+              <span data-i18n="log.2.badge">Per aplikacja</span>
             </div>
-            <h3>Ten sam dźwięk, inny kontekst</h3>
-            <p>Każdy profil może nieść <strong>własne terminy</strong> — nazwy repozytoriów i komend w edytorze, nazwiska klientów w mailu, kryptonimy w czacie — które trafiają do promptu modelu <em>przed</em> słownikiem osobistym, ale tylko w oknie, które pasuje do profilu. Szablony mają gotowe przykłady, a przycisk <strong>„Dodaj dla &lt;aplikacja&gt;”</strong> nie tworzy już duplikatów. Doszły dwie werki z tych samych zabaw: słowniki personal grają po korekcie tekstu wstawionego przez aplikację (typo naprawiony w dokumencie = trzy wystąpienia w jednym kliknięciu) i dashboard ma tygodniowy raport <strong>„Ten tydzień”</strong> — oszczędność czasu, liczba dyktowań i słów.</p>
+            <h3 data-i18n="log.2.title">Ten sam dźwięk, inny kontekst</h3>
+            <p data-i18n-html="log.2.body">Każdy profil może nieść <strong>własne terminy</strong> — nazwy repozytoriów i komend w edytorze, nazwiska klientów w mailu, kryptonimy w czacie — które trafiają do promptu modelu <em>przed</em> słownikiem osobistym, ale tylko w oknie, które pasuje do profilu. Szablony mają gotowe przykłady, a przycisk <strong>„Dodaj dla &lt;aplikacja&gt;”</strong> nie tworzy już duplikatów. Doszło też uczenie się słowników personalnych z korekt tekstu wstawionego przez aplikację (poprawka litery w dokumencie = trzy wystąpienia na raz) oraz tygodniowy raport <strong>„Ten tydzień”</strong> na dashboardzie — zaoszczędzony czas, liczba dyktowań i słów.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.11.0 · Podpis</strong>
-              <span>Bez „Nieznanego wydawcy”</span>
+              <strong data-i18n="log.3.tag">v2.11.0 · Podpis</strong>
+              <span data-i18n="log.3.badge">Bez „Nieznanego wydawcy”</span>
             </div>
-            <h3>Gotowość na podpis cyfrowy</h3>
-            <p>Pipeline Authenticode jest w repo i czeka na certyfikat: <code>scripts/sign-file.ps1</code> obsługuje <strong>Azure Trusted Signing</strong> (klucz zostaje w HSM, certyfikat odnawiany automatycznie — dokładnie to, czego oczekuje SmartScreen) oraz klasyczny <strong>certyfikat PFX</strong> z sekretów. Exe podpisujemy <em>przed</em> pakowaniem do instalatora, każdy podpis ma timestamp, a <code>signtool verify /pa</code> przerywa build przy złym podpisie. Konfiguracja krok po kroku jest w <code>SIGNING.md</code>; bez sekretów wszystko działa jak dotąd.</p>
+            <h3 data-i18n="log.3.title">Gotowość na podpis cyfrowy</h3>
+            <p data-i18n-html="log.3.body">Pipeline Authenticode jest w repo i czeka na certyfikat: <code>scripts/sign-file.ps1</code> obsługuje <strong>Azure Trusted Signing</strong> (klucz zostaje w HSM, certyfikat odnawiany automatycznie — dokładnie to, czego oczekuje SmartScreen) oraz klasyczny <strong>certyfikat PFX</strong> z sekretów. Exe podpisujemy <em>przed</em> pakowaniem do instalatora, każdy podpis ma timestamp, a <code>signtool verify /pa</code> przerywa build przy złym podpisie. Konfiguracja krok po kroku jest w <code>SIGNING.md</code>; bez sekretów wszystko działa jak dotąd.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.10.0 · Jakość</strong>
-              <span>Powtarzalne buildy</span>
+              <strong data-i18n="log.4.tag">v2.10.0 · Jakość</strong>
+              <span data-i18n="log.4.badge">Powtarzalne buildy</span>
             </div>
-            <h3>Ten sam instalator, za każdym razem</h3>
-            <p><code>Cargo.lock</code> trafił do repozytorium, a każdy build używa <code>--locked</code> — zależności nie mogą się już zmienić „przy okazji" między jednym wydaniem a drugim. Dependabot pilnuje crate'ów i akcji GitHub (tygodniowe, pogrupowane PR-y; major <code>egui</code>, <code>eframe</code> i <code>whisper-rs</code> świadomie poza automatem, bo wymagają ręcznych testów audio i UI), a <code>cargo clippy</code> i <code>cargo audit</code> raportują w CI w trybie doradczym. Pierwszy publiczny <a href="https://github.com/rejson59/voice-typer/blob/main/CHANGELOG.md">CHANGELOG</a> zbiera całą drogę od 2.4.0. Zachowanie aplikacji bez zmian.</p>
+            <h3 data-i18n="log.4.title">Ten sam instalator, za każdym razem</h3>
+            <p data-i18n-html="log.4.body"><code>Cargo.lock</code> trafił do repozytorium, a każdy build używa <code>--locked</code> — zależności nie mogą się już zmienić „przy okazji” między jednym wydaniem a drugim. Dependabot pilnuje crate'ów i akcji GitHub (tygodniowe, pogrupowane PR-y; major <code>egui</code>, <code>eframe</code> i <code>whisper-rs</code> świadomie poza automatem, bo wymagają ręcznych testów audio i UI), a <code>cargo clippy</code> i <code>cargo audit</code> raportują w CI w trybie doradczym. Pierwszy publiczny <a href="https://github.com/rejson59/voice-typer/blob/main/CHANGELOG.md">CHANGELOG</a> zbiera całą drogę od 2.4.0. Zachowanie aplikacji bez zmian.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.9.0 · Wygody</strong>
-              <span>Mniej klikania</span>
+              <strong data-i18n="log.5.tag">v2.9.0 · Wygody</strong>
+              <span data-i18n="log.5.badge">Mniej klikania</span>
             </div>
-            <h3>Model pobierze się sam, a ustawienia pójdą z Tobą</h3>
-            <p>Brak modelu w Ollamie? Jedno kliknięcie uruchamia <code>ollama pull</code> <strong>w tle</strong> — okno zostaje responsywne, a po zakończeniu lista modeli odświeża się sama. Przy polu klucza Groq jest teraz <strong>Sprawdź klucz</strong> (zapytanie o listę modeli, żadnego audio). Słownik osobisty i profile aplikacji można <strong>wyeksportować do JSON-a</strong> bez kluczy, statystyk i historii i <strong>zaimportować na innym komputerze</strong> — import scala z obecnymi ustawieniami i niczego nie kasuje. A przy zgłoszeniu problemu wystarczy <strong>Kopiuj diagnostykę</strong>: wersja, silnik, RTF i ostatnie 40 wpisów logu lądują w schowku.</p>
+            <h3 data-i18n="log.5.title">Model pobierze się sam, a ustawienia pójdą z Tobą</h3>
+            <p data-i18n-html="log.5.body">Brak modelu w Ollamie? Jedno kliknięcie uruchamia <code>ollama pull</code> <strong>w tle</strong> — okno zostaje responsywne, a po zakończeniu lista modeli odświeża się sama. Przy polu klucza Groq jest teraz <strong>Sprawdź klucz</strong> (zapytanie o listę modeli, żadnego audio). Słownik osobisty i profile aplikacji można <strong>wyeksportować do JSON-a</strong> bez kluczy, statystyk i historii i <strong>zaimportować na innym komputerze</strong> — import scala z obecnymi ustawieniami i niczego nie kasuje. A przy zgłoszeniu problemu wystarczy <strong>Kopiuj diagnostykę</strong>: wersja, silnik, RTF i ostatnie 40 wpisów logu lądują w schowku.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.8.0 · faster-whisper</strong>
-              <span>Wybierasz silnik</span>
+              <strong data-i18n="log.6.tag">v2.8.0 · faster-whisper</strong>
+              <span data-i18n="log.6.badge">Wybierasz silnik</span>
             </div>
-            <h3>Dyktowanie przez własny serwer faster-whisper</h3>
-            <p>Nowy silnik <strong>faster-whisper-server (lokalny)</strong> rozmawia z serwerem, który już masz: <code>faster-whisper-server</code>, Speaches albo whisper.cpp server. Podajesz tylko adres bazowy — VoiceTyper sam dokleja <code>/v1/audio/transcriptions</code> lub wykrywa <code>/inference</code>. Przycisk <strong>Wykryj serwer</strong> przeskanuje porty 8000, 8001 i 8080, <strong>Sprawdź połączenie</strong> pokaże modele serwera, a klucz API (gdy potrzebny) jest szyfrowany DPAPI. GPU i kwantyzację wybiera serwer, więc instalator VoiceTypera nie puchnie o drugi stos ML.</p>
+            <h3 data-i18n="log.6.title">Dyktowanie przez własny serwer faster-whisper</h3>
+            <p data-i18n-html="log.6.body">Nowy silnik <strong>faster-whisper-server (lokalny)</strong> rozmawia z serwerem, który już masz: <code>faster-whisper-server</code>, Speaches albo whisper.cpp server. Podajesz tylko adres bazowy — VoiceTyper sam dokleja <code>/v1/audio/transcriptions</code> lub wykrywa <code>/inference</code>. Przycisk <strong>Wykryj serwer</strong> przeskanuje porty 8000, 8001 i 8080, <strong>Sprawdź połączenie</strong> pokaże modele serwera, a klucz API (gdy potrzebny) jest szyfrowany DPAPI. GPU i kwantyzację wybiera serwer, więc instalator VoiceTypera nie puchnie o drugi stos ML.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.7.0 · Vulkan</strong>
-              <span>GPU w standardzie</span>
+              <strong data-i18n="log.7.tag">v2.7.0 · Vulkan</strong>
+              <span data-i18n="log.7.badge">GPU w standardzie</span>
             </div>
-            <h3>Rozpoznawanie mowy liczone na karcie graficznej</h3>
-            <p>Instalator zawiera teraz silnik <strong>Vulkan</strong>: model Whisper liczy się na GPU (NVIDIA, AMD, Intel — dowolna karta ze sterownikiem), co dla Large v3 Turbo zamienia kilkanaście sekund w 2–4 s. Gdy karta jest zajęta, za słaba albo jej brak, whisper.cpp <strong>sam wraca do CPU</strong> — jeden instalator dla wszystkich komputerów. Obok exe jedzie <code>vulkan-1.dll</code>, więc aplikacja uruchomi się także tam, gdzie sterownik grafiki nie zainstalował systemowej kopii loadera. W <em>System → Diagnostyka wydajności</em> widać aktywny tryb (GPU/CPU) i przełącznik „Używaj GPU (Vulkan)”; RTF po pierwszym zdaniu mówi, czy przyspieszenie naprawdę zadziałało.</p>
+            <h3 data-i18n="log.7.title">Rozpoznawanie mowy liczone na karcie graficznej</h3>
+            <p data-i18n-html="log.7.body">Instalator zawiera teraz silnik <strong>Vulkan</strong>: model Whisper liczy się na GPU (NVIDIA, AMD, Intel — dowolna karta ze sterownikiem), co dla Large v3 Turbo zamienia kilkanaście sekund w 2–4 s. Gdy karta jest zajęta, za słaba albo jej brak, whisper.cpp <strong>sam wraca do CPU</strong> — jeden instalator dla wszystkich komputerów. Obok exe jedzie <code>vulkan-1.dll</code>, więc aplikacja uruchomi się także tam, gdzie sterownik grafiki nie zainstalował systemowej kopii loadera. W <em>System → Diagnostyka wydajności</em> widać aktywny tryb (GPU/CPU) i przełącznik „Używaj GPU (Vulkan)”; RTF po pierwszym zdaniu mówi, czy przyspieszenie naprawdę zadziałało.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.6.0 · Rust</strong>
-              <span>Podgląd na żywo</span>
+              <strong data-i18n="log.8.tag">v2.6.0 · Rust</strong>
+              <span data-i18n="log.8.badge">Podgląd na żywo</span>
             </div>
-            <h3>Widzisz zdanie, zanim je wypowiesz do końca</h3>
-            <p>HUD pokazuje teraz <strong>rosnące zdanie w trakcie mówienia</strong>: najlżejszy pobrany model (domyślnie <code>tiny</code>, 2 wątki) rozpoznaje ostatnie ~4 s mowy co ~0,9 s i wyświetla wynik w pasku — wyłącznie jako podgląd, więc błędne rozpoznanie nigdy nie trafi do maila. Tempo samo się zwalnia, gdy komputer nie nadąża. Doszły <strong>gotowe szablony profili</strong> (Slack/Teams/Discord, poczta, edytor kodu/terminal) — jeden wybór z listy zamiast wpisywania nazw procesów — a po <strong>benchmarku 10 s</strong> aplikacja sama proponuje lżejszy model, gdy wynik mówi, że obecny nie nadąża za mową.</p>
+            <h3 data-i18n="log.8.title">Widzisz zdanie, zanim je wypowiesz do końca</h3>
+            <p data-i18n-html="log.8.body">HUD pokazuje teraz <strong>rosnące zdanie w trakcie mówienia</strong>: najlżejszy pobrany model (domyślnie <code>tiny</code>, 2 wątki) rozpoznaje ostatnie ~4 s mowy co ~0,9 s i wyświetla wynik w pasku — wyłącznie jako podgląd, więc błędne rozpoznanie nigdy nie trafi do maila. Tempo samo się zwalnia, gdy komputer nie nadąża. Doszły <strong>gotowe szablony profili</strong> (Slack/Teams/Discord, poczta, edytor kodu/terminal) — jeden wybór z listy zamiast wpisywania nazw procesów — a po <strong>benchmarku 10 s</strong> aplikacja sama proponuje lżejszy model, gdy wynik mówi, że obecny nie nadąża za mową.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.5.0 · Rust</strong>
-              <span>AI w tle, profile, słownik</span>
+              <strong data-i18n="log.9.tag">v2.5.0 · Rust</strong>
+              <span data-i18n="log.9.badge">AI w tle, profile, słownik</span>
             </div>
-            <h3>Tekst wpada od razu, a AI poprawia go w tle</h3>
-            <p>Korekta AI nie blokuje już wpisywania: rozpoznany tekst pojawia się natychmiast, a model poprawia go chwilę później — o ile nie zaczniesz pisać i kursor zostanie na końcu wstawionego zdania (wtedy Twoje zmiany mają pierwszeństwo). Doszły <strong>profile aplikacji</strong>: w każdym programie możesz wymusić inny format, włączyć lub wyłączyć AI Polish i dopisać własne wymagania („pisz krótko, bez emoji”) — profil dopasowuje się po nazwie procesu okna. <strong>Słownik osobisty uczy się sam</strong>: słowa, które piszesz z klawiatury, a których nie zna żaden słownik (nazwy firm, bibliotek, nazwiska), po trzech wystąpieniach trafiają do zatwierdzenia, a potem do podpowiedzi dla rozpoznawania mowy i poza zasięg autokorekty. HUD pokazuje wreszcie <strong>podgląd rozpoznanego tekstu</strong> na żywo, więc widzisz, że dyktowanie działa, jeszcze zanim przełączysz się do okna docelowego.</p>
+            <h3 data-i18n="log.9.title">Tekst wpada od razu, a AI poprawia go w tle</h3>
+            <p data-i18n-html="log.9.body">Korekta AI nie blokuje już wpisywania: rozpoznany tekst pojawia się natychmiast, a model poprawia go chwilę później — o ile nie zaczniesz pisać i kursor zostanie na końcu wstawionego zdania (wtedy Twoje zmiany mają pierwszeństwo). Doszły <strong>profile aplikacji</strong>: w każdym programie możesz wymusić inny format, włączyć lub wyłączyć AI Polish i dopisać własne wymagania („pisz krótko, bez emoji”) — profil dopasowuje się po nazwie procesu okna. <strong>Słownik osobisty uczy się sam</strong>: słowa, które piszesz z klawiatury, a których nie zna żaden słownik (nazwy firm, bibliotek, nazwiska), po trzech wystąpieniach trafiają do zatwierdzenia, a potem do podpowiedzi dla rozpoznawania mowy i poza zasięg autokorekty. HUD pokazuje wreszcie <strong>podgląd rozpoznanego tekstu</strong> na żywo, więc widzisz, że dyktowanie działa, jeszcze zanim przełączysz się do okna docelowego.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.4.0 · Rust</strong>
-              <span>Pakiet szybkości</span>
+              <strong data-i18n="log.10.tag">v2.4.0 · Rust</strong>
+              <span data-i18n="log.10.badge">Pakiet szybkości</span>
             </div>
-            <h3>Model gotowy w pamięci, presety i cofanie dyktowania</h3>
-            <p>Po starcie aplikacja wczytuje wybrany model Whisper w tle, więc pierwsze dyktowanie nie płaci już 2–5 s za czytanie pliku z dysku — w zakładce <em>Mowa i AI</em> widać status „Model w pamięci”. Doszły kwantyzowane modele <em>Base Q5</em> (57 MB) i <em>Small Q5</em> (190 MB), około 3× szybsze od pełnych odpowiedników, oraz trzy presety: <strong>Szybkość</strong>, <strong>Zbalansowany</strong> i <strong>Jakość</strong>. Nowy skrót <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> cofa ostatnie dyktowanie, a drugie naciśnięcie wpisuje je ponownie — już bez korekty AI. W zakładce <em>System</em> pojawiła się diagnostyka wydajności: RTF (ile sekund pracy kosztuje sekunda mowy), czasy STT/AI i benchmark 10 s, a kanał wydań <strong>Stabilne / Testowe</strong> jest wreszcie podłączony do aktualizatora.</p>
+            <h3 data-i18n="log.10.title">Model gotowy w pamięci, presety i cofanie dyktowania</h3>
+            <p data-i18n-html="log.10.body">Po starcie aplikacja wczytuje wybrany model Whisper w tle, więc pierwsze dyktowanie nie płaci już 2–5 s za czytanie pliku z dysku — w zakładce <em>Mowa i AI</em> widać status „Model w pamięci”. Doszły kwantyzowane modele <em>Base Q5</em> (57 MB) i <em>Small Q5</em> (190 MB), około 3× szybsze od pełnych odpowiedników, oraz trzy presety: <strong>Szybkość</strong>, <strong>Zbalansowany</strong> i <strong>Jakość</strong>. Nowy skrót <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> cofa ostatnie dyktowanie, a drugie naciśnięcie wpisuje je ponownie — już bez korekty AI. W zakładce <em>System</em> pojawiła się diagnostyka wydajności: RTF (ile sekund pracy kosztuje sekunda mowy), czasy STT/AI i benchmark 10 s, a kanał wydań <strong>Stabilne / Testowe</strong> jest wreszcie podłączony do aktualizatora.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.4.0 · Rust</strong>
-              <span>Migracja z 1.x</span>
+              <strong data-i18n="log.11.tag">v2.4.0 · Rust</strong>
+              <span data-i18n="log.11.badge">Migracja z 1.x</span>
             </div>
-            <h3>Aktualizator rozumie też stare źródło wydań</h3>
-            <p>Jeśli w polu źródła aktualizacji podasz adres listy wydań GitHub (domyślny adres starej wersji 1.x), aplikacja nie kończy się już błędem — wybiera najnowsze <em>stabilne</em> wydanie i porównuje wersję oraz numer kompilacji, pomijając wersje testowe i szkice. Dzięki temu migracja ze starej linii <code>voicetyper-windows-85</code> na 2.3.x działa również przez ręcznie ustawione źródło.</p>
+            <h3 data-i18n="log.11.title">Aktualizator rozumie też stare źródło wydań</h3>
+            <p data-i18n-html="log.11.body">Jeśli w polu źródła aktualizacji podasz adres listy wydań GitHub (domyślny adres starej wersji 1.x), aplikacja nie kończy się już błędem — wybiera najnowsze <em>stabilne</em> wydanie i porównuje wersję oraz numer kompilacji, pomijając wersje testowe i szkice. Dzięki temu migracja ze starej linii <code>voicetyper-windows-85</code> na 2.3.x działa również przez ręcznie ustawione źródło.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.3.2 · Rust</strong>
-              <span>Aktualizacje w tle</span>
+              <strong data-i18n="log.12.tag">v2.3.2 · Rust</strong>
+              <span data-i18n="log.12.badge">Aktualizacje w tle</span>
             </div>
-            <h3>Nowa wersja pojawia się sama</h3>
-            <p>Aplikacja działa w zasobniku przez wiele dni, więc teraz sprawdza aktualizacje także w tle — co 30 minut i przy każdym otwarciu okna — zamiast tylko raz przy starcie. Manifest jest pobierany z pominięciem 10-minutowego cache CDN GitHuba, numer kompilacji (np. <em>2.3.2 (build 118)</em>) jest wpisany w wersję i porównywany, więc przebudowania tej samej wersji też się pojawiają, a o nowej wersji informuje pigułka HUD, baner i odnośnik w panelu bocznym.</p>
+            <h3 data-i18n="log.12.title">Nowa wersja pojawia się sama</h3>
+            <p data-i18n-html="log.12.body">Aplikacja działa w zasobniku przez wiele dni, więc teraz sprawdza aktualizacje także w tle — co 30 minut i przy każdym otwarciu okna — zamiast tylko raz przy starcie. Manifest jest pobierany z pominięciem 10-minutowego cache CDN GitHuba, numer kompilacji (np. <em>2.3.2 (build 118)</em>) jest wpisany w wersję i porównywany, więc przebudowania tej samej wersji też się pojawiają, a o nowej wersji informuje pigułka HUD, baner i odnośnik w panelu bocznym.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.3.1 · Rust</strong>
-              <span>Język i szybkość</span>
+              <strong data-i18n="log.13.tag">v2.3.1 · Rust</strong>
+              <span data-i18n="log.13.badge">Język i szybkość</span>
             </div>
-            <h3>Polski zostaje polskim — i szybciej</h3>
-            <p>Rozpoznawanie mowy dostaje polski kontekst startowy i blokadę języka, więc szum nie zamienia dyktowania w duńskie czy angielskie zdania, a takie fragmenty są pomijane zamiast wpisywane. Korekta AI ma budżet 9 s, odrzuca odpowiedzi przetłumaczone, streszczające lub odmowne, a lokalny model jest wczytywany raz po starcie i trzymany w pamięci (keep_alive 30 min). Cisza jest wycinana przed transkrypcją, wątki dobierane do rdzeni fizycznych, a przy zbyt wolnym modelu aplikacja sama to zgłasza.</p>
+            <h3 data-i18n="log.13.title">Polski zostaje polskim — i szybciej</h3>
+            <p data-i18n="log.13.body">Rozpoznawanie mowy dostaje polski kontekst startowy i blokadę języka, więc szum nie zamienia dyktowania w duńskie czy angielskie zdania, a takie fragmenty są pomijane zamiast wpisywane. Korekta AI ma budżet 9 s, odrzuca odpowiedzi przetłumaczone, streszczające lub odmowne, a lokalny model jest wczytywany raz po starcie i trzymany w pamięci (keep_alive 30 min). Cisza jest wycinana przed transkrypcją, wątki dobierane do rdzeni fizycznych, a przy zbyt wolnym modelu aplikacja sama to zgłasza.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.3.0 · Rust</strong>
-              <span>Autokorekta pisania</span>
+              <strong data-i18n="log.14.tag">v2.3.0 · Rust</strong>
+              <span data-i18n="log.14.badge">Autokorekta pisania</span>
             </div>
-            <h3>Autokorekta w każdej aplikacji, jak w telefonie</h3>
-            <p>VoiceTyper obserwuje pisane słowa i po spacji sam dodaje brakujące polskie znaki („slowo” → „słowo”, „dzien” → „dzień”), poprawia przestawione litery („neiodpowiedniej” → „nieodpowiedniej”) oraz — opcjonalnie — pojedyncze literówki. Słowniki 30 000 form polskich i 20 000 angielskich są wkompilowane w aplikację, a pola haseł, terminale i menedżery haseł są zawsze pomijane.
+            <h3 data-i18n="log.14.title">Autokorekta w każdej aplikacji, jak w telefonie</h3>
+            <p data-i18n="log.14.body">VoiceTyper obserwuje pisane słowa i po spacji sam dodaje brakujące polskie znaki („slowo” → „słowo”, „dzien” → „dzień”), poprawia przestawione litery („neiodpowiedniej” → „nieodpowiedniej”) oraz — opcjonalnie — pojedyncze literówki. Słowniki 30 000 form polskich i 20 000 angielskich są wkompilowane w aplikację, a pola haseł, terminale i menedżery haseł są zawsze pomijane.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.2.0 · Rust</strong>
-              <span>Dyktowanie na żywo</span>
+              <strong data-i18n="log.15.tag">v2.2.0 · Rust</strong>
+              <span data-i18n="log.15.badge">Dyktowanie na żywo</span>
             </div>
-            <h3>Wpisywanie zdań w trakcie mówienia</h3>
-            <p>VoiceTyper rozpoznaje i wkleja gotowe zdania przy naturalnych pauzach, w ścisłej kolejności, bez czekania na koniec wypowiedzi. Długie monologi nie gubią już pierwszych zdań, a wklejanie przez schowek natychmiast przywraca jego wcześniejszą zawartość.</p>
+            <h3 data-i18n="log.15.title">Wpisywanie zdań w trakcie mówienia</h3>
+            <p data-i18n="log.15.body">VoiceTyper rozpoznaje i wkleja gotowe zdania przy naturalnych pauzach, w ścisłej kolejności, bez czekania na koniec wypowiedzi. Długie monologi nie gubią już pierwszych zdań, a wklejanie przez schowek natychmiast przywraca jego wcześniejszą zawartość.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.1.0 · Rust</strong>
-              <span>HUD &amp; VAD</span>
+              <strong data-i18n="log.16.tag">v2.1.0 · Rust</strong>
+              <span data-i18n="log.16.badge">HUD &amp; VAD</span>
             </div>
-            <h3>Pływający HUD, ikona stanu w trayu i auto-stop VAD</h3>
-            <p>Niekradnąca fokusu pigułka stanu u dołu monitora z poziomem głosu, dynamiczna ikona zasobnika Windows, automatyczne zatrzymywanie po ciszy w trybie Przełącznik oraz bezpieczna kopia konfiguracji JSON.</p>
+            <h3 data-i18n="log.16.title">Pływający HUD, ikona stanu w trayu i auto-stop VAD</h3>
+            <p data-i18n="log.16.body">Niekradnąca fokusu pigułka stanu u dołu monitora z poziomem głosu, dynamiczna ikona zasobnika Windows, automatyczne zatrzymywanie po ciszy w trybie Przełącznik oraz bezpieczna kopia konfiguracji JSON.</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>v2.0.0 · Rust</strong>
-              <span>Windows x64</span>
+              <strong data-i18n="log.17.tag">v2.0.0 · Rust</strong>
+              <span data-i18n="log.17.badge">Windows x64</span>
             </div>
-            <h3>Przepisanie w 100% na natywny Rust</h3>
-            <p>Instalator ~6 MB, błyskawiczny start bez Pythona i WebView2, własny pasek tytułu z Windows Aero Snap, zasobnik systemowy, blokada wielu instancji, lokalny Whisper GGML, Ollama AI i pliki audio (TXT/MD/SRT).</p>
+            <h3 data-i18n="log.17.title">Przepisanie w 100% na natywny Rust</h3>
+            <p data-i18n="log.17.body">Instalator ~6 MB, błyskawiczny start bez Pythona i WebView2, własny pasek tytułu z Windows Aero Snap, zasobnik systemowy, blokada wielu instancji, lokalny Whisper GGML, Ollama AI i pliki audio (TXT/MD/SRT).</p>
           </article>
           <article class="changelog-card">
             <div class="changelog-card-head">
-              <strong>Bezpieczeństwo</strong>
-              <span>SHA-256 &amp; DPAPI</span>
+              <strong data-i18n="log.18.tag">Bezpieczeństwo</strong>
+              <span data-i18n="log.18.badge">SHA-256 &amp; DPAPI</span>
             </div>
-            <h3>Weryfikowane aktualizacje SHA-256 i szyfrowanie DPAPI</h3>
-            <p>Wbudowany aktualizator sprawdza manifest JSON lub GitHub Releases, weryfikuje kryptograficznie SHA-256 przed instalacją, a klucze API i historię chroni Windows DPAPI.</p>
+            <h3 data-i18n="log.18.title">Weryfikowane aktualizacje SHA-256 i szyfrowanie DPAPI</h3>
+            <p data-i18n="log.18.body">Wbudowany aktualizator sprawdza manifest JSON lub GitHub Releases, weryfikuje kryptograficznie SHA-256 przed instalacją, a klucze API i historię chroni Windows DPAPI.</p>
           </article>
         </div>
       </div>
@@ -715,34 +715,34 @@
     <section class="section section-alt" id="faq" aria-labelledby="faq-heading">
       <div class="container faq-container">
         <div class="section-head">
-          <p class="eyebrow">Częste pytania</p>
-          <h2 id="faq-heading">Najważniejsze odpowiedzi</h2>
+          <p class="eyebrow" data-i18n="faq.eyebrow">Częste pytania</p>
+          <h2 id="faq-heading" data-i18n="faq.heading">Najważniejsze odpowiedzi</h2>
         </div>
 
         <div class="faq-list">
           <details class="faq-item" open>
-            <summary>Czy VoiceTyper działa całkowicie bez internetu?</summary>
-            <p>Tak. Po jednorazowym pobraniu wybranego modelu <strong>Whisper GGML</strong> (<code>tiny</code> ~75 MB, <code>base</code>, <code>small</code> lub <code>large-v3-turbo-q5</code>) do <code>%LOCALAPPDATA%\VoiceTyper\models</code> całe rozpoznawanie mowy — a także korekta AI przez lokalną Ollamę — działa w 100% offline, bez wysyłania nagrań na zewnętrzne serwery.</p>
+            <summary data-i18n="faq.q1">Czy VoiceTyper działa całkowicie bez internetu?</summary>
+            <p data-i18n-html="faq.a1">Tak. Po jednorazowym pobraniu wybranego modelu <strong>Whisper GGML</strong> (<code>tiny</code> ~75 MB, <code>base</code>, <code>small</code> lub <code>large-v3-turbo-q5</code>) do <code>%LOCALAPPDATA%\VoiceTyper\models</code> całe rozpoznawanie mowy — a także korekta AI przez lokalną Ollamę — działa w 100% offline, bez wysyłania nagrań na zewnętrzne serwery.</p>
           </details>
 
           <details class="faq-item">
-            <summary>Czy muszę mieć zainstalowanego Pythona, WebView2 albo uprawnienia administratora?</summary>
-            <p>Nie. VoiceTyper jest skompilowany do pojedynczego natywnego pliku <code>VoiceTyper.exe</code> w języku Rust (~6 MB w instalatorze) i instaluje się wyłącznie dla Twojego konta użytkownika w Windows (per-user), tworząc skrót w Menu Start bez prośby o uprawnienia administratora.</p>
+            <summary data-i18n="faq.q2">Czy muszę mieć zainstalowanego Pythona, WebView2 albo uprawnienia administratora?</summary>
+            <p data-i18n-html="faq.a2">Nie. VoiceTyper jest skompilowany do pojedynczego natywnego pliku <code>VoiceTyper.exe</code> w języku Rust (~6 MB w instalatorze) i instaluje się wyłącznie dla Twojego konta użytkownika w Windows (per-user), tworząc skrót w Menu Start bez prośby o uprawnienia administratora.</p>
           </details>
 
           <details class="faq-item">
-            <summary>W jakich aplikacjach działa dyktowanie?</summary>
-            <p>W praktycznie każdej aplikacji na Windows: w przeglądarkach (Chrome, Edge, Firefox), Outlooku, Teamsach, Slacku, Discordzie, Wordzie, Notatniku, VS Code i terminalach. Jedynym wyjątkiem narzuconym przez Windows są okna uruchomione „Jako administrator” — aby pisać także w nich, uruchom VoiceTyper z tym samym poziomem uprawnień.</p>
+            <summary data-i18n="faq.q3">W jakich aplikacjach działa dyktowanie?</summary>
+            <p data-i18n="faq.a3">W praktycznie każdej aplikacji na Windows: w przeglądarkach (Chrome, Edge, Firefox), Outlooku, Teamsach, Slacku, Discordzie, Wordzie, Notatniku, VS Code i terminalach. Jedynym wyjątkiem narzuconym przez Windows są okna uruchomione „Jako administrator” — aby pisać także w nich, uruchom VoiceTyper z tym samym poziomem uprawnień.</p>
           </details>
 
           <details class="faq-item">
-            <summary>Jak działają aktualizacje programu?</summary>
-            <p>Wbudowany aktualizator w zakładce <em>System</em> sprawdza manifest <code>update-manifest.json</code> lub GitHub Releases, pobiera <code>VoiceTyper-Setup.exe</code> w tle, obowiązkowo weryfikuje kryptograficzną sumę kontrolną SHA-256 i uruchamia instalator dopiero po Twoim potwierdzeniu, zachowując całą konfigurację w <code>%LOCALAPPDATA%\VoiceTyper</code>.</p>
+            <summary data-i18n="faq.q4">Jak działają aktualizacje programu?</summary>
+            <p data-i18n-html="faq.a4">Wbudowany aktualizator w zakładce <em>System</em> sprawdza manifest <code>update-manifest.json</code> lub GitHub Releases, pobiera <code>VoiceTyper-Setup.exe</code> w tle, obowiązkowo weryfikuje kryptograficzną sumę kontrolną SHA-256 i uruchamia instalator dopiero po Twoim potwierdzeniu, zachowując całą konfigurację w <code>%LOCALAPPDATA%\VoiceTyper</code>.</p>
           </details>
 
           <details class="faq-item">
-            <summary>Czy potrzebuję płatnego klucza API, żeby korzystać z aplikacji?</summary>
-            <p>Nie — lokalne modele Whisper GGML (<code>tiny</code>, <code>base</code>, <code>base-q5_1</code>, <code>small</code>, <code>small-q5_1</code>, <code>large-v3-turbo-q5</code>) oraz lokalna Ollama dla AI Polish i edycji <kbd>F10</kbd> są całkowicie darmowe i działają lokalnie. Własny klucz API (Groq, Deepgram lub serwer OpenAI-compatible) jest wyłącznie opcjonalnym dodatkiem.</p>
+            <summary data-i18n="faq.q5">Czy potrzebuję płatnego klucza API, żeby korzystać z aplikacji?</summary>
+            <p data-i18n-html="faq.a5">Nie — lokalne modele Whisper GGML (<code>tiny</code>, <code>base</code>, <code>base-q5_1</code>, <code>small</code>, <code>small-q5_1</code>, <code>large-v3-turbo-q5</code>) oraz lokalna Ollama dla AI Polish i edycji <kbd>F10</kbd> są całkowicie darmowe i działają lokalnie. Własny klucz API (Groq, Deepgram lub serwer OpenAI-compatible) jest wyłącznie opcjonalnym dodatkiem.</p>
           </details>
         </div>
       </div>
@@ -753,15 +753,15 @@
     <div class="container footer-inner">
       <div class="footer-brand">
         <img src="favicon.svg" width="24" height="24" alt="">
-        <span><strong>VoiceTyper</strong> · Open Source na licencji MIT</span>
+        <span><strong>VoiceTyper</strong> · <span data-i18n="footer.license">Open Source na licencji MIT</span></span>
       </div>
 
       <div class="footer-links">
-        <a href="https://github.com/rejson59/voice-typer" target="_blank" rel="noopener noreferrer">Repozytorium GitHub</a>
-        <a href="update-manifest.json">Manifest aktualizacji (JSON)</a>
-        <a href="https://github.com/rejson59/voice-typer/releases/latest" target="_blank" rel="noopener noreferrer">Najnowsze wydanie</a>
-        <a href="https://github.com/rejson59/voice-typer/issues" target="_blank" rel="noopener noreferrer">Zgłoś błąd lub pomysł</a>
-        <a href="https://github.com/rejson59/voice-typer/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Licencja MIT</a>
+        <a href="https://github.com/rejson59/voice-typer" target="_blank" rel="noopener noreferrer" data-i18n="footer.repo">Repozytorium GitHub</a>
+        <a href="update-manifest.json" data-i18n="download.linkManifest">Manifest aktualizacji (JSON)</a>
+        <a href="https://github.com/rejson59/voice-typer/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="footer.latest">Najnowsze wydanie</a>
+        <a href="https://github.com/rejson59/voice-typer/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">Zgłoś błąd lub pomysł</a>
+        <a href="https://github.com/rejson59/voice-typer/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footer.mit">Licencja MIT</a>
       </div>
     </div>
   </footer>

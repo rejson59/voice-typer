@@ -303,11 +303,14 @@ jobs:
           - Local offline Whisper GGML, local Ollama / OpenAI-compatible / Groq AI Polish & `F10` editing, voice snippets with variables, offline audio transcription (WAV/MP3/FLAC/OGG/M4A -> TXT/MD/SRT).
           - Built-in updater with mandatory SHA-256 integrity verification.
           "@
+          # Write notes to a file and use --notes-file: passing markdown inline via --notes lets
+          # PowerShell eat backticks as escape characters (e.g. `tiny` became a tab character).
+          $notes | Set-Content -Path dist/release-notes.md -Encoding UTF8
           gh release create $tag `
             dist/VoiceTyper-Setup.exe `
             dist/VoiceTyper.exe `
             dist/SHA256SUMS.txt `
             dist/update-manifest.json `
             --title $title `
-            --notes $notes `
+            --notes-file dist/release-notes.md `
             --latest
